@@ -16,7 +16,7 @@ from typing import Dict, List, Optional
 from sqlalchemy import event, exc
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import (
-    Boolean, Column, Date, DateTime, false, Float, Text, ForeignKey, Index, Integer, MetaData, PrimaryKeyConstraint,
+    Boolean, Column, Date, and_, DateTime, false, Float, Text, ForeignKey, Index, Integer, MetaData, PrimaryKeyConstraint,
     String, Table, bindparam, create_engine, delete, exists, func, insert, inspect, literal, select, text, update,
 )
 
@@ -169,6 +169,15 @@ reads = Table(
     Column("user_id", Integer, nullable=False),
     Column("created_at", DateTime, nullable=False),
     Column("kind", String(10), nullable=False, default="photo", server_default="photo"),   # "photo" or "why": each has its own daily allowance
+)
+
+# The nightly chart numbers for every tracked stock (MACD, RSI, averages, 52-week range), used by "Find stocks" on a bucket. Replaced whole each night.
+screen = Table(
+    "screen", metadata,
+    Column("symbol", String(40), primary_key=True),
+    Column("market", String(8), nullable=False), Column("as_of", String(10), nullable=False), Column("close", Float),
+    Column("macd", Float), Column("signal", Float), Column("cross", Integer), Column("rsi", Float),
+    Column("d50", Float), Column("d200", Float), Column("from_high", Float), Column("from_low", Float),
 )
 
 # What the AI features actually used each day: one row per day and kind ("research" for briefs and Why?, "photo" for photo reading).
@@ -1007,6 +1016,51 @@ def save_caps(found: Dict[str, float]) -> None:
         for i in range(0, len(names), 400):
             conn.execute(delete(caps).where(caps.c.symbol.in_(names[i:i + 400])))
         conn.execute(caps.insert(), [dict(symbol=s, cap_usd=float(c), updated_at=now) for s, c in found.items()])
+
+
+def save_screen(rows: List[dict]) -> int:
+    """Replace the whole screen table with `rows`, in one transaction (a failed night leaves yesterday's numbers in place)."""
+    if not rows:
+        return 0
+    with engine().begin() as conn:
+        conn.execute(delete(screen))
+        for i in range(0, len(rows), 500):
+            conn.execute(screen.insert(), rows[i:i + 500])
+    return len(rows)
+
+
+def screen_find(where: list, market: Optional[str], size_bounds: Optional[tuple], limit: int = 60) -> dict:
+    """Stocks matching every condition in `where`, biggest companies first. `size_bounds` is (low, high) market value in US dollars (either may
+    be None); only stocks whose size we know can match it. Returns {"rows": [...], "total": n, "as_of": newest date}."""
+    j = screen.outerjoin(caps, caps.c.symbol == screen.c.symbol)
+    conds = list(where)
+    if market:
+        conds.append(screen.c.market == market)
+    if size_bounds:
+        lo, hi = size_bounds
+        conds.append(caps.c.cap_usd.isnot(None))
+        if lo is not None:
+            conds.append(caps.c.cap_usd >= lo)
+        if hi is not None:
+            conds.append(caps.c.cap_usd < hi)
+    cond = and_(*conds) if conds else None
+    with _auto() as conn:
+        q = select(screen, caps.c.cap_usd).select_from(j)
+        c = select(func.count()).select_from(j)
+        if cond is not None:
+            q, c = q.where(cond), c.where(cond)
+        rows = [dict(r) for r in conn.execute(q.order_by(caps.c.cap_usd.is_(None), caps.c.cap_usd.desc(), screen.c.symbol).limit(limit)).mappings()]
+        total = conn.execute(c).scalar() or 0
+        as_of = conn.execute(select(func.max(screen.c.as_of))).scalar()
+    return {"rows": rows, "total": total, "as_of": as_of}
+
+
+def screen_counts() -> tuple:
+    """(stocks in the screen, how many of them have a known company size)."""
+    with _auto() as conn:
+        total = conn.execute(select(func.count()).select_from(screen)).scalar() or 0
+        sized = conn.execute(select(func.count()).select_from(screen.join(caps, caps.c.symbol == screen.c.symbol))).scalar() or 0
+    return total, sized
 
 
 def facts_light() -> Dict[str, dict]:

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Find stocks · {{ b.name }} · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page">
+  <a class="backlink" href="/buckets/{{ b.id }}">{{ b.name }}</a>
+  <header class="large-head tight">
+    <h1>Find stocks</h1>
+    <p>Pick what a stock's chart should have done, and we list the matches to tick. These describe what has already happened. They are not buy or sell signals: when we tested similar signals on five years of Nifty 50 prices, they did not predict the next month's move.</p>
+  </header>
+
+  {% if not total %}
+  <div class="warnbox">The chart numbers are worked out once a night for every stock we track, and the first run hasn't finished yet. Check back tomorrow.</div>
+  {% else %}
+  <form method="get" action="/buckets/{{ b.id }}/find" class="fd-form" data-busy="Finding&hellip;">
+    {% for title, keys in groups %}
+    <h2 class="lgroup-title">{{ title }}</h2>
+    <ul class="th-list fd-list">
+      {% for k in keys %}{% set spec = criteria[k] %}
+      <li>
+        <label class="th-pick"><input type="checkbox" name="c" value="{{ k }}"{% if k in sel %} checked{% endif %}>
+          <span class="th-name"><b>{{ spec[0] }}{% if spec[1] %} <input class="fd-num" type="number" inputmode="numeric" name="n_{{ k }}" min="{{ spec[3]|int }}" max="{{ spec[4]|int }}" step="1" value="{{ sel[k] if k in sel and sel[k] is not none else spec[2]|int }}" aria-label="{{ spec[0] }} (number)"> {{ spec[5] }}{% endif %}</b></span></label>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endfor %}
+
+    <h2 class="lgroup-title">Narrow it down</h2>
+    <div class="fd-selects">
+      <label>Market
+        <select name="market">
+          <option value="all"{% if market == "all" %} selected{% endif %}>India and US</option>
+          <option value="India"{% if market == "India" %} selected{% endif %}>India</option>
+          <option value="US"{% if market == "US" %} selected{% endif %}>US</option>
+        </select></label>
+      <label>Company size
+        <select name="size">
+          <option value="any"{% if size == "any" %} selected{% endif %}>Any size</option>
+          <option value="mega"{% if size == "mega" %} selected{% endif %}>Mega</option>
+          <option value="large"{% if size == "large" %} selected{% endif %}>Large</option>
+          <option value="mid"{% if size == "mid" %} selected{% endif %}>Mid</option>
+          <option value="small"{% if size == "small" %} selected{% endif %}>Small</option>
+        </select></label>
+    </div>
+    <p class="fine">{% if size != "any" %}Size is known for {{ sized }} of {{ total }} stocks so far and fills in each night, so a size choice leaves out stocks we haven't sized yet. {% endif %}Pick up to {{ max_picked }} conditions; a stock must meet all of them.</p>
+    <button class="btn btn-primary btn-block">Find stocks</button>
+  </form>
+
+  {% if picked %}
+  <h2 class="lgroup-title">{{ found.total }} {{ "match" if found.total == 1 else "matches" }}</h2>
+  {% if found.as_of %}<p class="fine">From closing prices on {{ found.as_of }}. Biggest companies first{% if found.total > rows|length %}; showing the first {{ rows|length }}. Add more conditions to narrow it{% endif %}.</p>{% endif %}
+  {% if rows %}
+  <form method="post" action="/buckets/{{ b.id }}/add" data-busy="Adding&hellip;">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <p class="fine">This bucket has room for {{ room }} more (it holds up to {{ max_items }}). Small companies can swing a lot and be hard to sell.</p>
+    <ul class="th-list">
+      {% for r in rows %}
+      <li>
+        <label class="th-pick"><input type="checkbox" name="symbol" value="{{ r.symbol }}"{% if r.have %} disabled{% endif %}>
+          <span class="th-name"><b>{{ r.name }}</b>
+            <small>{{ r.symbol }} &middot; {{ r.market }}{% if r.line %} &middot; {{ r.line }}{% endif %}</small></span></label>
+        <span class="mv-tags th-tags">
+          {% if r.size == "small" %}<span class="mv-tag mv-tag-warn">Small company</span>{% elif r.size %}<span class="mv-tag">{{ r.size_label }}</span>{% endif %}
+          {% if r.have %}<span class="mv-tag">Already in this bucket</span>{% endif %}
+        </span>
+      </li>
+      {% endfor %}
+    </ul>
+    <button class="btn btn-primary btn-block">Add ticked to {{ b.name }}</button>
+    <p class="fine tight">They're measured from today's price once added.</p>
+  </form>
+  {% else %}
+  <p class="lead small">Nothing matches all of those. Try fewer conditions or a wider size.</p>
+  {% endif %}
+  {% else %}
+  <p class="fine">Tick at least one condition above, then press Find stocks.</p>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

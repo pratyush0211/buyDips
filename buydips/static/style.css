@@ -782,7 +782,7 @@ html, body { overflow-x: clip; }
 .th-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 16px; border-top: 1px solid var(--line); }
 .th-list li:first-child { border-top: 0; }
 .th-pick { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-height: 52px; cursor: pointer; }
-.th-pick input { width: 22px; height: 22px; flex: none; }
+.th-pick input[type="checkbox"] { width: 22px; height: 22px; flex: none; }
 .th-name b { display: block; } .th-name small { color: var(--muted); font-size: 14px; }
 .th-tags { margin: 0; }
 .th-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 6px; }
@@ -847,10 +847,10 @@ html, body { overflow-x: clip; }
 .search-cancel { flex: none; min-height: 44px; padding: 0 6px; border: 0; background: none; color: var(--brand); font: 500 17px var(--sans); cursor: pointer; }
 .search-cancel[hidden] { display: none; }
 .toolbar input[type=search]:focus { background-color: var(--surface-2); border-color: var(--brand); }
-.th-pick input { appearance: none; -webkit-appearance: none; width: 26px; height: 26px; flex: none; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 50%; background: transparent; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
-.th-pick input:checked { background: var(--brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4 8-9'/%3E%3C/svg%3E") no-repeat center / 16px; border-color: var(--brand); }
-.th-pick input:disabled { opacity: .35; cursor: default; }
-.th-pick input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.th-pick input[type="checkbox"] { appearance: none; -webkit-appearance: none; width: 26px; height: 26px; flex: none; border: 1.5px solid color-mix(in srgb, var(--muted) 70%, transparent); border-radius: 50%; background: transparent; cursor: pointer; transition: background .15s ease, border-color .15s ease; }
+.th-pick input[type="checkbox"]:checked { background: var(--brand) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 12.5 4 4 8-9'/%3E%3C/svg%3E") no-repeat center / 16px; border-color: var(--brand); }
+.th-pick input[type="checkbox"]:disabled { opacity: .35; cursor: default; }
+.th-pick input[type="checkbox"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .th-list { border-radius: 14px; overflow: hidden; border-width: .5px; }
 .th-list li { position: relative; border-top: 0; }
 .th-list li + li::before { content: ""; position: absolute; top: 0; left: 54px; right: 0; height: .5px; background: var(--line); }
@@ -859,5 +859,12 @@ html, body { overflow-x: clip; }
 .cr-row + .cr-row::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: .5px; background: var(--line); }
 .tabbar a[aria-current="page"] svg { stroke-width: 2.3; }
 .tabbar a[aria-current="page"] .fp { fill: currentColor; }
-@media (prefers-reduced-motion: reduce) { .th-pick input { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .th-pick input[type="checkbox"] { transition: none; } }
 @media (max-width: 600px) { .th-tags { flex-basis: 100%; margin: -6px 0 8px 38px; } }
+
+/* Find stocks */
+.fd-num { width: 4.6em; font-weight: 600; min-height: 36px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--text); text-align: center; }
+.fd-selects { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+.fd-selects label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); flex: 1 1 160px; }
+.fd-selects select { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
+.fd-form .btn-block { margin: 12px 0 8px; }

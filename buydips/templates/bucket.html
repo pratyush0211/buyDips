@@ -21,6 +21,7 @@
     <p class="fine tight" id="readnote">{% if read_ai %}A screenshot, photo, PDF, Word or Excel file. We only read the stock names.{% else %}A PDF, Word or Excel file. We only read the stock names.{% endif %}</p>
     <p class="fine" id="readstatus" role="status" hidden></p>
   </form>
+  <p class="fine tight"><a href="/buckets/{{ b.id }}/find">Find stocks by chart signals and company size</a></p>
   <ul class="lrows" id="bsearch-results" aria-live="polite" hidden></ul>
   <p class="fine" id="bsearch-empty" hidden>No match. Try part of the name or the ticker.</p>
   <div id="stage" class="stage" hidden>

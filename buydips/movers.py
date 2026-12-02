@@ -20,7 +20,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Iterable, List, Optional, Set, Tuple
 
-from . import briefs, catalog, config, db, emails, links
+from . import briefs, catalog, config, db, emails, links, screener
 
 log = logging.getLogger("buyDips.movers")
 
@@ -340,7 +340,8 @@ def fetch_all(symbols: List[str], download=_download, sleep=time.sleep) -> Dict[
     return got
 
 
-def scan(symbols: Optional[List[str]] = None, today: Optional[date] = None, download=_download, sleep=time.sleep) -> Tuple[List[dict], dict]:
+def scan(symbols: Optional[List[str]] = None, today: Optional[date] = None, download=_download, sleep=time.sleep,
+         screen_out: Optional[list] = None) -> Tuple[List[dict], dict]:
     """(results, stats) for the whole catalog. Raises if too few symbols loaded, so a Yahoo outage never replaces
     last week's good scan with a partial one."""
     today = today or datetime.now(timezone.utc).date()
@@ -351,6 +352,10 @@ def scan(symbols: Optional[List[str]] = None, today: Optional[date] = None, down
     results = []
     for s, rows in history.items():
         market = catalog.BY_SYMBOL[s]["group"]
+        if screen_out is not None:
+            row = screener.compute(s, market, rows)
+            if row:
+                screen_out.append(row)
         for m in (classify(rows, market, today), classify_months(rows, market, today)):
             if m:
                 results.append({"symbol": s, "as_of": rows[-1][0], **m})
@@ -496,11 +501,17 @@ def send_weekly_emails(send, day: str) -> int:
     return sent
 
 
-def refresh_sizes(symbols, fetch=None) -> dict:
-    """Look up how big each of `symbols` is when we have no figure (or an old one), within a time budget, and save what comes back."""
+def refresh_sizes(symbols, fetch=None, also=()) -> dict:
+    """Look up how big each of `symbols` is when we have no figure (or an old one), within a time budget, and save what comes back. `also` are
+    stocks that matter less (the rest of the market, for Find stocks): they use whatever room is left, in a different random order each night so
+    ones Yahoo can't answer for never starve the rest."""
+    import random
     from . import data
     fetch = fetch or data.market_caps
-    need = db.caps_missing(symbols, config.CAPS_MAX_AGE_DAYS)[:config.CAPS_PER_RUN]
+    need = db.caps_missing(symbols, config.CAPS_MAX_AGE_DAYS)
+    rest = db.caps_missing(set(also) - set(symbols), config.CAPS_MAX_AGE_DAYS)
+    random.shuffle(rest)
+    need = (need + rest)[:config.CAPS_PER_RUN]
     got = fetch(need, budget_seconds=config.CAPS_TIME_BUDGET_SECONDS) if need else {}
     db.save_caps(got)
     return {"asked": len(need), "got": len(got)}
@@ -523,12 +534,18 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     day) send the weekly emails."""
     today = today or datetime.now(timezone.utc).date()
     day = today.isoformat()
-    results, stats = scan(today=today, download=download, sleep=sleep)
+    screen_rows: list = []
+    results, stats = scan(today=today, download=download, sleep=sleep, screen_out=screen_rows)
     db.save_movers(day, results)
     out = dict(stats, day=day, pruned=db.prune_old())
+    try:
+        out["screen"] = db.save_screen(screener.fresh_enough(screen_rows))
+    except Exception as exc_:  # noqa: BLE001  (the Find-stocks numbers are an extra: yesterday's stay and the update goes on)
+        log.warning("chart numbers could not be saved: %s", exc_)
+        out["screen"] = "failed"
     followed = db.followed_symbols()
     try:
-        out["sizes"] = refresh_sizes({r["symbol"] for r in results} | followed)
+        out["sizes"] = refresh_sizes({r["symbol"] for r in results} | followed, also={r["symbol"] for r in screen_rows})
     except Exception as exc_:  # noqa: BLE001  (sizes are an extra: the update goes on without them)
         log.warning("company sizes could not be refreshed: %s", exc_)
         out["sizes"] = "failed"

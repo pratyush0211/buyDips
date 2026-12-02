@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -706,6 +706,35 @@ def create_app() -> Flask:
             _sync_bucket_watch(user, b["id"])
         return redirect(url_for("bucket_page", bucket_id=b["id"], n=added if added > 1 else None,
                                 changed=("partial" if partial else "added") if added else None))
+
+    @app.route("/buckets/<int:bucket_id>/find")
+    def bucket_find(bucket_id):
+        """Find stocks by what their chart has done (MACD, RSI, averages, 52-week range) and company size, tick the ones to add. The numbers
+        are worked out each night for every stock we track; this page only reads them. Adding goes through the ordinary add route."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        b = _bucket_or_404(user, bucket_id)
+        picked = screener.parse(request.args)
+        market = request.args.get("market") if request.args.get("market") in ("India", "US") else None
+        bounds = {"mega": (config.CAP_MEGA_USD, None), "large": (config.CAP_LARGE_USD, config.CAP_MEGA_USD),
+                  "mid": (config.CAP_MID_USD, config.CAP_LARGE_USD), "small": (None, config.CAP_MID_USD)}
+        size = request.args.get("size") if request.args.get("size") in bounds else "any"
+        have = {i["symbol"] for i in db.bucket_items_for([b["id"]])[b["id"]]}
+        total, sized = db.screen_counts()
+        found = rows = None
+        if picked and total:
+            found = db.screen_find(screener.conditions(picked, db.screen), market, bounds.get(size))
+            rows = []
+            for r in found["rows"]:
+                item = catalog.BY_SYMBOL.get(r["symbol"])
+                if item:
+                    sz = movers.size_of(r["cap_usd"]) if r.get("cap_usd") else None
+                    rows.append({"symbol": r["symbol"], "name": item["name"], "market": item["group"], "size": sz,
+                                 "size_label": movers.SIZE_LABELS.get(sz, ""), "line": screener.facts_line(r), "have": r["symbol"] in have})
+        return render_template("bucket_find.html", user=user, tab="buckets", b=b, groups=screener.GROUPS, criteria=screener.CRITERIA, sel=dict(picked),
+                               picked=bool(picked), market=market or "all", size=size, rows=rows, found=found, total=total, sized=sized,
+                               room=max(0, config.MAX_BUCKET_ITEMS - len(have)), max_items=config.MAX_BUCKET_ITEMS, max_picked=screener.MAX_PICKED)
 
     @app.route("/buckets/<int:bucket_id>/import", methods=["GET", "POST"])
     def bucket_import(bucket_id):

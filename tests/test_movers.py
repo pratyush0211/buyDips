@@ -1351,6 +1351,6 @@ def test_ios_touches_search_cancel_tab_icon_and_round_ticks(client):
     js = client.get(re.search(r'/static/watchlist\.js\?v=\d+', wl).group(0)).get_data(as_text=True)
     assert "search-cancel" in js and 'dispatchEvent(new Event("input"' in js
     css = client.get(re.search(r'/static/style\.css\?v=\d+', wl).group(0)).get_data(as_text=True)
-    assert ".th-pick input { appearance: none" in css and ".tabbar a[aria-current=\"page\"] .fp" in css
+    assert '.th-pick input[type="checkbox"] { appearance: none' in css and ".tabbar a[aria-current=\"page\"] .fp" in css
     page = client.get("/themes/defence").get_data(as_text=True)
     assert 'class="th-pick"' in page and "Do your own research before you decide" in page and "stock's details" not in page
