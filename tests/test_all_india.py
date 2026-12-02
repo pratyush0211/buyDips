@@ -364,3 +364,26 @@ def test_suggestions_appear_unticked_in_the_preview_and_adding_one_works(client,
     token = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
     assert client.post(f"/buckets/{bid}/add", data={"csrf": token, "symbol": ["MILKYMIST.NS", "CHENNPETRO.NS"]}).status_code == 302
     assert {i["symbol"] for i in db.bucket_items_for([bid])[bid]} == {"MILKYMIST.NS", "CHENNPETRO.NS"}
+
+
+# ---------------------------------------------------------------- listed companies Yahoo has no prices for
+
+def test_a_listed_company_without_prices_is_named_with_the_reason_not_lumped_in_with_unknowns():
+    assert "SUNLITE.NS" not in catalog.BY_SYMBOL and importer._UNPRICED["SUNLITE.NS"] == "Sunlite Recycling Industries"
+    for label in ("Sunlite Recycling", "SUNLITE", "Sunlite Recycling Industries Ltd", "NSE:SUNLITE"):
+        assert importer.unpriced_match(label) == "Sunlite Recycling Industries", label
+    assert importer.unpriced_match("Recycling") is None and importer.unpriced_match("Sunl") is None   # a loose word is not claimed
+    assert importer.unpriced_match("Infosys") is None and importer.unpriced_match("TCS") is None   # priced ones never land here
+    r = reader._result([], ["Sunlite Recycling", "SUNLITE", "Qqqq Wwww Zzzz"])
+    assert r.unpriced == ["Sunlite Recycling Industries"] and r.unknown == ["Qqqq Wwww Zzzz"]   # named once, not twice
+
+
+def test_the_preview_says_why_a_stock_cannot_be_followed(client):
+    from tests.test_reader import body, upload
+    sign_in(client)
+    bid = new_bucket(client)
+    html = body(upload(client, bid, b"Stock,Qty\nSunlite Recycling,10\nInfosys,5\n", "h.csv"))
+    assert "can't follow it" in html and "Sunlite Recycling Industries" in html and "has no prices for it" in html
+    assert "We found <b>1</b> stock" in html
+    only = body(upload(client, bid, b"Stock,Qty\nSunlite Recycling,10\n", "h.csv"))
+    assert "can't follow it" in only and "We couldn't find any stocks" not in only          # not the generic dead end

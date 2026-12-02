@@ -203,6 +203,17 @@ def build(current: list, wanted: dict, group: str, core: set = frozenset(), top:
     return stocks
 
 
+UNPRICED = CATALOG.parent / "unpriced.json"
+
+
+def write_unpriced(everything: dict, india: list) -> int:
+    """Real NSE/BSE companies Yahoo has no prices for, so the app can say why it can't follow them, not just that it can't."""
+    have = {i["symbol"] for i in india}
+    missing = {s: n for s, n in sorted(everything.items(), key=lambda p: p[1].lower()) if s not in have}
+    UNPRICED.write_text(json.dumps(missing, indent=0, ensure_ascii=False) + "\n", encoding="utf-8")
+    return len(missing)
+
+
 def main(write: bool) -> None:
     current = json.loads(CATALOG.read_text(encoding="utf-8"))
     indexes = [i for i in current if i["type"] == "index"]
@@ -219,7 +230,7 @@ def main(write: bool) -> None:
     print(f"{len(indexes)} indexes + {len(etfs)} ETFs + {len(india)} Indian + {len(us)} US stocks")
     if write:
         CATALOG.write_text(json.dumps(indexes + etfs + india + us, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-        print("catalog.json updated")
+        print("catalog.json updated;", write_unpriced(everything, india), "companies without prices noted in unpriced.json")
     else:
         print("(preview only; use --write to save)")
         print("US names:", ", ".join(f"{s['symbol']}={s['name']}" for s in us))

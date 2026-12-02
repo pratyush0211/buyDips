@@ -13,7 +13,7 @@
     <h1>Found in your {{ "photo" if via == "ai" else "file" }}</h1>
   </header>
 
-  {% if found == 0 and not suggestions %}
+  {% if found == 0 and not suggestions and not unpriced %}
     <div class="warnbox">We couldn't find any stocks we cover. We cover every company listed on the NSE or BSE that has a market price, the Nasdaq-100 and two gold and silver funds. A clearer or closer picture often helps, or you can search for the stock by name.</div>
     <p><a class="btn btn-primary" href="/buckets/{{ b.id }}">Back to {{ b.name }}</a></p>
   {% else %}
@@ -49,6 +49,10 @@
   <h2 class="lgroup-title">Already in this bucket</h2>
   <p class="fine">{% for it in already %}{{ it.name }}{{ ", " if not loop.last }}{% endfor %}</p>
   {% endif %}
+  {% endif %}
+  {% if unpriced %}
+  <div class="warnbox"><b>Found, but we can't follow {{ "it" if unpriced|length == 1 else "them" }}:</b> {{ unpriced|join(", ") }}.
+    {{ "This is" if unpriced|length == 1 else "These are" }} listed on the NSE or BSE, but our price source (Yahoo Finance) has no prices for {{ "it" if unpriced|length == 1 else "them" }}, and without a price we can't tell when {{ "it" if unpriced|length == 1 else "they" }} fall. So {{ "it isn't" if unpriced|length == 1 else "they aren't" }} offered.</div>
   {% endif %}
   {% if unknown %}
   <details class="pastebox"><summary>{{ unknown|length }} we read but don't cover</summary>

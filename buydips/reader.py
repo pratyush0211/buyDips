@@ -43,12 +43,22 @@ class Result:
     found: List[dict] = field(default_factory=list)       # catalog items
     unknown: List[str] = field(default_factory=list)      # names that were read but are not in the catalog
     suggestions: dict = field(default_factory=dict)       # {name read: companies it might mean}, for the person to confirm
+    unpriced: List[str] = field(default_factory=list)     # real listed companies we can't follow: Yahoo has no prices
     via: str = "file"                                     # "ai" when a picture had to be read by Claude
 
 
 def _result(found: List[dict], unknown: List[str], via: str = "file") -> Result:
-    suggestions, left = importer.suggestions_for(unknown, found)
-    return Result(found=found, unknown=left, suggestions=suggestions, via=via)
+    unpriced: List[str] = []
+    rest: List[str] = []
+    for label in unknown:
+        name = importer.unpriced_match(label)
+        if name:
+            if name not in unpriced:
+                unpriced.append(name)
+        else:
+            rest.append(label)
+    suggestions, left = importer.suggestions_for(rest, found)
+    return Result(found=found, unknown=left, suggestions=suggestions, unpriced=unpriced, via=via)
 
 
 def ai_ready() -> bool:

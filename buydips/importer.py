@@ -8,7 +8,7 @@ import csv
 import io
 import re
 import zipfile
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Optional
 from xml.etree import ElementTree as ET
 
 from . import catalog
@@ -201,6 +201,44 @@ def _loose_name(words: List[str]):
         best = [item for n, item in around if n == longest]
         if len(best) == 1:
             return best[0]
+    return None
+
+
+def _load_unpriced() -> Dict[str, str]:
+    import json
+    from pathlib import Path
+    try:
+        return json.loads((Path(__file__).parent / "unpriced.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+_UNPRICED = _load_unpriced()                                   # {SYMBOL.NS/.BO: name}: listed, but Yahoo has no prices
+_UNPRICED_NAMES: Dict[str, str] = {}
+_UNPRICED_FIRST: Dict[str, list] = {}
+for _s, _n in _UNPRICED.items():
+    _UNPRICED_NAMES.setdefault(norm(_n), _n)
+    _w = norm(_n).split()
+    if _w:
+        _UNPRICED_FIRST.setdefault(_w[0], []).append((_w, _n))
+
+
+def unpriced_match(label: str) -> Optional[str]:
+    """The name of a real NSE/BSE company, matching what was read, that we can't follow because Yahoo has no prices
+    for it. Same strictness as the main matcher: an exact name or ticker, or one company's name starting with it."""
+    v = label.strip()
+    sym = _SUFFIXES.sub("", re.sub(r"^(NSE|BSE)\s*[:\-]\s*", "", v, flags=re.I)).strip().upper()
+    for suffix in (".NS", ".BO"):
+        if sym + suffix in _UNPRICED and sym not in _BY_SYMBOL and re.fullmatch(r"[A-Z0-9&]{3,20}", sym):
+            return _UNPRICED[sym + suffix]
+    n = norm(v)
+    if n in _UNPRICED_NAMES:
+        return _UNPRICED_NAMES[n]
+    words = n.split()
+    if len(words) >= 2:
+        hits = [name for ws, name in _UNPRICED_FIRST.get(words[0], []) if ws[:len(words)] == words]
+        if len(set(hits)) == 1:
+            return hits[0]
     return None
 
 

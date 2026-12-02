@@ -493,12 +493,12 @@ def create_app() -> Flask:
         except reader.ReadError as exc:
             return page("We couldn't read that", str(exc), 400)
         log.info("bucket import: via=%s found=%d unknown=%d", result.via, len(result.found),
-                 len(result.unknown) + len(result.suggestions))
+                 len(result.unknown) + len(result.suggestions) + len(result.unpriced))
         have = {i["symbol"] for i in db.bucket_items_for([b["id"]])[b["id"]]}
         new = [i for i in result.found if i["symbol"] not in have]
         room = max(0, config.MAX_BUCKET_ITEMS - len(have))
         return render_template("bucket_import.html", user=user, tab="buckets", b=b, new=new, already=[i for i in result.found if i["symbol"] in have],
-                               unknown=result.unknown, suggestions=result.suggestions, room=room, checked={i["symbol"] for i in new[:room]}, via=result.via,
+                               unknown=result.unknown, suggestions=result.suggestions, unpriced=result.unpriced, room=room, checked={i["symbol"] for i in new[:room]}, via=result.via,
                                max_items=config.MAX_BUCKET_ITEMS, found=len(result.found))
 
     @app.route("/buckets/<int:bucket_id>/remove", methods=["POST"])
