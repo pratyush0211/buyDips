@@ -18,7 +18,7 @@ MAX_ROWS = 5000
 _MAX_XML = 20_000_000          # decompressed XML limit: protects against zip bombs
 _STOP = {"ltd", "limited", "inc", "corp", "corporation", "co", "company", "the", "pvt", "private", "plc"}
 _HEADER_WORDS = re.compile(r"symbol|scrip|ticker|instrument|stock|company|security|name", re.I)
-_SKIP_ROWS = re.compile(r"^(grand\s+)?total|^net\b|^sub\s*total|^summary|^holdings?$|^equity$|^stocks?$|^mutual funds?$", re.I)
+_SKIP_ROWS = re.compile(r"^(grand\s+)?total\b|^net\b|^sub\s*total|^summary|^holdings?$|^equity$|^stocks?$|^mutual funds?$", re.I)
 # A cell that is only one of these words is a label ("Total", a column heading), never a company, even though some
 # are also NSE symbols (TOTAL, AVG). Checked before matching; a longer cell such as "Total Transport Systems" still matches.
 _BARE_LABEL = re.compile(r"((grand\s+|sub\s*)?total|net|summary|holdings?|equity|stocks?|mutual\s+funds?|avg|average)[:.\s]*", re.I)

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, config, db, emails, importer, links, markets, performance
+from . import briefs, buckets as bucketmath, card, catalog, config, db, emails, importer, links, markets, performance, reader
 from .data import YahooProvider
 from .mailer import send_email
 
@@ -434,7 +434,7 @@ def create_app() -> Flask:
             results = [i for i in catalog.ITEMS if i["type"] in catalog.TRADED and i["symbol"] not in have
                        and q in catalog.search_text(i)][:12]
         popular = [catalog.BY_SYMBOL[x] for x in _POPULAR if x in catalog.BY_SYMBOL and x not in have] if not items and not q else []
-        return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, have_symbols=" ".join(sorted(have)), v=bucketmath.view(items, quotes),
+        return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=bucketmath.view(items, quotes),
                                synced=_synced_text(quotes), q=q, results=results, flag_pct=f"{config.BUCKET_FLAG_PCT:g}",
                                full=len(items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
                                changed=request.args.get("changed"), n_added=request.args.get("n", type=int),
@@ -465,6 +465,43 @@ def create_app() -> Flask:
         partial = "full" in outcome.values()
         return redirect(url_for("bucket_page", bucket_id=b["id"], n=added if added > 1 else None,
                                 changed=("partial" if partial else "added") if added else None))
+
+    @app.route("/buckets/<int:bucket_id>/import", methods=["GET", "POST"])
+    def bucket_import(bucket_id):
+        """Find the stocks in an uploaded photo, screenshot or document and show them to tick before anything is added.
+        Nothing is stored: the preview carries the symbols, and 'Add' goes through the ordinary add route."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        b = _bucket_or_404(user, bucket_id)
+        if request.method == "GET":
+            return redirect(url_for("bucket_page", bucket_id=b["id"]))
+        request.max_content_length = reader.MAX_UPLOAD + 200_000      # this route alone accepts a file (the site default is 64 KB)
+        check_csrf()
+        upload = request.files.get("file")
+        if not upload or not upload.filename:
+            return page("Choose a file", "Pick a photo, screenshot or document that shows your stocks.", 400)
+        data = upload.read(reader.MAX_UPLOAD + 1)
+
+        def claim():
+            outcome = db.claim_read(user["id"], config.READ_PER_USER_DAILY, config.READ_DAILY_BUDGET)
+            if outcome == "user":
+                raise reader.ReadError(f"You've used today's {config.READ_PER_USER_DAILY} photo reads. Documents still work, "
+                                       "or search for the stock instead. Your reads reset at midnight UTC (5:30 AM IST).")
+            if outcome == "site":
+                raise reader.ReadError("Photo reading is very busy today. Try again tomorrow, or search for the stock instead.")
+
+        try:
+            result = reader.read_upload(upload.filename, data, claim=claim, refund=lambda: db.refund_read(user["id"]))
+        except reader.ReadError as exc:
+            return page("We couldn't read that", str(exc), 400)
+        log.info("bucket import: via=%s found=%d unknown=%d", result.via, len(result.found), len(result.unknown))
+        have = {i["symbol"] for i in db.bucket_items_for([b["id"]])[b["id"]]}
+        new = [i for i in result.found if i["symbol"] not in have]
+        room = max(0, config.MAX_BUCKET_ITEMS - len(have))
+        return render_template("bucket_import.html", user=user, tab="buckets", b=b, new=new, already=[i for i in result.found if i["symbol"] in have],
+                               unknown=result.unknown, room=room, checked={i["symbol"] for i in new[:room]}, via=result.via,
+                               max_items=config.MAX_BUCKET_ITEMS, found=len(result.found))
 
     @app.route("/buckets/<int:bucket_id>/remove", methods=["POST"])
     def bucket_remove(bucket_id):

@@ -616,3 +616,9 @@ a.lval { color: var(--brand); }
 .quiet-ico { color: var(--brand); padding-top: 2px; }
 
 .show-heads .tab-note { display: none; }   /* the "search for more" hint is for browsing the list, not for results */
+
+.readform { margin: 12px 0 6px; }
+.readform .readpill { cursor: pointer; }
+.readform .readpill.is-busy { opacity: .7; pointer-events: none; }
+.readform input[type=file]:focus-visible + .nojs-only, .readform .readpill:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
+.readform #readstatus { margin: 8px 0 0; color: var(--muted); }

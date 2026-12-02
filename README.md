@@ -28,6 +28,7 @@ With no email configured, sign-in links and codes are printed to the server log 
 
 - **Website**: Render (`render.yaml`). Set `DATABASE_URL`, `SECRET_KEY`, `EMAIL_API_KEY`, `MAIL_FROM`, `EMAIL_PROVIDER`.
 - **Scheduled job**: GitHub Actions. Secrets: `DATABASE_URL`, `SECRET_KEY`, `EMAIL_API_KEY`, and `ANTHROPIC_API_KEY` for the daily brief (the AI research runs in this job, not on the website). Repository variable: `BASE_URL`.
+- **Photo and document reading** (a bucket's "Add from a photo or file"): PDF, Word, Excel and CSV files are read on the website itself with no AI. A photo, screenshot or scanned PDF is read by Claude, so the **website** (Render) also needs `ANTHROPIC_API_KEY`; without it photos are simply not offered. Settings: `READER_MODEL` (default `claude-haiku-5-5`), `READ_PER_USER_DAILY` (10) and `READ_DAILY_BUDGET` (300 a day for the whole site), `READ_MAX_BYTES` (8 MB). Nothing uploaded is stored; only a per-day count of photo reads is kept.
 - `SECRET_KEY` must be **identical** in both places: it signs the unsubscribe links in emails.
 
 ## Notes

@@ -131,6 +131,15 @@ signin_pins = Table(
 )
 PINS_KEPT = 3
 
+# One row per photo or scanned PDF read by the AI: who and when, so each person (and the whole site) can read only so
+# many a day. Nothing about the file, the stocks in it or the result is kept.
+reads = Table(
+    "reads", metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("user_id", Integer, nullable=False),
+    Column("created_at", DateTime, nullable=False),
+)
+
 _engine = None
 
 
@@ -319,7 +328,32 @@ def delete_user(user_id: int) -> None:
         conn.execute(delete(buckets).where(buckets.c.user_id == user_id))
         conn.execute(delete(alerts_sent).where(alerts_sent.c.user_id == user_id))
         conn.execute(delete(subscriptions).where(subscriptions.c.user_id == user_id))
+        conn.execute(delete(reads).where(reads.c.user_id == user_id))
         conn.execute(delete(users).where(users.c.id == user_id))
+
+
+# ---------- photo reading allowance ----------
+
+def claim_read(user_id: int, per_user: int, budget: int) -> str:
+    """Record one AI read if this person and the whole site are under today's (UTC) caps: "ok", "user" or "site"."""
+    start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    with engine().begin() as conn:
+        conn.execute(delete(reads).where(reads.c.created_at < start - timedelta(days=2)))      # tidy up
+        today = reads.c.created_at >= start
+        if conn.execute(select(func.count()).select_from(reads).where(today & (reads.c.user_id == user_id))).scalar() >= per_user:
+            return "user"
+        if conn.execute(select(func.count()).select_from(reads).where(today)).scalar() >= budget:
+            return "site"
+        conn.execute(insert(reads).values(user_id=user_id, created_at=_now()))
+    return "ok"
+
+
+def refund_read(user_id: int) -> None:
+    """Give back the newest read: the AI could not be reached, which is not the person's doing."""
+    with engine().begin() as conn:
+        newest = conn.execute(select(reads.c.id).where(reads.c.user_id == user_id).order_by(reads.c.id.desc()).limit(1)).scalar()
+        if newest is not None:
+            conn.execute(delete(reads).where(reads.c.id == newest))
 
 
 # ---------- subscriptions ----------

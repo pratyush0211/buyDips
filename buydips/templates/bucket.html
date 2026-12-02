@@ -10,6 +10,17 @@
     <input id="q" type="search" name="q" value="{{ q }}" placeholder="Search, e.g. Reliance or Gold" autocomplete="off" autocapitalize="none" spellcheck="false">
     <button class="btn btn-ghost nojs-only">Search</button>
   </form>
+  <form class="readform" method="post" action="/buckets/{{ b.id }}/import" enctype="multipart/form-data" data-readform>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label class="pill readpill" for="readfile">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8a2 2 0 0 1 2-2h1.5l1.2-1.6A1 1 0 0 1 9.5 4h5a1 1 0 0 1 .8.4L16.5 6H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+      <span class="readlabel">{% if read_ai %}Add from a photo or file{% else %}Add from a file{% endif %}</span>
+    </label>
+    <input type="file" id="readfile" name="file" class="sr-only" accept="{% if read_ai %}image/png,image/jpeg,image/webp,{% endif %}.pdf,.docx,.xlsx,.csv,.txt">
+    <button class="btn btn-ghost nojs-only">Read it</button>
+    <p class="fine tight" id="readnote">{% if read_ai %}A screenshot, photo, PDF, Word or Excel file. We only read the stock names.{% else %}A PDF, Word or Excel file. We only read the stock names.{% endif %}</p>
+    <p class="fine" id="readstatus" role="status" hidden></p>
+  </form>
   <ul class="lrows" id="bsearch-results" aria-live="polite" hidden></ul>
   <p class="fine" id="bsearch-empty" hidden>No match. Try part of the name or the ticker.</p>
   <div id="stage" class="stage" hidden>
@@ -167,4 +178,4 @@
   <p class="fine">Each stock is measured from its price on the day you added it. We email you once, the first time a stock is down {{ flag_pct }}% or more. Prices come from a third-party source and may be delayed.</p>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/bucketsearch.js" defer></script>{% endblock %}
+{% block scripts %}<script src="/static/bucketsearch.js" defer></script><script src="/static/bucketimport.js" defer></script>{% endblock %}

@@ -87,6 +87,12 @@ START_LEVELS = (2.0, 3.0, 5.0)
 # The daily brief: once each morning, Claude researches the few followed stocks that triggered a technical signal.
 # With no key set nothing is researched and pages simply have no brief.
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+# Reading the stocks out of an uploaded photo or scanned PDF (documents with text are read without any AI). With no key
+# set, photos are simply not accepted. The caps keep the bill small: per person per day, and for the whole site.
+READER_MODEL = os.getenv("READER_MODEL", "claude-haiku-5-5").strip()
+READ_MAX_BYTES = int(os.getenv("READ_MAX_BYTES", str(8_000_000)))
+READ_PER_USER_DAILY = int(os.getenv("READ_PER_USER_DAILY", "10"))
+READ_DAILY_BUDGET = int(os.getenv("READ_DAILY_BUDGET", "300"))
 BRIEF_MODEL = os.getenv("BRIEF_MODEL", "claude-haiku-5-5").strip()   # the cheapest model; set claude-sonnet-5-5 for sharper judgement at ~20x the token price
 BRIEF_MAX_PER_DAY = int(os.getenv("BRIEF_MAX_PER_DAY", "25"))   # hard ceiling on stocks researched per day (the cost cap)
 BRIEF_MAX_SEARCHES = int(os.getenv("BRIEF_MAX_SEARCHES", "1"))             # web pages read are most of the cost: one search is usually enough

@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% block title %}Add from your {{ "photo" if via == "ai" else "file" }} · {{ b.name }} · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page">
+  <a class="backlink" href="/buckets/{{ b.id }}">{{ b.name }}</a>
+  <header class="large-head tight">
+    <h1>Found in your {{ "photo" if via == "ai" else "file" }}</h1>
+  </header>
+
+  {% if found == 0 %}
+    <div class="warnbox">We couldn't find any stocks we cover. We cover every company listed on the NSE, the Nasdaq-100 and two gold and silver funds. A clearer or closer picture often helps, or you can search for the stock by name.</div>
+    <p><a class="btn btn-primary" href="/buckets/{{ b.id }}">Back to {{ b.name }}</a></p>
+  {% else %}
+  <p class="lead small">We found <b>{{ found }}</b> {{ "stock" if found == 1 else "stocks" }} we cover. Untick any you don't want in this bucket.</p>
+  {% if new %}
+  <form method="post" action="/buckets/{{ b.id }}/add" data-busy="Adding&hellip;">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if new|length > room %}<p class="fine">A bucket holds up to {{ max_items }}. We ticked the first {{ room }}; tick others only if you remove something first.</p>{% endif %}
+    <ul class="lrows">
+      {% for it in new %}
+      <li class="lrow">
+        <label class="lident impchk" for="s{{ loop.index }}">{{ icon(it.symbol) }}<div class="lmain"><span class="lname">{{ it.name }}</span><span class="lsub">{{ it.symbol }} &middot; {{ "India" if it.group == "India" else "US" }}</span></div></label>
+        <input type="checkbox" class="switch" id="s{{ loop.index }}" name="symbol" value="{{ it.symbol }}" {% if it.symbol in checked %}checked{% endif %}>
+      </li>
+      {% endfor %}
+    </ul>
+    <button class="btn btn-primary btn-block">Add to {{ b.name }}</button>
+    <p class="fine tight">They're measured from today's price once added.</p>
+  </form>
+  {% else %}
+  <p><a class="btn btn-primary" href="/buckets/{{ b.id }}">Back to {{ b.name }}</a></p>
+  {% endif %}
+  {% if already %}
+  <h2 class="lgroup-title">Already in this bucket</h2>
+  <p class="fine">{% for it in already %}{{ it.name }}{{ ", " if not loop.last }}{% endfor %}</p>
+  {% endif %}
+  {% endif %}
+  {% if unknown %}
+  <details class="pastebox"><summary>{{ unknown|length }} we read but don't cover</summary>
+    <p class="fine">{{ unknown|join(", ") }}. We cover every company listed on the NSE, the Nasdaq-100 and two gold and silver funds, so mutual funds, stocks listed only on the BSE and other items aren't listed.</p>
+  </details>
+  {% endif %}
+  <p class="fine tight">{% if via == "ai" %}Your picture was read once by Claude (Anthropic) to find the names, and it wasn't saved by us.{% else %}Your file was read here and wasn't saved.{% endif %} Only the stocks you add are kept.</p>
+</div>
+{% endblock %}
