@@ -86,12 +86,30 @@ document.addEventListener("change", function (e) {
     var box = document.getElementById("sharelink");
     if (box) { box.select(); try { document.execCommand("copy"); say("Link copied."); } catch (e) { say("Press and hold the link to copy it."); } }
   }
-  var btn = document.querySelector("[data-share]:not([data-noimage])");      // lists of share buttons share the link only: one prefetched picture would be the wrong one for the others
-  if (btn && window.fetch && window.File) {
-    fetch(btn.getAttribute("data-image")).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
-      if (blob) file = new File([blob], "buydips-bucket.png", { type: "image/png" });
-    }).catch(function () {});
+  // Every share button that names a picture (data-image) shares that picture with the link. The picture is fetched the moment
+  // someone points at, touches or tabs to the button (and at once for the first one on the page), so it is ready by the click.
+  var files = new WeakMap(), pending = new WeakMap();
+  function load(b) {
+    if (pending.has(b)) return pending.get(b);
+    var p = (window.fetch && window.File ? fetch(b.getAttribute("data-image")) : Promise.reject())
+      .then(function (r) { return r.ok ? r.blob() : null; })
+      .then(function (blob) { if (!blob) return null; var f = new File([blob], "buydips.png", { type: "image/png" }); files.set(b, f); return f; })
+      .catch(function () { return null; });
+    pending.set(b, p);
+    return p;
   }
+  function ready(b) {                                   // the picture if it arrives within a couple of seconds, else nothing
+    if (files.has(b)) return Promise.resolve(files.get(b));
+    return Promise.race([load(b), new Promise(function (res) { setTimeout(function () { res(null); }, 2500); })]);
+  }
+  var first = document.querySelector("[data-share][data-image]");
+  if (first) load(first);
+  ["pointerenter", "touchstart", "focusin"].forEach(function (ev) {
+    document.addEventListener(ev, function (e) {
+      var t = e.target.closest && e.target.closest("[data-share][data-image]");
+      if (t) load(t);
+    }, { passive: true });
+  });
   document.addEventListener("click", function (e) {
     var c = e.target.closest && e.target.closest("[data-copy]");
     if (c) { copy(c.getAttribute("data-copy")); return; }
@@ -99,13 +117,15 @@ document.addEventListener("change", function (e) {
     if (!b) return;
     var url = b.getAttribute("data-url"), title = b.getAttribute("data-title"), text = title + " on buyDips";
     if (!navigator.share) { copy(url); return; }
-    var withImage = b === btn && file && navigator.canShare && navigator.canShare({ files: [file] });
-    var p = withImage ? navigator.share({ files: [file], title: title, text: text + " " + url })
-                      : navigator.share({ title: title, text: text, url: url });
-    p.catch(function (err) {
-      if (err && err.name === "AbortError") return;
-      if (withImage) { navigator.share({ title: title, text: text, url: url }).catch(function (e2) { if (!e2 || e2.name !== "AbortError") copy(url); }); }
-      else copy(url);
+    (b.hasAttribute("data-image") ? ready(b) : Promise.resolve(null)).then(function (file) {
+      var withImage = file && navigator.canShare && navigator.canShare({ files: [file] });
+      var p = withImage ? navigator.share({ files: [file], title: title, text: text + " " + url })
+                        : navigator.share({ title: title, text: text, url: url });
+      return p.catch(function (err) {
+        if (err && err.name === "AbortError") return;
+        if (withImage) { navigator.share({ title: title, text: text, url: url }).catch(function (e2) { if (!e2 || e2.name !== "AbortError") copy(url); }); }
+        else copy(url);
+      });
     });
   });
 })();

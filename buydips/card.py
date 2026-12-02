@@ -299,6 +299,111 @@ def render(model: dict, kind: str = "story") -> bytes:
     return data
 
 
+def _para(d, text: str, name: str, size: int, x: int, y: int, max_w: int, lines: int, fill, lh: float = 1.35) -> int:
+    """Wrap sans-serif text into at most `lines` lines (the last one ends in … if cut). Returns the y below the text."""
+    f = font(name, size)
+    words, rows, cur = text.split(), [], ""
+    for w in words:
+        trial = (cur + " " + w).strip()
+        if d.textlength(trial, font=f) <= max_w * S or not cur:
+            cur = trial
+        else:
+            rows.append(cur)
+            cur = w
+    rows.append(cur)
+    if len(rows) > lines:
+        rows = rows[:lines]
+        rows[-1] = _ellipsis(d, rows[-1] + " …", f, max_w)
+    for i, row in enumerate(rows):
+        _t(d, (x, y + i * size * lh), row, f, fill)
+    return int(y + len(rows) * size * lh)
+
+
+def _figures(d, parts, x0: int, x1: int, y: int, h: int, label_size: int, value_size: int) -> None:
+    """A row of little boxes, one per period: its label and its percentage."""
+    n = max(1, len(parts))
+    gap = 18
+    w = (x1 - x0 - gap * (n - 1)) / n
+    for i, (label, v) in enumerate(parts):
+        bx = x0 + i * (w + gap)
+        _box(d, bx, y, bx + w, y + h, 22, WHITE, LINE)
+        _t(d, (bx + 24, y + 20), label.upper(), font("Geist-Bold.ttf", label_size), MUTED, spacing=2)
+        _t(d, (bx + 24, y + h - 20), f"{v:+.1f}%", font("Geist-Bold.ttf", value_size), UP if v >= 0 else DOWN, anchor="ls")
+
+
+def _mover_story(m: dict) -> Image.Image:
+    W, H = SIZES["story"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    tone = UP if m["tone"] == "up" else DOWN
+    _logo(d, 72, 60, 60)
+    _wordmark(d, 148, 108, 58)
+    _t(d, (72, 178), "RISING" if m["tone"] == "up" else "FALLING", font("Geist-Bold.ttf", 26), tone, spacing=5)
+    f, nm = _name_fit(d, m["name"], "Geist-Bold.ttf", 40, W - 330, 28)
+    _t(d, (72, 246), nm, f, INK, anchor="lm")
+    _chip(d, W - 72, 225, m["market"])
+    end = _title(d, m["title"], 276, W - 144, 84, 400, 72)
+    _t(d, (72, end + 90), m["move_text"], font("Geist-Bold.ttf", 118), tone, anchor="ls")
+    _t(d, (72 + d.textlength(m["move_text"], font=font("Geist-Bold.ttf", 118)) / S + 24, end + 90), m["over"], font("Geist-Medium.ttf", 34), MUTED, anchor="ls")
+    top = end + 130
+    _box(d, 56, top, W - 56, top + 330, 34, WHITE, LINE)
+    _t(d, (96, top + 34), m["chart_label"].upper(), font("Geist-Bold.ttf", 22), MUTED, spacing=4)
+    _series_chart(d, (110, top + 90, W - 110, top + 290), m["series"], m["tone"])
+    fy = top + 352
+    _figures(d, m["parts"], 56, W - 56, fy, 104, 20, 44)
+    y = fy + 104 + 34
+    if m.get("news"):
+        y = _para(d, "NEWS: " + m["news"], "Geist-Bold.ttf", 30, 72, y, W - 144, 2, TEAL) + 6
+    _para(d, m["story"], "Geist-Regular.ttf", 29, 72, y, W - 144, 4 if not m.get("news") else 3, INK)
+    _t(d, (72, H - 100), "More at buydips.in" + (f"  ·  prices as of {m['as_of']}" if m.get("as_of") else ""), font("Geist-Bold.ttf", 30), INK)
+    _t(d, (72, H - 54), "For information only, not investment advice.", font("Geist-Regular.ttf", 26), MUTED)
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def _mover_link(m: dict) -> Image.Image:
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    tone = UP if m["tone"] == "up" else DOWN
+    _logo(d, 60, 48, 52)
+    _wordmark(d, 124, 90, 50)
+    _t(d, (60, 156), "RISING" if m["tone"] == "up" else "FALLING", font("Geist-Bold.ttf", 22), tone, spacing=4)
+    f, nm = _name_fit(d, m["name"], "Geist-Bold.ttf", 34, 600, 24)
+    _t(d, (60, 218), nm, f, INK, anchor="lm")
+    end = _title(d, m["title"], 244, 640, 60, 340, 60)
+    _t(d, (60, end + 78), m["move_text"], font("Geist-Bold.ttf", 92), tone, anchor="ls")
+    _t(d, (60, end + 118), m["over"], font("Geist-Medium.ttf", 28), MUTED)
+    _para(d, m.get("news") or m["story"], "Geist-Regular.ttf", 25, 60, H - 150, 640, 3, INK, 1.3)
+    _box(d, 740, 48, W - 48, H - 48, 30, WHITE, LINE)
+    _t(d, (780, 96), m["chart_label"].upper(), font("Geist-Bold.ttf", 20), MUTED, spacing=3)
+    _series_chart(d, (780, 150, W - 90, H - 170), m["series"], m["tone"], width=5)
+    _t(d, (780, H - 128), "  ·  ".join(f"{v:+.1f}%" for _, v in m["parts"]), font("Geist-Bold.ttf", 30), tone)
+    _t(d, (780, H - 80), "Not investment advice", font("Geist-Medium.ttf", 22), MUTED)
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_mover(model: dict, kind: str = "story") -> bytes:
+    """PNG for a Movers stock. `model`: name, market, title, move_text, over, tone, parts [(label, pct)], story, news (optional
+    headline), series (closes), chart_label, as_of. kind: story, link, chart."""
+    key = repr(("mover", kind, model["name"], model["title"], model["move_text"], model["tone"], tuple(model["parts"]), model.get("news"),
+                model["story"], round(model["series"][-1], 2), len(model["series"]), model.get("as_of")))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    clean = lambda t: printable(t.replace("\u20b9", "Rs "), "Geist-Regular.ttf") if t else t   # noqa: E731  (the fonts have no rupee sign: write Rs)
+    model = {**model, "name": printable(model["name"], "Geist-Bold.ttf"), "title": printable(model["title"]), "story": clean(model["story"]),
+             "news": clean(model.get("news")), "parts": [(clean(a), b) for a, b in model["parts"]]}
+    img = {"story": _mover_story, "link": _mover_link, "chart": _chart_png}[kind](model)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 64:
+            _cache.clear()
+        _cache[key] = data
+    return data
+
+
 def render_brief(model: dict, kind: str = "story") -> bytes:
     """PNG for a daily brief. `model`: name, market, headline, series (closes), tone, move, signals. kind: story, link, chart."""
     key = repr(("brief", kind, model["name"], model["headline"], model.get("move"), model["tone"], len(model["series"]),

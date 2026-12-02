@@ -718,3 +718,10 @@ a.lval { color: var(--brand); }
 .mv-public .mv-parts { margin: 14px 0; } .mv-public .mv-ai { margin: 6px 0 4px; }
 .mv-story { margin: 10px 0 4px; font-size: 15px; line-height: 1.5; color: var(--ink); }
 .mv-welcome { margin: 0 0 14px; padding: 12px 14px; border-radius: 12px; background: var(--brand-soft); color: var(--brand); font-size: 15px; }
+.mv-names { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; padding: 0; }
+.mv-name { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px; border-radius: 12px; background: rgba(255,255,255,.08); color: var(--band-ink); text-decoration: none; font-size: 15px; }
+.mv-name b { font-weight: 650; }
+.mv-name-up b { color: #86e0a8; } .mv-name-down b { color: #ff9b9b; }
+.mv-name:hover, .mv-name:focus-visible { background: rgba(255,255,255,.16); }
+html { scroll-behavior: smooth; } .mv-card:target { outline: 2px solid var(--brand); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

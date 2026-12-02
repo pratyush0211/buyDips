@@ -269,10 +269,12 @@ def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3
     db.set_subscriptions(uid, {"TCS.NS": 3.0, "RELIANCE.NS": 3.0})
     scan_saved()
     up = client.get("/movers").get_data(as_text=True)
-    assert up.index("Your stocks <span>") < up.index("Tata Consultancy") < up.index("Everything else") < up.index("Infosys")
+    lists = up.split('id="mine"')[1]                                                          # below the summary: the lists themselves
+    assert lists.index("Tata Consultancy") < lists.index("Everything else") < lists.index("Infosys")
     assert "Up 3 weeks running" in up and "Reliance Industries" not in up.split("Everything else")[1] and "Reliance Industries" not in up.split("Everything else")[0].split("Your stocks <span>")[1]
     down = client.get("/movers?dir=down").get_data(as_text=True)
-    assert "Reliance Industries" in down.split("Everything else")[0] and "Down 2 weeks running" in down and "Tata Consultancy" not in down
+    cards = down.split('id="mine"')[1]
+    assert "Reliance Industries" in cards.split("Everything else")[0] and "Down 2 weeks running" in down and "Tata Consultancy" not in cards
     assert 'data-why="TCS.NS"' in up
     assert 'href="/movers?dir=down&amp;span=weeks"' in up and 'aria-current="true"' in up       # the switches are plain links
 
@@ -727,7 +729,7 @@ def test_public_pages_reveal_nothing_about_people_and_refuse_anything_not_on_the
 def test_the_share_button_on_a_list_shares_the_link_not_the_wrong_picture():
     from pathlib import Path
     js = (Path(__file__).parent.parent / "buydips/static/site.js").read_text()
-    assert '[data-share]:not([data-noimage])' in js and "b === btn && file" in js
+    assert '[data-share][data-image]' in js and "ready(b)" in js and "pointerenter" in js
 
 
 # ---------------------------------------------------------------- always fresh for the person's own stocks, and AI kept small
@@ -800,3 +802,33 @@ def test_every_card_explains_itself_in_plain_sentences():
     assert "Rose 3 weeks in a row" in text and "12.5% in all" in text and "bounce back" in text and "still 35% below its highest price of the past year" in text
     down = " ".join(movers.story({"kind": "down", "span": "months", "tier": 1, "w1": -22.0, "w2": 0, "w3": 0, "move": -22.0, "price": 80.0, "dd52": -50.0, "extended": False}, "$"))
     assert "Fell 22.0% in just the last month" in down and "50% below its highest price" in down and "bounce" not in down
+
+
+def test_the_summary_lists_your_moving_stocks_by_name_and_each_one_jumps_to_its_card(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "RELIANCE.NS": 3.0})
+    scan_saved()
+    html = client.get("/movers").get_data(as_text=True)
+    hero = html.split('class="mv-names"')[1].split("</ul>")[0]
+    assert "Tata Consultancy" in hero and "Reliance Industries" in hero
+    assert 'href="/movers?dir=up&amp;span=weeks#s-TCS-NS"' in hero and 'href="/movers?dir=down&amp;span=weeks#s-RELIANCE-NS"' in hero
+    assert 'href="/movers?dir=up&amp;span=weeks#mine"' in html and 'id="mine"' in html
+    assert 'id="s-TCS-NS"' in client.get("/movers?dir=up&span=weeks").get_data(as_text=True)      # the jump target exists on the page the link opens
+
+
+def test_the_share_picture_has_the_move_the_weekly_figures_the_story_and_the_news(client):
+    from io import BytesIO
+    from PIL import Image
+    db.save_movers("2026-11-28", month_and_week_rows())
+    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
+    for kind, size in (("story", (1080, 1350)), ("link", (1200, 630))):
+        r = client.get(f"/m/2026-11-28/weeks/INFY.NS/{kind}.png")
+        assert r.status_code == 200 and Image.open(BytesIO(r.data)).size == size
+    from buydips import card
+    base = {"name": "Infosys", "market": "IN", "title": "Up 3 weeks running", "move_text": "+12.5%", "over": "over 3 weeks", "tone": "up",
+            "parts": [("Before that", 4.0), ("The week before", 4.0), ("Last week", 4.0)], "story": "Rose 3 weeks in a row. Price now ₹1,500.00.",
+            "series": [100 + i for i in range(14)], "chart_label": "Last 3 months", "as_of": "27 Nov"}
+    a, b = card.render_mover(base), card.render_mover({**base, "news": "Infosys wins a large deal"})
+    assert a != b and card.render_mover({**base, "parts": [("Last week", 11.0)], "title": "Up sharply this week"})   # a one-figure card draws too
+    assert card.render_mover({**base, "story": "x " * 400, "news": "y " * 200}, "link")                            # very long text is cut, not a crash

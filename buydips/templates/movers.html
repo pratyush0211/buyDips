@@ -27,9 +27,13 @@
       {% set moved = m.hero_up + m.hero_down %}
       <h2>{% if moved == m.followed %}{{ "Your stock" if m.followed == 1 else "All " ~ m.followed ~ " of your stocks" }} moved a lot this week.{% else %}{{ moved }} of your {{ m.followed }} stocks moved a lot this week.{% endif %}</h2>
       <p class="mv-hero-pills">
-        <a class="mv-pill mv-pill-up" href="{{ url('up', 'weeks') }}"><b>{{ m.hero_up }}</b> rising</a>
-        <a class="mv-pill mv-pill-down" href="{{ url('down', 'weeks') }}"><b>{{ m.hero_down }}</b> falling</a>
+        <a class="mv-pill mv-pill-up" href="{{ url('up', 'weeks') }}#mine"><b>{{ m.hero_up }}</b> rising</a>
+        <a class="mv-pill mv-pill-down" href="{{ url('down', 'weeks') }}#mine"><b>{{ m.hero_down }}</b> falling</a>
       </p>
+      <ul class="mv-names" aria-label="Your stocks that moved">
+        {% for n in m.hero_names %}<li><a class="mv-name mv-name-{{ n.kind }}" href="{{ url(n.kind, 'weeks') }}#s-{{ n.symbol|replace('.', '-') }}">{{ n.name }} <b>{{ n.move }}</b></a></li>{% endfor %}
+      </ul>
+      <p class="mv-hero-p">Tap a name to see it. Or use the buttons to see all the rising or all the falling ones.</p>
     {% else %}
       <h2>A quiet week for your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }}.</h2>
       <p class="mv-hero-p">None of them rose or fell by much. Below is what moved elsewhere.</p>
@@ -71,7 +75,7 @@
     Rarely traded stocks are left out.
   </p>
 
-  <h2 class="mv-h">Your stocks <span>{{ m.n_mine }}</span></h2>
+  <h2 class="mv-h" id="mine">Your stocks <span>{{ m.n_mine }}</span></h2>
   {% if not m.followed %}
     <p class="mv-calm">Nothing yet, because you aren't following any stocks. <a href="/watchlist">Choose some</a>.</p>
   {% elif not m.n_mine %}

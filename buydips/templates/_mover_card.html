@@ -29,7 +29,7 @@
   {% if r.as_of_text %}<p class="mv-cap">Prices as of {{ r.as_of_text }}</p>{% endif %}
   <div class="mv-ai" data-slot>{{ ai(r.state, r.brief, r.symbol) }}</div>
   <div class="mv-foot">
-    <button type="button" class="mv-act" data-share data-noimage data-url="{{ r.url }}" data-title="{{ r.share_title }}" aria-label="Share {{ r.name }}">{{ share_icon() }}</button>
+    <button type="button" class="mv-act" data-share data-image="{{ r.path }}/story.png" data-url="{{ r.url }}" data-title="{{ r.share_title }}" aria-label="Share {{ r.name }}">{{ share_icon() }}</button>
     {% if ai_on and r.state == "none" %}<button type="button" class="mv-why" data-why="{{ r.symbol }}" data-span="{{ r.span }}" aria-label="Find the news behind {{ r.name }}'s move">{{ sparkle_icon() }} Why?</button>{% endif %}
   </div>
 </li>

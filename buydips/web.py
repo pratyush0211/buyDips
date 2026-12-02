@@ -443,8 +443,29 @@ def create_app() -> Flask:
         return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=bucketmath.view(items, quotes),
                                synced=_synced_text(quotes), q=q, results=results, flag_pct=f"{config.BUCKET_FLAG_PCT:g}",
                                full=len(items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
-                               changed=request.args.get("changed"), n_added=request.args.get("n", type=int),
+                               changed=request.args.get("changed"), n_added=request.args.get("n", type=int), skipped=request.args.get("skipped", type=int),
+                               watch_limit=config.MAX_WATCHLIST_ITEMS,
                                share_url=f"{config.BASE_URL}/b/{b['share_token']}" if b.get("share_token") else None)
+
+    def _sync_bucket_watch(user, bucket_id: int) -> dict:
+        """Make every stock in the bucket also a watchlist stock (dip alerts), at the usual alert level for that stock."""
+        items = db.bucket_items_for([bucket_id])[bucket_id]
+        syms = [i["symbol"] for i in items if i["symbol"] in catalog.BY_SYMBOL]
+        return db.watch_missing(user["id"], syms, catalog.default_threshold, config.MAX_WATCHLIST_ITEMS)
+
+    @app.route("/buckets/<int:bucket_id>/watch", methods=["POST"])
+    def bucket_watch(bucket_id):
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        b = _bucket_or_404(user, bucket_id)
+        on = request.form.get("on") == "1"
+        db.set_also_watch(b["id"], on)
+        if not on:
+            return redirect(url_for("bucket_page", bucket_id=b["id"], changed="watch_off"))
+        res = _sync_bucket_watch(user, b["id"])
+        return redirect(url_for("bucket_page", bucket_id=b["id"], changed="watch_on", n=len(res["added"]), skipped=len(res["full"]) or None))
 
     @app.route("/buckets/<int:bucket_id>/add", methods=["POST"])
     def bucket_add(bucket_id):
@@ -469,6 +490,8 @@ def create_app() -> Flask:
         if not added and "full" in outcome.values():
             return page(*full)
         partial = "full" in outcome.values()
+        if b.get("also_watch") and added:
+            _sync_bucket_watch(user, b["id"])
         return redirect(url_for("bucket_page", bucket_id=b["id"], n=added if added > 1 else None,
                                 changed=("partial" if partial else "added") if added else None))
 
@@ -791,6 +814,8 @@ def create_app() -> Flask:
                  "others": {t: (view(lay["others"][t][0]), view(lay["others"][t][1]), lay["others"][t][2]) for t in movers.TIERS},
                  "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading,
                  "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
+                 "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
+                                for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
                  "news": _news_cards(followed) if followed else [],
                  "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
@@ -868,8 +893,11 @@ def create_app() -> Flask:
         v = _mover_or_404(day, span, symbol)
         if len(v["spark"]) < 10:
             abort(404)
-        png = card.render_brief({"name": v["name"], "market": "IN" if v["market"] != "US" else "US", "headline": f"{v['title']} ({v['move_text']})",
-                                 "series": v["spark"], "tone": v["tone"], "move": v["move_text"], "signals": v["chips"][:2]}, kind)
+        b = v.get("brief")
+        png = card.render_mover({"name": v["name"], "market": "US" if v["market"] == "US" else "IN", "title": v["title"], "move_text": v["move_text"],
+                                 "over": v["over"], "tone": v["tone"], "parts": list(reversed(v["parts"])), "story": " ".join(v["story"]),
+                                 "news": b["headline"] if b and b.get("headline") else None, "series": v["spark"], "chart_label": "Last 3 months",
+                                 "as_of": v["as_of_text"]}, kind)
         resp = Response(png, mimetype="image/png")
         resp.headers["Cache-Control"] = "public, max-age=300"
         resp.headers["X-Robots-Tag"] = "noindex"

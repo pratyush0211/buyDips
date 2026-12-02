@@ -1165,3 +1165,63 @@ def test_clear_all_only_shows_where_you_review_your_picks(client):
     assert 'clearAll.hidden = !(current === "selected" && q === ""' in js and "n > 0 && current" in js
     css = client.get("/static/style.css").get_data(as_text=True)
     assert ".clearall[hidden]" in css and "#wl .group > h2 { display: none; }" in css and "#wl.show-heads .group > h2" in css
+
+
+# ---------------- a bucket can also put its stocks on the watchlist ----------------
+
+def watch_toggle(client, bid, on):
+    return client.post(f"/buckets/{bid}/watch", data={"csrf": csrf(client, f"/buckets/{bid}"), "on": "1" if on else "0"})
+
+
+def test_turning_on_also_watch_puts_every_bucket_stock_on_the_watchlist_at_its_usual_level(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    bid = new_bucket(client)
+    for sym in IN_STOCKS[:3]:
+        add(client, bid, sym)
+    db.set_subscriptions(uid, {IN_STOCKS[0]: 7.5})                                        # already watched, at the person's own level
+    r = watch_toggle(client, bid, True)
+    assert r.status_code == 302 and "changed=watch_on" in r.headers["Location"] and "n=2" in r.headers["Location"]
+    subs = db.get_subscriptions(uid)
+    assert set(subs) == set(IN_STOCKS[:3]) and subs[IN_STOCKS[0]] == 7.5               # the existing level is never overwritten
+    assert subs[IN_STOCKS[1]] == catalog.default_threshold(IN_STOCKS[1])
+    html = client.get(f"/buckets/{bid}").get_data(as_text=True)
+    assert "Also watch every stock in this bucket" in html and "Turn off" in html
+
+
+def test_stocks_added_later_follow_automatically_and_turning_off_keeps_the_watchlist(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    bid = new_bucket(client)
+    add(client, bid, IN_STOCKS[0])
+    watch_toggle(client, bid, True)
+    add(client, bid, IN_STOCKS[1])
+    assert set(db.get_subscriptions(uid)) == set(IN_STOCKS[:2])
+    r = watch_toggle(client, bid, False)
+    assert "changed=watch_off" in r.headers["Location"]
+    add(client, bid, IN_STOCKS[2])
+    assert set(db.get_subscriptions(uid)) == set(IN_STOCKS[:2])                           # off: later stocks are not added, earlier ones stay
+    assert "Turned off" in client.get(f"/buckets/{bid}?changed=watch_off").get_data(as_text=True)
+
+
+def test_also_watch_stops_at_the_watchlist_limit_and_says_how_many_did_not_fit(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    bid = new_bucket(client)
+    db.set_subscriptions(uid, {s: 3.0 for s in IN_STOCKS[100:100 + config.MAX_WATCHLIST_ITEMS - 1]})   # one place left
+    for sym in IN_STOCKS[:3]:
+        add(client, bid, sym)
+    r = watch_toggle(client, bid, True)
+    assert "n=1" in r.headers["Location"] and "skipped=2" in r.headers["Location"]
+    assert len(db.get_subscriptions(uid)) == config.MAX_WATCHLIST_ITEMS
+    assert "2 didn't fit" in client.get(r.headers["Location"]).get_data(as_text=True)
+
+
+def test_also_watch_belongs_to_the_owner_and_needs_a_valid_form(client):
+    sign_in(client)
+    bid = new_bucket(client)
+    assert client.post(f"/buckets/{bid}/watch", data={"on": "1"}).status_code in (400, 403)   # no CSRF token
+    other = db.get_or_create_user("other@x.com")["id"]
+    ob = db.create_bucket(other, "Theirs")
+    assert client.post(f"/buckets/{ob}/watch", data={"csrf": csrf(client, f"/buckets/{bid}"), "on": "1"}).status_code == 404                              # someone else's bucket looks like it doesn't exist
+    assert db.get_subscriptions(other) == {}

@@ -70,6 +70,8 @@
     <h1>{{ b.name }}</h1>
   </header>
 
+  {% if changed == "watch_on" %}<div class="notice" role="status">Done. {% if n_added %}{{ n_added }} {{ "stock was" if n_added == 1 else "stocks were" }} added to your Watchlist.{% else %}They were all on your Watchlist already.{% endif %}{% if skipped %} {{ skipped }} didn't fit, because your Watchlist holds up to {{ watch_limit }} stocks.{% endif %}</div>{% endif %}
+  {% if changed == "watch_off" %}<div class="notice" role="status">Turned off. Stocks already on your Watchlist stay there; remove them on the Watchlist tab if you don't want their dip emails.</div>{% endif %}
   {% if changed == "added" %}<div class="notice" role="status">{% if n_added and n_added > 1 %}Added {{ n_added }} stocks. They're measured from today's price.{% else %}Added. It's measured from today's price.{% endif %}</div>{% elif changed == "partial" %}<div class="notice" role="status">Added {{ n_added or 1 }}. The bucket is full, so the rest weren't added.</div>{% elif changed == "removed" %}<div class="notice" role="status">Removed.</div>{% elif changed == "renamed" %}<div class="notice" role="status">Renamed.</div>{% elif changed == "shared" %}<div class="notice" role="status">Sharing is on.</div>{% elif changed == "unshared" %}<div class="notice" role="status">Sharing stopped. The old link no longer works.</div>{% endif %}
 
   {% if v.n == 0 %}
@@ -121,6 +123,15 @@
   {% if v.n %}
   <h2 class="lgroup-title">Add a stock <span class="cap">{{ v.n }} of {{ max_items }}</span></h2>
   {{ addbox() }}
+  {% endif %}
+
+  {% if v.n or b.also_watch %}
+  <h2 class="lgroup-title">Dip alerts</h2>
+  <form method="post" action="/buckets/{{ b.id }}/watch" class="rowform sharetoggle lrow">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="on" value="{% if b.also_watch %}0{% else %}1{% endif %}">
+    <div class="lmain"><span class="lname">Also watch every stock in this bucket</span><span class="lsub">{% if b.also_watch %}On. Every stock here is on your Watchlist, so you get a dip email when one falls past its alert level, and new stocks you add here are included. You can change each stock's level on the Watchlist tab.{% else %}Off. Turn it on to add all these stocks to your Watchlist, so you also get dip emails for them. Your Watchlist holds up to {{ watch_limit }} stocks.{% endif %}</span></div>
+    <button class="btn btn-ghost" type="submit">{% if b.also_watch %}Turn off{% else %}Turn on{% endif %}</button>
+  </form>
   {% endif %}
 
   {% if v.n or share_url %}

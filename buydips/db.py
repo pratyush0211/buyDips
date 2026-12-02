@@ -62,6 +62,7 @@ buckets = Table(
     Column("created_at", DateTime, nullable=False),
     Column("share_token", String(32), unique=True),   # set only while the owner is sharing; NULL means private
     Column("share_perf", Boolean, nullable=False, default=False, server_default=false()),  # also show the average since added
+    Column("also_watch", Boolean, nullable=False, default=False, server_default=false()),  # every stock in it is also on the owner's watchlist (dip alerts)
     Index("ix_buckets_user", "user_id"),   # every page lists or counts a user's buckets
 )
 
@@ -215,7 +216,7 @@ def _migrate() -> None:
               ("alerts_sent", "threshold_pct", "DOUBLE PRECISION"),
               ("bucket_items", "split_through", "DATE"), ("bucket_items", "split_checked_at", "TIMESTAMP"),
               ("users", "alerts_seen_at", "TIMESTAMP"), ("users", "buckets_seen_at", "TIMESTAMP"),
-              ("buckets", "share_token", "VARCHAR(32)"), ("buckets", "share_perf", "BOOLEAN DEFAULT FALSE"),
+              ("buckets", "share_token", "VARCHAR(32)"), ("buckets", "share_perf", "BOOLEAN DEFAULT FALSE"), ("buckets", "also_watch", "BOOLEAN DEFAULT FALSE NOT NULL"),
               ("users", "perf_share_token", "VARCHAR(32)"),
               ("perf_cache", "series", "TEXT"), ("perf_cache", "signals", "TEXT"),
               ("users", "brief_email", "BOOLEAN DEFAULT FALSE"), ("users", "brief_sent_on", "VARCHAR(10)"),
@@ -574,6 +575,32 @@ def get_bucket(user_id: int, bucket_id: int) -> Optional[dict]:
     with _auto() as conn:
         row = conn.execute(select(buckets).where((buckets.c.id == bucket_id) & (buckets.c.user_id == user_id))).mappings().first()
     return dict(row) if row else None
+
+
+def set_also_watch(bucket_id: int, on: bool) -> None:
+    with _auto() as conn:
+        conn.execute(update(buckets).where(buckets.c.id == bucket_id).values(also_watch=on))
+
+
+def watch_missing(user_id: int, symbols, threshold_for, limit: int) -> Dict[str, list]:
+    """Put each of `symbols` the person does not already watch on their watchlist at `threshold_for(symbol)`, up to `limit`
+    stocks in all. Stocks already watched keep their own alert level. Returns {"added": [...], "full": [...]}."""
+    out = {"added": [], "full": []}
+    with engine().begin() as conn:
+        conn.execute(select(users.c.id).where(users.c.id == user_id).with_for_update())
+        have = {r[0] for r in conn.execute(select(subscriptions.c.symbol).where(subscriptions.c.user_id == user_id))}
+        for s in dict.fromkeys(symbols):
+            if s in have:
+                continue
+            if len(have) >= limit:
+                out["full"].append(s)
+                continue
+            conn.execute(insert(subscriptions), [{"user_id": user_id, "symbol": s, "threshold_pct": threshold_for(s)}])
+            have.add(s)
+            out["added"].append(s)
+        if out["added"]:
+            conn.execute(update(users).where(users.c.id == user_id).values(active=True))
+    return out
 
 
 def set_share(bucket_id: int, token: Optional[str], perf: bool) -> None:
