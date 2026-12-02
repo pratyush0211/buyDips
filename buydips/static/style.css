@@ -682,7 +682,7 @@ a.lval { color: var(--brand); }
 @media (min-width: 760px) { .mv-newsrow { margin: 0; padding: 2px 0 8px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 420px)); overflow: visible; } .mv-newscard { flex: none; } }
 
 .mv-bar { position: sticky; top: 0; z-index: 6; display: flex; flex-wrap: wrap; gap: 10px; margin: 28px -20px 0; padding: 10px 20px; background: color-mix(in srgb, var(--bg) 92%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
-.seg { display: flex; flex: 1 1 auto; padding: 4px; gap: 4px; background: var(--surface-2); border-radius: 99px; }
+.seg { display: flex; flex: 1 1 auto; padding: 2px; gap: 2px; background: var(--surface-2); border-radius: 11px; }
 .seg a { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 99px; color: var(--muted); text-decoration: none; font-weight: 600; font-size: 15px; white-space: nowrap; transition: background .15s, color .15s; }
 .seg a:hover { color: var(--text); }
 .seg a[aria-current] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(17,32,30,.12); }
@@ -792,3 +792,56 @@ html, body { overflow-x: clip; }
 .th-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 12px 2px 0; color: var(--muted); font-size: 15px; }
 .th-chips a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--surface-2); color: var(--text); text-decoration: none; font-weight: 550; }
 .th-chips a:hover { background: var(--brand-soft); color: var(--brand); }
+
+/* chart read */
+.cr-list { list-style: none; margin: 12px 0 18px; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.cr-row + .cr-row { border-top: 1px solid var(--line); }
+.cr-row summary { list-style: none; cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; gap: 4px 12px; align-items: center; padding: 14px 16px; min-height: 44px; }
+.cr-row summary::-webkit-details-marker { display: none; }
+.cr-name { font-weight: 650; } .cr-name small { display: block; font-weight: 400; color: var(--muted); font-size: 14px; }
+.cr-trend { justify-self: end; padding: 4px 10px; border-radius: 99px; font-size: 14px; background: var(--surface-2); color: var(--muted); }
+.cr-trend.cr-up { background: var(--ok-soft); color: var(--ok); } .cr-trend.cr-down { background: var(--down-soft); color: var(--down); }
+.cr-head { grid-column: 1 / -1; color: var(--muted); font-size: 14px; }
+.cr-body { padding: 0 16px 16px; }
+.cr-chart, .cr-macd { display: block; width: 100%; height: auto; max-width: 720px; overflow: visible; }
+.cr-price { stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; } .cr-price-up { stroke: var(--ok); } .cr-price-down { stroke: var(--down); }
+.cr-dot.cr-price-up { fill: var(--ok); } .cr-dot.cr-price-down { fill: var(--down); }
+.cr-l50 { stroke: var(--brand); stroke-width: 1.5; stroke-dasharray: 5 3; } .cr-l200 { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 2 3; }
+.cr-key { margin: 6px 0 12px; color: var(--muted); font-size: 14px; }
+.cr-key i { display: inline-block; width: 18px; height: 0; border-top: 2px solid var(--text); vertical-align: middle; margin: 0 4px 0 8px; }
+.cr-key i:first-child { margin-left: 0; } .cr-k-50 { border-top: 2px dashed var(--brand) !important; } .cr-k-200 { border-top: 2px dotted var(--muted) !important; }
+.cr-zero { stroke: var(--line); stroke-width: 1; } .cr-bar-up { fill: var(--ok); opacity: .45; } .cr-bar-down { fill: var(--down); opacity: .45; }
+.cr-macd-l { stroke: var(--text); stroke-width: 1.5; } .cr-sig-l { stroke: var(--muted); stroke-width: 1.5; }
+.cr-facts { margin: 0; padding-left: 18px; display: grid; gap: 6px; } .cr-f-up::marker { color: var(--ok); } .cr-f-down::marker { color: var(--down); }
+
+/* iOS-style controls: segmented controls (two to four short choices) and pull-down menus (more choices) */
+.seg a, .seg button { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--muted); font: inherit; font-weight: 600; font-size: 15px; text-decoration: none; cursor: pointer; transition: background .18s ease, color .18s ease, box-shadow .18s ease; }
+.seg button:hover { color: var(--text); }
+.seg a[aria-current], .seg button[aria-pressed="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(17,32,30,.14), 0 0 0 .5px rgba(17,32,30,.06); }
+.mv-controls, .cr-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 12px 0 0; }
+.mv-controls .seg, .cr-controls .seg { flex: 1 1 260px; max-width: 460px; }
+.ios-menu { position: relative; }
+.ios-menu summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 14px; border-radius: 11px; background: var(--surface-2);
+  color: var(--muted); font-size: 15px; font-weight: 550; user-select: none; }
+.ios-menu summary::-webkit-details-marker { display: none; }
+.ios-menu summary b { color: var(--text); font-weight: 650; }
+.ios-menu summary::after { content: ""; width: 7px; height: 7px; margin-left: 2px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-2px) rotate(45deg); transition: transform .18s ease; }
+.ios-menu[open] summary::after { transform: translateY(1px) rotate(225deg); }
+.ios-menu ul { position: absolute; z-index: 20; left: 0; top: calc(100% + 6px); min-width: 230px; margin: 0; padding: 6px; list-style: none; background: var(--surface); border: .5px solid var(--line);
+  border-radius: 14px; box-shadow: 0 10px 40px rgba(17,32,30,.18); }
+.ios-menu li a, .ios-menu li button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 9px; background: transparent;
+  color: var(--text); font: inherit; font-size: 16px; text-align: left; text-decoration: none; cursor: pointer; }
+.ios-menu li a:hover, .ios-menu li button:hover { background: var(--surface-2); }
+.ios-menu li [aria-checked="true"]::after { content: ""; width: 6px; height: 11px; border-right: 2px solid var(--brand); border-bottom: 2px solid var(--brand); transform: rotate(45deg) translate(-1px, -1px); }
+@media (max-width: 600px) {
+  .ios-menu[open]::before { content: ""; position: fixed; inset: 0; z-index: 19; background: rgba(0,0,0,.35); }
+  .ios-menu ul { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); z-index: 20; border-radius: 18px; padding: 8px; }
+  .ios-menu li a, .ios-menu li button { min-height: 50px; }
+}
+.cr.cr-js .cr-more { margin: 4px 0 18px; }
+@media (prefers-reduced-motion: reduce) { .seg a, .seg button, .ios-menu summary::after { transition: none; } }
+.cr-row summary::after { content: ""; grid-column: 3; grid-row: 1; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .18s ease; }
+.cr-row details[open] summary::after { transform: rotate(45deg); }
+.cr-trend { grid-column: 2; grid-row: 1; }
+@media (prefers-reduced-motion: reduce) { .cr-row summary::after { transition: none; } }

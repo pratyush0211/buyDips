@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1128,6 +1128,7 @@ def create_app() -> Flask:
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
                  "news": _news_cards(followed, brief_rows) if followed else [],
+                 "reads": _chart_reads(followed, perf) if followed else [],
                  "updated": None if age is None or len(scan_rows) < config.MOVERS_MIN_SCAN else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
                  "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,
@@ -1137,6 +1138,34 @@ def create_app() -> Flask:
         return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, sort=sort, size=size, sized=sized, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
+
+    def _chart_reads(followed: set, perf: dict) -> list:
+        """The chart read for each followed stock that has about three months or more of stored closes: a descriptive summary (where the price sits
+        against its averages, MACD, RSI, new three-month highs and lows) plus the drawing. Stocks with something fresh to say come first.
+        Patterns such as double tops are deliberately not shown: tested on five years of Nifty 50 history, they did not predict the next month."""
+        out = []
+        for sym in followed:
+            p, item = perf.get(sym), catalog.BY_SYMBOL.get(sym)
+            if not p or not p.get("series") or not item:
+                continue
+            cur = catalog.currency_symbol(sym)
+            r = patterns.read(charts.closes(p["series"]), fmt=lambda x, c=cur: f"{c}{x:,.2f}")
+            if not r:
+                continue
+            geo = charts.read_geometry(r["chart"])
+            if not geo:
+                continue
+            facts = list(r["facts"])
+            hl = next((x for x in r["patterns"] if x["k"] in ("breakout", "breakdown")), None)
+            if hl:
+                facts.insert(0, {"tone": hl["tone"], "text": hl["text"]})
+            cross = (r["macd"] or {}).get("cross")
+            rsi = r["rsi"]
+            score = (3 if hl else 0) + (2 if cross and cross[1] <= 3 else 0) + (2 if rsi is not None and (rsi >= 70 or rsi <= 30) else 0)
+            out.append({"symbol": sym, "name": item["name"], "trend": r["trend"], "facts": facts, "geo": geo, "score": score,
+                        "headline": hl["text"] if hl else (facts[0]["text"] if facts else "")})
+        out.sort(key=lambda x: (-x["score"], x["name"].lower()))
+        return out
 
     @app.route("/movers/why", methods=["POST"])
     def movers_why():

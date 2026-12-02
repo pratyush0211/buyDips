@@ -3,7 +3,7 @@ the Movers dashboard as the landing page, and the weekly and dip-alert emails.""
 import json
 import re
 from html import unescape
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -1172,7 +1172,7 @@ def _facts_for(sym="INFY.NS", **over):
          "risk": {"beta": 0.9, "avg_volume": 8_000_000.0, "high52": 1900.0, "low52": 1300.0},
          "health": {"profit_margin": 0.18, "roe": 0.3, "debt_to_equity": 8.0, "current_ratio": 2.3},
          "income": {"dividend_yield": 2.5, "payout": 0.6}, "analysts": {"target": 1800.0, "n": 40, "rating": "buy"},
-         "holders": {"institutions": 0.55, "insiders": 0.15}, "earnings": {"next": (date.today() + timedelta(days=3)).isoformat()},
+         "holders": {"institutions": 0.55, "insiders": 0.15}, "earnings": {"next": (datetime.now(timezone.utc).date() + timedelta(days=3)).isoformat()},
          "currency": "INR", "price_currency": "INR",
          "statements": {"income": {"years": [2025, 2024], "rows": {"Total Revenue": [1.6e12, 1.5e12], "Net Income": [3e11, 2.8e11], "Basic EPS": [72.5, 66.0]}}}}
     d.update(over)
@@ -1269,3 +1269,74 @@ def test_watchlist_and_buckets_offer_theme_ideas(client):
 
 
 
+
+
+# ---------------- chart read on Movers ----------------
+
+def _store_closes(symbol, closes):
+    import json
+    day = (datetime.now(timezone.utc).date()).isoformat()
+    rows = [[(date(2026, 1, 1) + timedelta(days=i)).isoformat(), round(c, 2)] for i, c in enumerate(closes)]
+    db.save_perf({symbol: {"last_date": day, "last_price": closes[-1], "r1w": 1.0, "r1m": 2.0, "r3m": 3.0, "r1y": 10.0, "from_high": 0.0,
+                           "series": json.dumps(rows), "signals": "[]"}})
+
+
+def test_chart_geometry_draws_the_price_and_both_averages_and_a_macd_panel():
+    from buydips import charts, patterns
+    r = patterns.read([100 + i * 0.5 for i in range(260)])
+    g = charts.read_geometry(r["chart"])
+    assert g["price"].startswith("M") and g["sma50"].startswith("M") and g["sma200"].startswith("M") and g["has50"] and g["has200"] and g["tone"] == "up"
+    assert g["macd_panel"]["bars"] and g["macd_panel"]["macd"] and 0 < g["macd_panel"]["zero"] < g["mh"]
+    short = charts.read_geometry(patterns.read([100 + i for i in range(80)])["chart"])
+    assert short["has50"] and not short["has200"] and short["sma200"] == ""                          # the 200-day line is simply not drawn yet
+    assert charts.read_geometry({"closes": [1.0] * 5}) is None
+
+
+def test_the_chart_read_shows_plain_facts_for_followed_stocks_and_no_pattern_calls(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    assert "Chart read" not in client.get("/movers").get_data(as_text=True)                        # nothing followed: no section
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "INFY.NS": 3.0, "WIPRO.NS": 3.0})
+    _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])                                   # a steady climb
+    _store_closes("INFY.NS", [300 - i * 0.5 for i in range(260)])                                  # a steady fall
+    _store_closes("WIPRO.NS", [100.0 + i for i in range(30)])                                      # too little history
+    html = client.get("/movers").get_data(as_text=True)
+    sec = html.split('id="cr-h"')[1].split('class="mv-bar"')[0]
+    assert "Chart read" in html and "did not predict the next month" in sec
+    assert "Above both averages" in sec and "Below both averages" in sec and "Tata Consultancy" in sec and "Infosys" in sec and "Wipro" not in sec
+    assert "above its 200-day average" in sec.lower() and "MACD is above its signal line" in sec and "RSI is" in sec and "52-week range" in sec
+    assert "<svg" in sec and "50-day average" in sec and "200-day average" in sec
+    for banned in ("Double top", "Double bottom", "Head and shoulders", "bullish", "bearish", " buy ", " sell "):
+        assert banned.lower() not in sec.lower(), banned
+
+
+def test_the_chart_read_puts_stocks_with_something_new_first_and_hides_the_rest_behind_a_button(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    names = ["TCS.NS", "INFY.NS", "WIPRO.NS", "ITC.NS", "HCLTECH.NS", "RELIANCE.NS", "SBIN.NS", "HDFCBANK.NS"]
+    db.set_subscriptions(uid, {s: 3.0 for s in names})
+    flat = [100 + (i % 3) * 0.3 for i in range(120)]
+    for s in names:
+        _store_closes(s, flat)
+    _store_closes("SBIN.NS", flat + [112.0])                                                         # closed above its three-month high today
+    html = client.get("/movers").get_data(as_text=True)
+    sec = html.split('id="cr-h"')[1].split('class="mv-bar"')[0]
+    assert sec.index("State Bank") < sec.index("Tata Consultancy") and "above its 3-month high" in sec
+    assert sec.count('class="cr-row"') == 8 and 'data-cr-more' in sec and 'data-trend="' in sec and re.search(r'data-score="[3-9]"', sec)      # every row is sent; the page script shows six
+    for label in ("Something new first", "Above averages first", "Below averages first", "A to Z"):
+        assert label in sec
+    for seg in ("All", "Above", "Between", "Below"):
+        assert f">{seg}</button>" in sec
+
+
+def test_order_is_a_segmented_control_and_company_size_a_pull_down_menu_with_a_checkmark(client):
+    sign_in(client)
+    _sized_market()
+    html = client.get("/movers?sort=move&size=mega").get_data(as_text=True)
+    order = html.split('aria-label="Order the lists"')[1].split("</div>")[0]
+    assert 'class="seg"' in html and 'aria-current="true">Biggest move</a>' in order and ">Best first</a>" in order and ">A to Z</a>" in order
+    assert 'href="/movers?dir=up&amp;span=weeks&amp;size=mega"' in order or "size=mega" in order                    # switching the order keeps the size
+    menu = html.split('<details class="ios-menu" data-menu>')[1].split("</details>")[0]
+    assert "<b>Mega</b>" in menu and 'aria-checked="true" href="/movers?dir=up&amp;span=weeks&amp;sort=move&amp;size=mega">Mega</a>' in menu
+    assert menu.count('role="menuitemradio"') == 6 and 'aria-checked="false"' in menu
+    assert "Your own stocks always show" not in html                                                                  # no longer true: the size choice applies to them too

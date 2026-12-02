@@ -43,3 +43,66 @@
 })();
 
 
+
+
+// iOS-style pull-down menus: one open at a time; a tap outside, or Escape, closes them.
+(function () {
+  function closeAll(except) {
+    document.querySelectorAll("details[data-menu][open]").forEach(function (d) { if (d !== except) d.removeAttribute("open"); });
+  }
+  document.addEventListener("click", function (e) {
+    var menu = e.target.closest("details[data-menu]");
+    if (e.target === menu) { menu.removeAttribute("open"); return; }       // a tap on the dimmed backdrop (phones)
+    closeAll(menu);
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeAll(null); });
+})();
+
+// Chart read: filter by trend and re-order without reloading. Without JavaScript every row simply shows, in the server's order.
+(function () {
+  var sec = document.querySelector(".cr");
+  if (!sec) return;
+  var list = sec.querySelector("[data-cr-list]"), ctl = sec.querySelector("[data-cr-controls]");
+  var more = sec.querySelector("[data-cr-more]"), empty = sec.querySelector("[data-cr-empty]");
+  if (!list || !ctl) return;
+  var LIMIT = 6, state = { trend: "all", sort: "new", all: false };
+  var rows = [].slice.call(list.children);
+  var rank = { up: 0, mixed: 1, down: 2 };
+  var score = function (r) { return parseInt(r.getAttribute("data-score"), 10) || 0; };
+  var name = function (r) { return r.getAttribute("data-name") || ""; };
+  var byName = function (a, b) { return name(a) < name(b) ? -1 : name(a) > name(b) ? 1 : 0; };
+  var sorters = {
+    "new": function (a, b) { return score(b) - score(a) || byName(a, b); },
+    up: function (a, b) { return rank[a.getAttribute("data-trend")] - rank[b.getAttribute("data-trend")] || score(b) - score(a) || byName(a, b); },
+    down: function (a, b) { return rank[b.getAttribute("data-trend")] - rank[a.getAttribute("data-trend")] || score(b) - score(a) || byName(a, b); },
+    az: byName
+  };
+  function render() {
+    var shown = rows.filter(function (r) { return state.trend === "all" || r.getAttribute("data-trend") === state.trend; }).sort(sorters[state.sort]);
+    rows.forEach(function (r) { r.hidden = true; });
+    shown.forEach(function (r, i) { list.appendChild(r); r.hidden = !state.all && i >= LIMIT; });
+    empty.hidden = shown.length > 0;
+    var extra = shown.length - LIMIT;
+    more.hidden = state.all || extra <= 0;
+    more.textContent = "Show " + extra + " more";
+  }
+  ctl.hidden = false;
+  ctl.querySelectorAll("[data-trend]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      state.trend = b.getAttribute("data-trend"); state.all = false;
+      ctl.querySelectorAll("[data-trend]").forEach(function (o) { o.setAttribute("aria-pressed", o === b ? "true" : "false"); });
+      render();
+    });
+  });
+  ctl.querySelectorAll("[data-sort]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      state.sort = b.getAttribute("data-sort"); state.all = false;
+      ctl.querySelectorAll("[data-sort]").forEach(function (o) { o.setAttribute("aria-checked", o === b ? "true" : "false"); });
+      ctl.querySelector("[data-cr-sortlabel]").textContent = b.textContent;
+      var d = b.closest("details"); if (d) d.removeAttribute("open");
+      render();
+    });
+  });
+  more.addEventListener("click", function () { state.all = true; render(); });
+  render();
+})();
