@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_wl_row.html" import row %}
 {% block title %}My watchlist · buyDips{% endblock %}
 {% block body %}
 <div class="container wl app-page">
@@ -16,7 +17,7 @@
       <p class="fine">&hellip;from the previous close. Smaller numbers mean more emails.</p>
     </fieldset>
     <h2 class="lgroup-title">2. What do you want to follow?</h2>
-    <button class="bigchoice" name="start" value="india"><span class="bc-t">Indian stocks</span><span class="bc-s">Nifty 500 companies, like Reliance or TCS</span></button>
+    <button class="bigchoice" name="start" value="india"><span class="bc-t">Indian stocks</span><span class="bc-s">Every company listed on the NSE, from Reliance to small caps</span></button>
     <button class="bigchoice" name="start" value="us"><span class="bc-t">US stocks</span><span class="bc-s">Nasdaq-100 companies, like Apple or Nvidia</span></button>
     <button class="bigchoice" name="start" value="metals"><span class="bc-t">Gold &amp; silver</span><span class="bc-s">Two funds listed on the NSE</span></button>
     <a class="bigchoice bc-import" href="/import"><span class="bc-t">Import my holdings</span><span class="bc-s">Upload your broker's file and we'll switch on the stocks you own</span></a>
@@ -42,17 +43,17 @@
   {% if saved %}<div class="notice" role="status">Saved. You'll be emailed when something on your list drops past your level.</div>{% endif %}
   {% if not active %}<div class="warnbox">Alerts are paused because you unsubscribed. Saving your watchlist turns them back on.</div>{% endif %}
 
-  <form method="post" action="/watchlist" id="wl" data-limit="{{ limit }}" data-start="{{ start }}">
+  <form method="post" action="/watchlist" id="wl" data-limit="{{ limit }}" data-start="{{ start }}" data-lvl="{{ '%g' % lvl if lvl else '' }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
 
     <div class="toolbar">
       <label class="sr-only" for="filter">Search</label>
-      <input type="search" id="filter" placeholder="Search, e.g. Reliance or Gold" autocomplete="off">
+      <input type="search" id="filter" placeholder="Search any stock, e.g. Reliance or Gold" autocomplete="off">
     </div>
 
     <div class="navbar">
     <div class="tabs" role="tablist" aria-label="What to browse">
-      <button type="button" role="tab" class="tab" data-tab="india"><span class="tl">Indian stocks</span><span class="ts">India</span> <span class="tab-n">{{ totals.india }}</span><span class="tab-sel" hidden></span></button>
+      <button type="button" role="tab" class="tab" data-tab="india"><span class="tl">Indian stocks</span><span class="ts">India</span> <span class="tab-n">{{ '{:,}'.format(totals.india) }}</span><span class="tab-sel" hidden></span></button>
       <button type="button" role="tab" class="tab" data-tab="us"><span class="tl">US stocks</span><span class="ts">US</span> <span class="tab-n">{{ totals.us }}</span><span class="tab-sel" hidden></span></button>
       <button type="button" role="tab" class="tab" data-tab="metals"><span class="tl">Gold &amp; silver</span><span class="ts">Gold</span> <span class="tab-n">{{ totals.metals }}</span><span class="tab-sel" hidden></span></button>
       <button type="button" role="tab" class="tab" data-tab="indexes">Indexes <span class="tab-n">{{ totals.indexes }}</span><span class="tab-sel" hidden></span></button>
@@ -65,29 +66,11 @@
 
     {% for sec in sections %}
     <section class="group" data-tab="{{ sec.tab }}">
-      <h2>{{ sec.title }} <span class="n" data-total="{{ sec['items']|length }}">{{ sec['items']|length }} available</span></h2>
+      <h2>{{ sec.title }} <span class="n" data-total="{{ '{:,}'.format(sec.total) }}">{{ '{:,}'.format(sec.total) }} available</span></h2>
+      {% if sec.total > sec['items']|length %}<p class="sec-note tab-note">Showing the Nifty 50 and anything you follow. Search by name or ticker to find any of the {{ "{:,}".format(sec.total) }} companies listed on the NSE.</p>{% endif %}
       {% if sec.tab == "metals" %}<p class="sec-note">Funds that track the metal, priced in rupees on the NSE. Their price differs a little from the spot or MCX price.</p>{% endif %}
       <div class="items">
-        {% for it in sec["items"] %}
-        {% set on = it.symbol in subs %}
-        <div class="item{% if on %} is-on{% endif %}" data-name="{{ it.search }}">
-          <label class="item-main">
-            <input type="checkbox" class="switch" name="sym" value="{{ it.symbol }}" {% if on %}checked{% endif %}>
-            {{ icon(it.symbol) }}
-            <span class="item-text"><span class="item-name">{{ it.name }}</span><span class="item-sym">{{ it.symbol }}{% if it.retired %} &middot; no longer offered to new followers{% endif %}</span></span>
-          </label>
-          <button type="button" class="thr-chip" aria-expanded="false" aria-label="Change the alert level for {{ it.name }}">Alert &minus;<span class="thr-val">{{ '%g' % (subs[it.symbol] if on else (lvl if (lvl and it.type != 'index') else default_threshold(it.symbol))) }}</span>%</button>
-          <div class="thr">
-            <span class="thr-label">Alert at &minus;</span>
-            <button type="button" class="stepper" data-step="-0.5" aria-label="Lower alert level for {{ it.name }}">−</button>
-            <input type="number" name="th_{{ it.symbol }}" min="0.5" max="20" step="0.1" inputmode="decimal"
-                   aria-label="Alert level in percent for {{ it.name }}"
-                   value="{{ '%g' % (subs[it.symbol] if on else (lvl if (lvl and it.type != 'index') else default_threshold(it.symbol))) }}">
-            <button type="button" class="stepper" data-step="0.5" aria-label="Raise alert level for {{ it.name }}">+</button>
-            <span class="thr-pct">%</span>
-          </div>
-        </div>
-        {% endfor %}
+        {% for it in sec["items"] %}{{ row(it, subs, lvl, default_threshold) }}{% endfor %}
       </div>
     </section>
     {% endfor %}

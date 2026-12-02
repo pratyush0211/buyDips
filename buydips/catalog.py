@@ -15,6 +15,7 @@ ALIASES: Dict[str, str] = json.loads((Path(__file__).parent / "aliases.json").re
 CURRENCY = {"India": "\u20b9", "US": "$"}  # stocks and ETFs only: index levels are points, not money
 
 DEFAULT_THRESHOLD = {"index": 1.0, "stock": 3.0, "etf": 2.0}  # a gold or silver ETF moves less than a typical stock
+SMALL_COMPANY_THRESHOLD = 5.0   # Indian companies outside the Nifty 500 swing more on thin trading, so 3% would be noise
 MIN_THRESHOLD, MAX_THRESHOLD = 0.5, 20.0
 
 
@@ -36,8 +37,18 @@ def search_text(item: dict) -> str:
     return " ".join([item["name"], item["symbol"], ALIASES.get(item["symbol"], "")]).strip().lower()
 
 
+def is_listed(item: dict) -> bool:
+    """True for everything the watchlist page lists up front: all but the Indian companies outside the Nifty 50, which
+    are found by searching (there are thousands, and a page that long is slow and hard to scan). Anything a person
+    follows is listed for them too."""
+    return item["type"] != "stock" or item["group"] != "India" or bool(item.get("n50"))
+
+
 def default_threshold(symbol: str) -> float:
-    return DEFAULT_THRESHOLD.get(BY_SYMBOL.get(symbol, {}).get("type", "stock"), 1.0)
+    item = BY_SYMBOL.get(symbol, {})
+    if item.get("type") == "stock" and item.get("group") == "India" and not item.get("core"):
+        return SMALL_COMPANY_THRESHOLD
+    return DEFAULT_THRESHOLD.get(item.get("type", "stock"), 1.0)
 
 
 _GROUP_ORDER = ["India", "US"]
@@ -50,8 +61,10 @@ def offered(item: dict) -> bool:
 
 def grouped(keep=()) -> List[dict]:
     """Sections for the watchlist page: indexes by region (India first), then Indian stocks, US stocks, gold & silver ETFs.
-    Retired items appear only if their symbol is in `keep` (the ones this user already follows)."""
+    Retired items appear only if their symbol is in `keep` (the ones this user already follows). Indian companies outside
+    the Nifty 50 appear only if followed; every section reports its full size as `total`."""
     sections: Dict[str, List[dict]] = {}
+    totals: Dict[str, int] = {}
     for item in ITEMS:
         if not offered(item) and item["symbol"] not in keep:
             continue
@@ -61,7 +74,9 @@ def grouped(keep=()) -> List[dict]:
             title = "Gold & silver ETFs (NSE)"
         else:
             title = "Indian stocks (NSE)" if item["group"] == "India" else "US stocks (Nasdaq-100)"
-        sections.setdefault(title, []).append(item)
+        totals[title] = totals.get(title, 0) + 1
+        if is_listed(item) or item["symbol"] in keep:
+            sections.setdefault(title, []).append(item)
 
     def rank(title: str) -> int:
         if title.startswith("Indian stocks"):
@@ -78,7 +93,7 @@ def grouped(keep=()) -> List[dict]:
                 else "metals" if title.startswith("Gold") else "indexes")
 
     return [
-        {"title": t, "tab": tab(t), "items": [{**i, "search": search_text(i)} for i in items]}
+        {"title": t, "tab": tab(t), "total": totals[t], "items": [{**i, "search": search_text(i)} for i in items]}
         for t, items in sorted(sections.items(), key=lambda kv: rank(kv[0]))
     ]
 
@@ -87,5 +102,5 @@ def tab_totals() -> Dict[str, int]:
     """How many items each tab of the watchlist page offers (retired ones are not counted)."""
     totals = {"indexes": 0, "india": 0, "us": 0, "metals": 0}
     for sec in grouped():
-        totals[sec["tab"]] += len(sec["items"])
+        totals[sec["tab"]] += sec["total"]
     return totals

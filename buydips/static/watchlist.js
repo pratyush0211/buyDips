@@ -18,10 +18,12 @@
   var initiallyOn = items.filter(function (it) { return it.querySelector("input.switch").checked; }).length;
   var jump = document.getElementById("jump");
   var navbar = form.querySelector(".navbar");
-  items.forEach(function (it) {  // first letter of each name; digits (like "360 ONE") go under "#"
+  function setInitial(it) {  // first letter of each name; digits (like "360 ONE") go under "#"
     var c = it.querySelector(".item-name").textContent.trim().charAt(0).toUpperCase();
     it.dataset.initial = /[A-Z]/.test(c) ? c : "#";
-  });
+  }
+  items.forEach(setInitial);
+  var searching = false, more = 0, askedFor = "", timer = null, asked = 0;
 
   function box(item) { return item.querySelector("input.switch"); }
   function num(item) { return item.querySelector("input[type=number]"); }
@@ -114,12 +116,52 @@
       bar.scrollTo({ left: Math.max(0, active.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2), behavior: reduceMotion() ? "auto" : "smooth" });
     }
     note.hidden = q === "";
-    note.textContent = q === "" ? "" : shown + (shown === 1 ? " match" : " matches") + " across all lists for \u201c" + filterEl.value.trim() + "\u201d";
+    note.textContent = q === "" ? "" : shown + (shown === 1 ? " match" : " matches") + " across all lists for \u201c" + filterEl.value.trim() + "\u201d"
+      + (more > 0 && q === askedFor ? ". There are " + more + " more, so type a little more to narrow it down." : "");
     empty.hidden = shown !== 0;
     if (shown === 0) {
-      empty.textContent = q !== "" ? "Nothing matches \u201c" + filterEl.value.trim() + "\u201d. Try a shorter name or the ticker."
+      empty.textContent = q !== "" ? (searching ? "Searching all NSE stocks\u2026" : "Nothing matches \u201c" + filterEl.value.trim() + "\u201d. Try a shorter name or the ticker.")
                                    : "Nothing selected yet. Switch on items in the other tabs, or search for one.";
     }
+  }
+
+  // The page lists the Nifty 500 and your own picks. Anything else on the NSE is fetched as you type, then behaves
+  // exactly like the rows already there (it is in the form, so ticking it and saving works).
+  var home = form.querySelector('.group[data-tab="india"] .items');
+  function addRows(html) {
+    var box_ = document.createElement("div");
+    box_.innerHTML = html;
+    var have = {};
+    items.forEach(function (it) { have[box(it).value] = true; });
+    Array.prototype.slice.call(box_.children).forEach(function (row) {
+      var sym = box(row).value;
+      if (have[sym] || !home) return;
+      var name = row.querySelector(".item-name").textContent.toLowerCase();
+      var before = Array.prototype.filter.call(home.children, function (el) {
+        return el.querySelector(".item-name").textContent.toLowerCase() > name;
+      })[0];
+      home.insertBefore(row, before || null);
+      setInitial(row);
+      items.push(row);
+    });
+    refresh();
+  }
+  function searchMore() {
+    var q = filterEl.value.trim().toLowerCase();
+    if (q.length < 2 || !home) { searching = false; more = 0; return; }
+    var id = ++asked;
+    searching = true;
+    var url = "/watchlist/search?q=" + encodeURIComponent(q) + (form.dataset.lvl ? "&lvl=" + encodeURIComponent(form.dataset.lvl) : "");
+    fetch(url, { credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : { html: "", more: 0 }; })
+      .catch(function () { return { html: "", more: 0 }; })
+      .then(function (d) {
+        if (id !== asked) return;        // a newer search has started: ignore this answer
+        searching = false;
+        askedFor = q;
+        more = d.more || 0;
+        if (d.html) addRows(d.html);
+        applyView();
+      });
   }
 
   // The A-Z bar appears on the long stock tabs and only enables letters that have something under them.
@@ -162,7 +204,12 @@
   }
 
   tabs.forEach(function (t) { t.addEventListener("click", function () { setTab(t.dataset.tab); }); });
-  filterEl.addEventListener("input", applyView);
+  filterEl.addEventListener("input", function () {
+    applyView();
+    clearTimeout(timer);
+    if (filterEl.value.trim().length < 2) { asked++; searching = false; more = 0; return; }
+    timer = setTimeout(searchMore, 200);
+  });
 
   refresh();
   setTab(initiallyOn ? "selected" : (form.dataset.start || "india"));

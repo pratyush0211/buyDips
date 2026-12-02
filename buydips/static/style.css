@@ -614,3 +614,5 @@ a.lval { color: var(--brand); }
 .quiet { display: flex; gap: 14px; align-items: flex-start; margin: 0 0 22px; padding: 16px 18px; background: var(--surface); border: 1px dashed var(--line); border-radius: 14px; }
 .quiet p { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
 .quiet-ico { color: var(--brand); padding-top: 2px; }
+
+.show-heads .tab-note { display: none; }   /* the "search for more" hint is for browsing the list, not for results */

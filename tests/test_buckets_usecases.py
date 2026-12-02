@@ -2,6 +2,8 @@
 and the alert job's behaviour across several users. Written to break things, not to confirm the happy path."""
 
 import contextlib
+import gzip
+import json
 import threading
 from datetime import datetime, timedelta, timezone
 
@@ -887,8 +889,13 @@ def test_the_stock_list_is_served_once_cached_and_holds_no_user_data(client):
     syms = {x["s"] for x in rows}
     assert "RELIANCE.NS" in syms and "AAPL" in syms and "GOLDBEES.NS" in syms and "SILVERBEES.NS" in syms
     assert "^NSEI" not in syms                                   # indexes can't go in buckets
-    assert len(r.get_data()) < 80_000                            # small enough to fetch once on a phone
+    packed = anon.get("/catalog.json", headers={"Accept-Encoding": "gzip, deflate"})
+    assert packed.headers["Content-Encoding"] == "gzip" and packed.headers["Vary"] == "Accept-Encoding"
+    assert len(packed.get_data()) < 80_000                       # small enough to fetch once on a phone, whatever the list holds
+    assert json.loads(gzip.decompress(packed.get_data())) == rows and "Content-Encoding" not in r.headers
     assert anon.get("/catalog.json", headers={"If-None-Match": r.headers["ETag"]}).status_code == 304
+    assert anon.get("/catalog.json", headers={"If-None-Match": packed.headers["ETag"], "Accept-Encoding": "gzip"}).status_code == 304
+    assert r.headers["ETag"] != packed.headers["ETag"]           # each encoding is validated on its own
     gold = next(x for x in rows if x["s"] == "GOLDBEES.NS")
     assert gold["e"] == 1 and "gold" in (gold["n"] + gold.get("a", "")).lower()
 

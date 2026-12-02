@@ -1,5 +1,6 @@
 """The website: sign in with an emailed link, pick what to watch, unsubscribe."""
 
+import gzip
 import json
 import logging
 import re
@@ -74,6 +75,11 @@ def _build_catalog_json() -> bytes:
 
 
 _CATALOG_JSON = _build_catalog_json()
+_CATALOG_GZ = gzip.compress(_CATALOG_JSON, 9, mtime=0)       # about a quarter of the size; what a phone downloads
+# The Indian companies the watchlist page does not list up front (everything outside the Nifty 50), with their search text.
+_FIND_MORE = [(catalog.search_text(i), i) for i in catalog.ITEMS
+              if i["type"] in catalog.TRADED and catalog.offered(i) and not catalog.is_listed(i)]
+FIND_MORE_LIMIT = 30
 _POPULAR = ["RELIANCE.NS", "HDFCBANK.NS", "TCS.NS", "INFY.NS", "AAPL", "MSFT", "NVDA", "GOOGL"]
 
 
@@ -353,6 +359,27 @@ def create_app() -> Flask:
             limit=config.MAX_WATCHLIST_ITEMS, active=user["active"],
             mkts=[markets.market_status(m, datetime.now(timezone.utc)) for m in ("India", "US")],
         )
+
+    @app.route("/watchlist/search")
+    def watchlist_search():
+        """Rows for the Indian companies the watchlist page does not list up front, matching what was typed, so any of
+        the thousands on the NSE can be found without sending them all to every phone. JSON: {html, more}."""
+        user = current_user()
+        if not user:
+            return Response("{}", status=401, mimetype="application/json")
+        q = " ".join(request.args.get("q", "").lower().split())[:40]
+        hits = [i for text, i in _FIND_MORE if q in text] if len(q) >= 2 else []
+        hits.sort(key=lambda i: (not i["name"].lower().startswith(q), i["name"].lower()))
+        try:
+            lvl = float(request.args.get("lvl", ""))
+        except ValueError:
+            lvl = None
+        shown = [{**i, "search": catalog.search_text(i)} for i in hits[:FIND_MORE_LIMIT]]
+        html = render_template("_wl_rows.html", rows=shown, subs=db.get_subscriptions(user["id"]),
+                               lvl=lvl if lvl in config.START_LEVELS else None, default_threshold=catalog.default_threshold)
+        resp = Response(json.dumps({"html": html, "more": max(0, len(hits) - FIND_MORE_LIMIT)}), mimetype="application/json")
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
 
     # ---------- buckets ----------
 
@@ -787,7 +814,11 @@ def create_app() -> Flask:
     def catalog_json():
         """Every stock and ETF a bucket can hold, for instant search in the browser. Public catalog data only, no user
         information, so the browser can cache it for a day and search without asking the server again."""
-        resp = Response(_CATALOG_JSON, mimetype="application/json")
+        packed = "gzip" in request.headers.get("Accept-Encoding", "").lower()
+        resp = Response(_CATALOG_GZ if packed else _CATALOG_JSON, mimetype="application/json")
+        if packed:
+            resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Vary"] = "Accept-Encoding"
         resp.headers["Cache-Control"] = "public, max-age=86400"
         resp.add_etag()
         return resp.make_conditional(request)

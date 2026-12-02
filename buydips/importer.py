@@ -19,6 +19,9 @@ _MAX_XML = 20_000_000          # decompressed XML limit: protects against zip bo
 _STOP = {"ltd", "limited", "inc", "corp", "corporation", "co", "company", "the", "pvt", "private", "plc"}
 _HEADER_WORDS = re.compile(r"symbol|scrip|ticker|instrument|stock|company|security|name", re.I)
 _SKIP_ROWS = re.compile(r"^(grand\s+)?total|^net\b|^sub\s*total|^summary|^holdings?$|^equity$|^stocks?$|^mutual funds?$", re.I)
+# A cell that is only one of these words is a label ("Total", a column heading), never a company, even though some
+# are also NSE symbols (TOTAL, AVG). Checked before matching; a longer cell such as "Total Transport Systems" still matches.
+_BARE_LABEL = re.compile(r"((grand\s+|sub\s*)?total|net|summary|holdings?|equity|stocks?|mutual\s+funds?|avg|average)[:.\s]*", re.I)
 _SUFFIXES = re.compile(r"-(EQ|BE|BZ|SM|N1)$|\.(NS|BO|NSE|BSE)$", re.I)
 
 
@@ -167,6 +170,9 @@ def find_holdings(rows: List[List[str]], loose: bool = False) -> Tuple[List[dict
         cols = name_cols if name_cols else (range(len(row)) if loose else range(min(3, len(row))))
         cells = [(j, row[j]) for j in cols if j < len(row) and row[j].strip()]
         if not cells:
+            continue
+        first = next((v.strip() for _, v in cells if not re.fullmatch(r"[\d.,%\-+\s]+", v)), "")
+        if _BARE_LABEL.fullmatch(first):
             continue
         hit = next((m for _, v in cells if (m := _match_cell(v))), None)
         if hit:
