@@ -63,6 +63,34 @@ def _spark(closes: List[float]) -> List[float]:
     return [round(closes[-1 - 5 * k], 4) for k in range(min(13, (n - 1) // 5), -1, -1)]
 
 
+# Company size groups, biggest first. `size_of` takes market value in US dollars; a stock whose size we could not find counts as small, because
+# an unknown company is a riskier one to point people at.
+SIZE_LABELS = {"mega": "Mega", "large": "Large", "mid": "Mid", "small": "Small"}
+SIZE_VIEWS = {"bigger": ("mega", "large", "mid"), "mega": ("mega",), "large": ("large",), "mid": ("mid",), "small": ("small",),
+              "all": ("mega", "large", "mid", "small")}
+
+
+def size_of(cap_usd: Optional[float]) -> str:
+    if cap_usd is not None and cap_usd >= config.CAP_MEGA_USD:
+        return "mega"
+    if cap_usd is not None and cap_usd >= config.CAP_LARGE_USD:
+        return "large"
+    if cap_usd is not None and cap_usd >= config.CAP_MID_USD:
+        return "mid"
+    return "small"
+
+
+def sizes_of(rows, cap_by_symbol: dict) -> dict:
+    """{symbol: size group} for the symbols in `rows`."""
+    return {r["symbol"]: size_of(cap_by_symbol.get(r["symbol"])) for r in rows}
+
+
+def sized_enough(rows, cap_by_symbol: dict) -> bool:
+    """True when we know the size of at least half the stocks on a list: before the first size run, the page shows everything instead of
+    pretending every company is small."""
+    return bool(rows) and sum(r["symbol"] in cap_by_symbol for r in rows) * 2 >= len(rows)
+
+
 PERIODS = (("1w", "1 week", 1), ("1m", "1 month", 4), ("3m", "3 months", 13))     # key, words, steps of five trading days back
 
 
@@ -340,7 +368,8 @@ def research_update(provider, results: List[dict], followed: Set[str], day: str,
     budget_seconds = budget_seconds or config.MOVERS_TIME_BUDGET_SECONDS
     results = [r for r in results if r.get("span", "weeks") == "weeks"]
     mine = sorted((r for r in results if r["symbol"] in followed), key=lambda r: -r["score"])[:config.MOVERS_AI_FOLLOWED_MAX]
-    others = [r for r in results if r["symbol"] not in followed]
+    sizes = db.all_caps()
+    others = [r for r in results if r["symbol"] not in followed and (not sizes or size_of(sizes.get(r["symbol"])) != "small")]   # small companies are not auto-researched
     top = [r for kind in ("up", "down") for r in sorted((o for o in others if o["kind"] == kind), key=lambda r: -r["score"])[:config.MOVERS_AI_OTHERS_PER_KIND]]
     out = {"asked": 0, "ready": 0, "nothing": 0, "failed": 0, "followed": len(mine), "others": len(top)}
     briefs.USAGE.update(tokens_in=0, tokens_out=0, searches=0)
@@ -404,6 +433,16 @@ def send_weekly_emails(send, day: str) -> int:
     return sent
 
 
+def refresh_sizes(symbols, fetch=None) -> dict:
+    """Look up how big each of `symbols` is when we have no figure (or an old one), within a time budget, and save what comes back."""
+    from . import data
+    fetch = fetch or data.market_caps
+    need = db.caps_missing(symbols, config.CAPS_MAX_AGE_DAYS)[:config.CAPS_PER_RUN]
+    got = fetch(need, budget_seconds=config.CAPS_TIME_BUDGET_SECONDS) if need else {}
+    db.save_caps(got)
+    return {"asked": len(need), "got": len(got)}
+
+
 def run_update(provider, send, today: Optional[date] = None, download=_download, sleep=time.sleep, send_emails: bool = False) -> dict:
     """The daily update: look at every stock, save the result, explain what earns an explanation, and (on the weekly
     day) send the weekly emails."""
@@ -412,8 +451,14 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     results, stats = scan(today=today, download=download, sleep=sleep)
     db.save_movers(day, results)
     out = dict(stats, day=day, pruned=db.prune_old())
+    followed = db.followed_symbols()
+    try:
+        out["sizes"] = refresh_sizes({r["symbol"] for r in results} | followed)
+    except Exception as exc_:  # noqa: BLE001  (sizes are an extra: the update goes on without them)
+        log.warning("company sizes could not be refreshed: %s", exc_)
+        out["sizes"] = "failed"
     if config.ANTHROPIC_API_KEY:
-        out["research"] = research_update(provider, results, db.followed_symbols(), day)
+        out["research"] = research_update(provider, results, followed, day)
     else:
         out["research"] = "no key"
     out["emails"] = send_weekly_emails(send, day) if send_emails else "not today"

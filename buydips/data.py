@@ -3,6 +3,7 @@ for a licensed provider later means writing one new class here and nothing else.
 
 import logging
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Dict, Iterable, Optional, Protocol
@@ -175,3 +176,34 @@ class YahooProvider:
         with ThreadPoolExecutor(self.workers) as pool:
             results = list(pool.map(self._one, symbols))
         return {q.symbol: q for q in results if q}
+
+
+def market_caps(symbols: Iterable[str], workers: int = 8, budget_seconds: float = 300) -> Dict[str, float]:
+    """Market value in US dollars for each symbol Yahoo can tell us about (rupee values are converted at today's rate). Symbols it
+    cannot answer for, or that are left when the time budget ends, are simply absent. About 0.4 s per symbol, `workers` at a time."""
+    from . import config
+    import yfinance as yf
+    symbols = list(symbols)
+    if not symbols:
+        return {}
+    try:
+        rate = float(yf.Ticker("INR=X").fast_info["last_price"])
+        rate = rate if 50 < rate < 200 else config.USD_INR
+    except Exception:  # noqa: BLE001
+        rate = config.USD_INR
+    started = time.monotonic()
+
+    def one(sym):
+        if time.monotonic() - started > budget_seconds:
+            return sym, None
+        try:
+            fi = yf.Ticker(sym).fast_info
+            cap, cur = float(fi["market_cap"]), fi["currency"]
+        except Exception:  # noqa: BLE001  (Yahoo has nothing for this one: it stays unclassified)
+            return sym, None
+        if not cap or cap <= 0:
+            return sym, None
+        return sym, cap / rate if cur == "INR" else cap if cur == "USD" else None
+
+    with ThreadPoolExecutor(workers) as pool:
+        return {s: c for s, c in pool.map(one, symbols) if c}

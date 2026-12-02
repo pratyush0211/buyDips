@@ -10,7 +10,7 @@ import threading
 import time
 import zlib
 from urllib.parse import quote
-from typing import List
+from typing import List, Optional
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
@@ -928,7 +928,7 @@ def create_app() -> Flask:
     _why_failed: dict = {}                          # stock -> when it may be tried again after a failed lookup (per server process)
     _why_slot = threading.BoundedSemaphore(1)       # one new piece of research at a time per server process
 
-    def _mover_view(r: dict, day: str, saved: dict, followed: set) -> dict:
+    def _mover_view(r: dict, day: str, saved: dict, followed: set, sizes: Optional[dict] = None) -> dict:
         """Everything a Movers card, a share page or a share image needs about one flagged stock."""
         item = catalog.BY_SYMBOL[r["symbol"]]
         b = saved.get(r["symbol"])
@@ -949,7 +949,8 @@ def create_app() -> Flask:
                 "path": path, "url": f"{config.BASE_URL}{path}",
                 "share_title": f"{item['name']}: {movers.title(r).lower()} ({r['move']:+.1f}%)",
                 "state": "none" if not b else "ready" if b["worthy"] else "nothing", "brief": b if b and b["worthy"] else None,
-                "stretched": bool(r.get("extended")), "severe": bool(r.get("severe"))}
+                "stretched": bool(r.get("extended")), "severe": bool(r.get("severe")),
+                "size": (sizes or {}).get(r["symbol"]), "size_label": movers.SIZE_LABELS.get((sizes or {}).get(r["symbol"]), "")}
 
     def _refresh_prices(stale: list) -> None:
         """Fetch price history for `stale` stocks and store it. Runs on a background thread so a page never waits on Yahoo."""
@@ -1014,15 +1015,22 @@ def create_app() -> Flask:
         span = "months" if request.args.get("span") == "months" else "weeks"
         sort = request.args.get("sort") if request.args.get("sort") in movers.SORTS else "best"
         # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
-        user, (followed, perf, scan_rows, brief_rows) = _load(
+        user, (followed, perf, scan_rows, brief_rows, cap_by) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
-            lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()))
+            lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()),
+            db.all_caps)
         if not user:
             return redirect(url_for("index"))
         live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
         scan_day = scan_rows[0]["day"] if scan_rows else None
         day = scan_day or datetime.now(timezone.utc).date().isoformat()
         rows = [r for r in scan_rows if r["symbol"] not in covered] + live                     # a followed stock we have prices for comes only from them
+        sized = movers.sized_enough(scan_rows, cap_by)                                         # no sizes yet (first run): show everything, no size row
+        size = request.args.get("size") if request.args.get("size") in movers.SIZE_VIEWS else "bigger"
+        sizes = movers.sizes_of(rows, cap_by) if sized else {}
+        if sized:                                                                              # the market list shows the chosen sizes; the person's own stocks always show
+            allowed = movers.SIZE_VIEWS[size]
+            rows = [r for r in rows if r["symbol"] in followed or sizes[r["symbol"]] in allowed]
         for r in rows:
             r.setdefault("name", catalog.name_of(r["symbol"]))                                  # for the A to Z order
         lay = movers.layout(rows, followed, kind, span, sort=sort)
@@ -1030,7 +1038,7 @@ def create_app() -> Flask:
         for b in brief_rows:                                                                   # answers still current for this list (oldest first: the newest wins)
             if b["day"] >= movers.since(day):
                 saved[b["symbol"]] = b
-        view = lambda rs: [_mover_view(r, day, saved, followed) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
+        view = lambda rs: [_mover_view(r, day, saved, followed, sizes) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
         mine_week = [r for r in rows if r["symbol"] in followed and r["span"] == "weeks"]
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
         model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},
@@ -1046,7 +1054,7 @@ def create_app() -> Flask:
                  "list_path": f"/l/{scan_day}" if scan_day else None,
                  "list_url": f"{config.BASE_URL}/l/{scan_day}", "list_title": "The market's biggest risers and fallers on buyDips",
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
-        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, sort=sort, m=model, welcome=bool(request.args.get("welcome")),
+        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, sort=sort, size=size, sized=sized, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
 
@@ -1120,7 +1128,7 @@ def create_app() -> Flask:
             abort(404)
         return _mover_view(m, day, db.briefs_recent([symbol], movers.since(day)), set())
 
-    def _market_list(day: str, by: str, n: int = 25) -> dict:
+    def _market_list(day: str, by: str, n: int = 25, size: str = "bigger") -> dict:
         """The market's biggest risers and fallers over one period (1 week, 1 month or 3 months), from the saved nightly list: every flagged
         stock with its 1 week, 1 month and 3 month moves worked out from the stored closes, plus any news already saved for it. Nothing here
         looks anything up or asks AI."""
@@ -1133,6 +1141,13 @@ def create_app() -> Flask:
                     seen[r["symbol"]] = r
         if len(seen) < max(1, config.MOVERS_MIN_SCAN // 2):                                 # nothing real to share yet
             abort(404)
+        cap_by = db.all_caps()
+        sized = movers.sized_enough(list(seen.values()), cap_by)
+        size = size if size in movers.SIZE_VIEWS else "bigger"
+        if sized:                                                                           # a shared list leaves out small companies unless asked
+            seen = {s: r for s, r in seen.items() if movers.size_of(cap_by.get(s)) in movers.SIZE_VIEWS[size]}
+        else:
+            size = "all"
         news = db.briefs_recent(list(seen), movers.since(day))
         rows = []
         for sym, r in seen.items():
@@ -1148,13 +1163,14 @@ def create_app() -> Flask:
         dates = sorted(r["as_of"] for r in rows if r.get("as_of"))
         label = {"1w": "1 week", "1m": "1 month", "3m": "3 months"}[by]
         return {"ups": ups, "downs": downs, "by": by, "label": label, "total": len(rows), "day": day,
-                "title": f"Market movers over {label}", "path": f"/l/{day}", "url": f"{config.BASE_URL}/l/{day}?by={by}",
+                "title": f"Market movers over {label}", "path": f"/l/{day}", "url": f"{config.BASE_URL}/l/{day}?by={by}" + ("" if size == "bigger" else f"&size={size}"),
+                "size": size, "sized": sized, "q": f"by={by}" + ("" if size == "bigger" else f"&size={size}"),
                 "as_of": datetime.fromisoformat(dates[-1]).strftime("%d %b") if dates else None,
                 "day_label": datetime.fromisoformat(day).strftime("%d %b %Y")}
 
     @app.route("/l/<day>")
     def list_page(day):
-        v = _market_list(day, request.args.get("by", "1w"))
+        v = _market_list(day, request.args.get("by", "1w"), size=request.args.get("size", "bigger"))
         resp = app.make_response(render_template("list.html", user=safe_user(), tab=None, v=v, base=config.BASE_URL))
         resp.headers["X-Robots-Tag"] = "noindex"
         return resp
@@ -1163,10 +1179,10 @@ def create_app() -> Flask:
     def list_image(day, fmt):
         if fmt not in ("story", "link"):
             abort(404)
-        v = _market_list(day, request.args.get("by", "1w"), 5)
+        v = _market_list(day, request.args.get("by", "1w"), 5, request.args.get("size", "bigger"))
         shown = 5 if fmt == "story" else 3
         png = card.render_list({"title": v["title"], "by": v["by"], "as_of": v["as_of"],
-                                "sub": f"Top {shown} risers and fallers of {v['total']} on today's list",
+                                "sub": f"Top {shown} risers and fallers of {v['total']}" + (" bigger companies" if v["size"] == "bigger" else " on today's list"),
                                 "ups": [{"name": r["name"], "p": r["p"]} for r in v["ups"]],
                                 "downs": [{"name": r["name"], "p": r["p"]} for r in v["downs"]]}, fmt)
         resp = Response(png, mimetype="image/png")

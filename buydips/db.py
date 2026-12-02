@@ -99,6 +99,14 @@ perf_cache = Table(
     Column("updated_at", DateTime, nullable=False),
 )
 
+# How big a company is (market value in US dollars), refreshed monthly for the stocks the Movers scan flags or people follow.
+caps = Table(
+    "caps", metadata,
+    Column("symbol", String(40), primary_key=True),
+    Column("cap_usd", Float, nullable=False),
+    Column("updated_at", DateTime, nullable=False),
+)
+
 # One researched brief per stock per day, shared by everyone who follows that stock. A row with worthy = false records
 # "looked, nothing notable" so the stock is not researched again that day. symbol "_run" marks the day's run complete.
 briefs = Table(
@@ -903,6 +911,37 @@ def perf_stale_in(perf: Dict[str, dict], symbols, max_age_hours: int = 20) -> li
         if not r or r["updated_at"] < fresh_after or (r.get("series") is None and r.get("last_date") is not None):
             out.append(s)
     return out
+
+
+def all_caps() -> Dict[str, float]:
+    """{symbol: market value in US dollars} for every stock whose size we know. A few thousand small rows at most."""
+    with _auto() as conn:
+        return {r[0]: r[1] for r in conn.execute(select(caps.c.symbol, caps.c.cap_usd))}
+
+
+def caps_missing(symbols, max_age_days: int) -> list:
+    """Which of `symbols` have no size saved, or one older than `max_age_days`."""
+    symbols = sorted(set(symbols))
+    if not symbols:
+        return []
+    fresh_after = _now() - timedelta(days=max_age_days)
+    fresh = set()
+    with _auto() as conn:
+        for i in range(0, len(symbols), 400):                                              # chunks: older SQLite allows few parameters per statement
+            fresh |= {r[0] for r in conn.execute(select(caps.c.symbol).where(caps.c.symbol.in_(symbols[i:i + 400]) & (caps.c.updated_at >= fresh_after)))}
+    return [s for s in symbols if s not in fresh]
+
+
+def save_caps(found: Dict[str, float]) -> None:
+    """Remember sizes: replaces any older figure for the same symbols, in one transaction."""
+    if not found:
+        return
+    now = _now()
+    with engine().begin() as conn:
+        names = list(found)
+        for i in range(0, len(names), 400):
+            conn.execute(delete(caps).where(caps.c.symbol.in_(names[i:i + 400])))
+        conn.execute(caps.insert(), [dict(symbol=s, cap_usd=float(c), updated_at=now) for s, c in found.items()])
 
 
 def perf_stale(symbols, max_age_hours: int = 20) -> list:

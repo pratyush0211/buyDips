@@ -7,7 +7,7 @@
 {%- if t == 1 %}{{ "Jumped" if k == "up" else "Dropped sharply" }} this {{ u }}
 {%- else %}{{ "Went up" if k == "up" else "Went down" }} {{ t }} {{ u }}s in a row{% endif -%}
 {%- endmacro %}
-{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% endmacro %}
+{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% if sized and size != "bigger" %}&amp;size={{ size }}{% endif %}{% endmacro %}
 <div class="container app-page mv">
   <header class="large-head tight">
     <h1>Movers</h1>
@@ -102,8 +102,14 @@
   </p>
 
   {% if m.built and m.list_path %}<p class="mv-sharelist"><button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ m.list_url }}" data-title="{{ m.list_title }}" data-image="{{ m.list_path }}/story.png">Share the market's biggest risers and fallers</button></p>{% endif %}
+  {% if sized %}
+  <p class="mv-sort" aria-label="Company size">Company size:
+    {% for key, label in (("bigger", "Mega, large & mid"), ("mega", "Mega"), ("large", "Large"), ("mid", "Mid"), ("small", "Small"), ("all", "All")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if sort != 'best' %}&amp;sort={{ sort }}{% endif %}{% if key != 'bigger' %}&amp;size={{ key }}{% endif %}"{% if size == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+  </p>
+  <p class="mv-lead">{% if size == "small" or size == "all" %}<b>Small companies</b> (worth under $2 billion) can swing a lot and may be hard to sell. Look with care.{% else %}Mega is over $200 billion, large $10 to $200 billion, mid $2 to $10 billion. Small companies are left out unless you choose them. Your own stocks always show.{% endif %}</p>
+  {% endif %}
   <p class="mv-sort" aria-label="Order the lists">Order:
-    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
   </p>
 
   <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>
@@ -121,7 +127,7 @@
   <h2 class="mv-h">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
   <p class="mv-lead">Not on your lists. Shown so you can find new ideas.</p>
   {% if not m.built %}<p class="mv-calm">The list for the whole market hasn't been built yet. It is built every weekday night, so check back soon. Your own stocks above are already up to date.</p>
-  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time.</p>{% endif %}
+  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time{% if sized and size != "all" %} among these company sizes. <a href="/movers?dir={{ kind }}&amp;span={{ span }}&amp;size=all">See all sizes</a>{% else %}.{% endif %}</p>{% endif %}
   {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
   <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ total }}</span></h3>
   <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>

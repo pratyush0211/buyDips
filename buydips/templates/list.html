@@ -3,7 +3,7 @@
 {% block description %}The market's biggest risers and fallers over {{ v.label }} on {{ v.day_label }}, with the 1 week, 1 month and 3 month move for each.{% endblock %}
 {% block ogtitle %}{{ v.title }}{% endblock %}
 {% block ogdesc %}Biggest risers and fallers of {{ v.total }} on the list. Not investment advice.{% endblock %}
-{% block ogextra %}<meta property="og:image" content="{{ base }}{{ v.path }}/link.png?by={{ v.by }}">
+{% block ogextra %}<meta property="og:image" content="{{ base }}{{ v.path }}/link.png?{{ v.q|e }}">
   <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="robots" content="noindex">{% endblock %}
@@ -20,15 +20,19 @@
   <header class="large-head"><div class="kicker">List of {{ v.day_label }}</div><h1>{{ v.title }}</h1>
     <p>From {{ v.total }} stocks on today's list{% if v.as_of %}, prices as of {{ v.as_of }}{% endif %}. Each stock shows its move over 1 week, 1 month and 3 months.</p></header>
   <p class="mv-sort" aria-label="Rank by">Rank by:
-    {% for k, w in (("1w", "1 week"), ("1m", "1 month"), ("3m", "3 months")) %}<a href="/l/{{ v.day }}?by={{ k }}"{% if v.by == k %} aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}
+    {% for k, w in (("1w", "1 week"), ("1m", "1 month"), ("3m", "3 months")) %}<a href="/l/{{ v.day }}?by={{ k }}{% if v.size != 'bigger' and v.sized %}&amp;size={{ v.size }}{% endif %}"{% if v.by == k %} aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}
   </p>
+  {% if v.sized %}<p class="mv-sort" aria-label="Company size">Company size:
+    {% for k, w in (("bigger", "Mega, large & mid"), ("small", "Small"), ("all", "All")) %}<a href="/l/{{ v.day }}?by={{ v.by }}{% if k != 'bigger' %}&amp;size={{ k }}{% endif %}"{% if v.size == k %} aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}
+  </p>
+  <p class="mv-lead">{% if v.size == "bigger" %}Companies worth over $2 billion. Small companies are left out because they can swing a lot and be hard to sell.{% else %}This includes small companies, which can swing a lot and be hard to sell. Look with care.{% endif %}</p>{% endif %}
   <h2 class="mv-h">Rising <span>top {{ v.ups|length }}</span></h2>
   {{ table(v.ups, v.by) }}
   <h2 class="mv-h">Falling <span>top {{ v.downs|length }}</span></h2>
   {{ table(v.downs, v.by) }}
   <div class="sharebtns">
-    <button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ v.url }}" data-title="{{ v.title }}" data-image="{{ v.path }}/story.png?by={{ v.by }}">Share as a picture</button>
-    <a class="btn btn-ghost btn-sm" href="{{ v.path }}/story.png?by={{ v.by }}&amp;download=1">Save picture</a>
+    <button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ v.url }}" data-title="{{ v.title }}" data-image="{{ v.path }}/story.png?{{ v.q|e }}">Share as a picture</button>
+    <a class="btn btn-ghost btn-sm" href="{{ v.path }}/story.png?{{ v.q|e }}&amp;download=1">Save picture</a>
   </div>
   <p class="fine" data-share-status role="status"></p>
   <div class="sharecta">

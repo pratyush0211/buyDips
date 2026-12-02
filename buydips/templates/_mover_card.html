@@ -18,8 +18,9 @@
   <ul class="mv-parts">
     {% for label, v in r.parts|reverse %}<li><span>{{ label }}</span><b class="tone-{{ 'up' if v >= 0 else 'down' }}">{{ "%+.1f"|format(v) }}%</b></li>{% endfor %}
   </ul>
-  {% if r.severe or r.stretched or r.bounce or r.dd52 <= -15 %}
+  {% if r.severe or r.stretched or r.bounce or r.dd52 <= -15 or r.size %}
   <p class="mv-tags">
+    {% if r.size == "small" %}<span class="mv-tag mv-tag-warn">Small company: can swing a lot and be hard to sell</span>{% elif r.size %}<span class="mv-tag">{{ r.size_label }} company</span>{% endif %}
     {% if r.bounce %}<span class="mv-tag mv-tag-warn">Bouncing back after a big fall</span>{% endif %}
     {% if r.severe %}<span class="mv-tag mv-tag-down">Has fallen a long way</span>{% endif %}
     {% if r.dd52 <= -15 %}<span class="mv-tag">{{ "Still " if r.kind == "up" else "" }}{{ "%.0f"|format(r.dd52|abs) }}% below its highest price of the past year</span>{% endif %}

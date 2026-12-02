@@ -1056,3 +1056,101 @@ def test_a_tiny_scan_has_no_shareable_market_list(client, monkeypatch):
     db.save_movers("2026-11-28", [_flagged("INFY.NS", "up", [100.0 + i for i in range(14)])])
     assert client.get("/l/2026-11-28").status_code == 404
 
+
+
+# ---------------- company size groups ----------------
+
+def test_company_size_groups_follow_market_value_in_dollars_and_unknown_counts_as_small():
+    b = lambda x: movers.size_of(x)
+    assert (b(250e9), b(200e9), b(199e9), b(10e9), b(9.9e9), b(2e9), b(1.9e9), b(1e6), b(None)) == \
+        ("mega", "mega", "large", "large", "mid", "mid", "small", "small", "small")
+    rows = [{"symbol": "A"}, {"symbol": "B"}, {"symbol": "C"}]
+    assert movers.sized_enough(rows, {"A": 1, "B": 1}) and not movers.sized_enough(rows, {"A": 1}) and not movers.sized_enough([], {})
+
+
+def test_sizes_are_saved_refreshed_monthly_and_only_missing_ones_are_asked_for(monkeypatch):
+    asked = []
+    def fake(symbols, **k):
+        asked.append(sorted(symbols))
+        return {s: 5e9 for s in symbols if s != "NOPE.NS"}
+    out = movers.refresh_sizes(["TCS.NS", "INFY.NS", "NOPE.NS"], fetch=fake)
+    assert out == {"asked": 3, "got": 2} and db.all_caps() == {"TCS.NS": 5e9, "INFY.NS": 5e9}
+    movers.refresh_sizes(["TCS.NS", "INFY.NS", "NOPE.NS", "ITC.NS"], fetch=fake)
+    assert asked[1] == ["ITC.NS", "NOPE.NS"]                                                    # the two we know are not asked about again
+    from sqlalchemy import update
+    with db.engine().begin() as c:
+        c.execute(update(db.caps).values(updated_at=db._now() - timedelta(days=45)))
+    assert sorted(db.caps_missing(["TCS.NS", "INFY.NS"], 30)) == ["INFY.NS", "TCS.NS"]            # older than a month: asked again
+
+
+def _sized_market():
+    db.save_movers("2026-11-28", [result("INFY.NS", score=20.0), result("TCS.NS", score=15.0), result("WIPRO.NS", score=12.0),
+                                  result("ITC.NS", score=9.0), result("HCLTECH.NS", score=8.0)])
+    db.save_caps({"INFY.NS": 90e9, "TCS.NS": 300e9, "WIPRO.NS": 4e9, "ITC.NS": 0.5e9, "HCLTECH.NS": 60e9})
+
+
+def test_the_market_list_shows_mega_large_and_mid_by_default_and_small_only_when_chosen(client):
+    sign_in(client)
+    _sized_market()
+    page = lambda q="": client.get("/movers" + q).get_data(as_text=True)
+    lists = lambda html: html.split("Other stocks in the market")[1]
+    html = page()
+    assert 'aria-label="Company size"' in html and "Small companies are left out unless you choose them" in html
+    assert all(n in lists(html) for n in ("Infosys", "Tata Consultancy", "Wipro", "HCL")) and "ITC" not in lists(html)
+    mega = lists(page("?size=mega"))
+    assert "Tata Consultancy" in mega and "Infosys" not in mega and "Wipro" not in mega
+    small = lists(page("?size=small"))
+    assert "ITC" in small and "Infosys" not in small and "Small company: can swing a lot and be hard to sell" in small and "can swing a lot and may be hard to sell" in page("?size=small")
+    assert all(n in lists(page("?size=all")) for n in ("Infosys", "ITC", "Wipro"))
+    assert "Large company" in html and "Mega company" in html and "Mid company" in html
+    assert 'href="/movers?dir=down&amp;span=weeks&amp;size=small"' in page("?size=small")        # switching direction keeps the size
+    assert "Mega, large &amp; mid" in html and page("?size=junk") == html                          # an unknown size falls back to the default
+
+
+def test_a_small_company_the_person_follows_always_shows_with_its_warning(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"ITC.NS": 3.0})
+    _sized_market()
+    html = client.get("/movers").get_data(as_text=True)
+    mine = html.split('id="mine"')[1].split("Other stocks in the market")[0]
+    assert "ITC" in mine and "Small company: can swing a lot and be hard to sell" in mine
+    assert "ITC" not in html.split("Other stocks in the market")[1]
+
+
+def test_before_any_sizes_are_known_the_page_shows_everything_and_no_size_row(client):
+    sign_in(client)
+    db.save_movers("2026-11-28", [result("INFY.NS", score=20.0), result("ITC.NS", score=9.0)])
+    html = client.get("/movers").get_data(as_text=True)
+    assert "Infosys" in html and "ITC" in html and 'aria-label="Company size"' not in html and "company</span>" not in html
+
+
+def test_the_shared_list_leaves_out_small_companies_unless_asked(client, monkeypatch):
+    monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 2)
+    rows = [{**_flagged(s, "up", [100.0] * 13 + [100.0 + 3 * (i + 1)])} for i, s in enumerate(["INFY.NS", "TCS.NS", "WIPRO.NS", "ITC.NS"])]
+    db.save_movers("2026-11-28", rows)
+    db.save_caps({"INFY.NS": 90e9, "TCS.NS": 300e9, "WIPRO.NS": 4e9, "ITC.NS": 0.5e9})
+    html = client.get("/l/2026-11-28?by=1w").get_data(as_text=True)
+    assert "ITC" not in html and "Infosys" in html and "Small companies are left out" in html
+    assert client.get("/l/2026-11-28/story.png?by=1w").status_code == 200 and "From 3 stocks" in html      # 3 of the 4: the small one is not counted
+    assert "ITC" in client.get("/l/2026-11-28?by=1w&size=small").get_data(as_text=True) and "can swing a lot" in client.get("/l/2026-11-28?by=1w&size=all").get_data(as_text=True)
+    assert "&amp;size=all" in client.get("/l/2026-11-28?by=1w&size=all").get_data(as_text=True)      # the picture and switch links keep the choice
+
+
+def test_small_companies_are_not_researched_automatically(ai, monkeypatch):
+    db.save_caps({"INFY.NS": 90e9, "ITC.NS": 0.5e9})
+    asked = []
+    monkeypatch.setattr(movers, "explain", lambda provider, sym, m, day, force=False: asked.append(sym) or {"state": "nothing", "brief": None})
+    rows = [result("INFY.NS", score=20.0), result("ITC.NS", score=30.0)]
+    for r in rows:
+        r["span"] = "weeks"
+    movers.research_update(NewsProvider([]), rows, set(), "2026-11-28")
+    assert asked == ["INFY.NS"]
+
+
+def test_hundreds_of_sizes_save_and_check_in_one_go():
+    found = {f"S{i}.NS": 1e9 + i for i in range(1500)}
+    db.save_caps(found)
+    assert len(db.all_caps()) == 1500 and db.caps_missing(list(found), 30) == []
+    db.save_caps({"S0.NS": 7e9})
+    assert db.all_caps()["S0.NS"] == 7e9 and len(db.all_caps()) == 1500
