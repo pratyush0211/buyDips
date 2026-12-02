@@ -335,7 +335,8 @@ body { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-are
 }
 
 /* large titles */
-.app-page, .app .site-header .container { max-width: 840px; }  /* header and content share one column */
+.app-page, .app .site-header .container { max-width: 840px; }
+.app:has(.app-page.mv) .site-header .container, .app-page.mv { max-width: 1040px; }  /* header and content share one column */
 .app-page { padding-top: 6px; padding-bottom: 28px; }
 .large-head { padding: 14px 0 6px; }
 .large-head h1 { font: 700 clamp(32px, 6vw, 40px)/1.08 var(--sans); letter-spacing: -.028em; margin: 0 0 6px; }
@@ -667,7 +668,7 @@ a.lval { color: var(--brand); }
 
 .mv-group { display: flex; align-items: baseline; justify-content: space-between; margin: 26px 2px 12px; font: 650 15px/1.2 var(--sans); letter-spacing: .01em; color: var(--text); }
 .mv-group span { font-weight: 500; color: var(--muted); }
-.mv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 310px), 1fr)); }
+.mv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr)); }
 .mv-more { margin-top: 12px; } .mv-more summary { cursor: pointer; padding: 12px 2px; min-height: 44px; color: var(--brand); font-weight: 600; }
 .mv-more[open] summary { margin-bottom: 4px; }
 
@@ -690,8 +691,8 @@ a.lval { color: var(--brand); }
 .mv-area { fill: currentColor; opacity: .1; } .mv-line { stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .mv-dot { fill: currentColor; }
 .mv-parts { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; }
-.mv-parts li { flex: 1 1 0; padding: 8px 10px; background: var(--surface-2); border-radius: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mv-parts span { font-size: 14px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mv-parts li { flex: 1 1 0; padding: 8px 12px; background: var(--surface-2); border-radius: 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mv-parts span { font-size: 14px; color: var(--muted); line-height: 1.25; }
 .mv-parts b { font: 650 16px/1.2 var(--mono); font-variant-numeric: tabular-nums; }
 .mv-tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .mv-tag { padding: 4px 10px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 14px; }

@@ -270,11 +270,11 @@ def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3
     scan_saved()
     up = client.get("/movers").get_data(as_text=True)
     lists = up.split('id="mine"')[1]                                                          # below the summary: the lists themselves
-    assert lists.index("Tata Consultancy") < lists.index("Everything else") < lists.index("Infosys")
-    assert "Up 3 weeks running" in up and "Reliance Industries" not in lists                      # the dip is on the Falling side
+    assert lists.index("Tata Consultancy") < lists.index("Other stocks in the market") < lists.index("Infosys")
+    assert "Went up 3 weeks in a row" in up and "Reliance Industries" not in lists                      # the dip is on the Falling side
     down = client.get("/movers?dir=down").get_data(as_text=True)
     cards = down.split('id="mine"')[1]
-    assert "Reliance Industries" in cards.split("Everything else")[0] and "Down 2 weeks running" in down and "Tata Consultancy" not in cards
+    assert "Reliance Industries" in cards.split("Other stocks in the market")[0] and "Went down 2 weeks in a row" in down and "Tata Consultancy" not in cards
     assert 'data-why="TCS.NS"' in up
     assert 'href="/movers?dir=down&amp;span=weeks"' in up and 'aria-current="true"' in up       # the switches are plain links
 
@@ -627,7 +627,7 @@ def test_the_weeks_and_months_views_are_one_click_apart_and_keep_each_stocks_pla
     months_up = client.get("/movers?span=months").get_data(as_text=True)
     months_down = client.get("/movers?span=months&dir=down").get_data(as_text=True)
     assert "Infosys" in weeks_up and "HDFC Bank" not in weeks_up and "HDFC Bank" in months_up and "Infosys" not in months_up
-    assert "Wipro" in months_down and "Up 3 months running" in months_up and "Down 3 months running" in months_down
+    assert "Wipro" in months_down and "Went up 3 months in a row" in months_up and "Went down 3 months in a row" in months_down
     assert "climbed steadily for months" in months_up and "fallen furthest over the last few months" in months_down
     for html, span, other in ((weeks_up, "weeks", "up"), (months_up, "months", "up"), (months_down, "months", "down")):
         assert f'href="/movers?dir=up&amp;span={span}"' in html and f'href="/movers?dir=down&amp;span={span}"' in html     # rising / falling
@@ -663,7 +663,7 @@ def test_a_rise_that_is_still_far_below_the_high_says_so_plainly(client):
     sign_in(client)
     db.save_movers("2026-11-28", [{**result("INFY.NS"), "dd52": -46.0, "spark": [1] * 14}, {**result("TCS.NS"), "dd52": -3.0, "spark": [1] * 14}])
     html = client.get("/movers").get_data(as_text=True)
-    assert "Still 46% below its 52-week high" in html and "3% below its 52-week high" not in html
+    assert "Still 46% below its highest price of the past year" in html and "3% below its highest price of the past year" not in html
 
 
 def test_the_summary_at_the_top_counts_your_stocks_and_links_to_each_side(client):
@@ -749,7 +749,7 @@ def test_opening_the_page_works_out_the_persons_own_stocks_from_current_prices(c
     seed_prices("TCS.NS", 4, 4, 4)
     db.save_movers("2026-11-21", [result("INFY.NS", score=20.0)])                         # an old daily list: nothing about TCS in it
     html = client.get("/movers").get_data(as_text=True)
-    assert "Tata Consultancy" in html.split("Everything else")[0] and "Up 3 weeks running" in html
+    assert "Tata Consultancy" in html.split("Other stocks in the market")[0] and "Went up 3 weeks in a row" in html
     assert "Prices as of" in html and "1 rising" not in html and "<b>1</b> rising" in html
     assert db.mover_for("TCS.NS", "2026-11-21", "weeks") is None                          # their own stocks are never written into the shared list
     assert client.get("/m/2026-11-21/weeks/TCS.NS").status_code == 200                    # but their share link still works, from stored prices
@@ -870,7 +870,7 @@ def test_stored_prices_show_at_once_while_stale_ones_refresh_in_the_background(c
 def test_the_page_explains_how_to_read_it_and_a_new_list_gets_a_how_it_works_box(client):
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
-    assert "How to read this page" in html and "Up 3 weeks running" in html and "not advice" in html.lower()
+    assert "New here? What this page shows" in html and "is a small piece of a company" in html and "not advice" in html.lower()
     first = client.get("/watchlist").get_data(as_text=True)
     assert "How buyDips works" in first and "never tells you to buy or sell" in first
     uid = db.get_or_create_user("a@x.com")["id"]

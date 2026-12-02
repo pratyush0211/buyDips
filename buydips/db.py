@@ -2,9 +2,11 @@
 
 import base64
 import json
+import threading
 import time
 import hashlib
 import secrets
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 
@@ -166,17 +168,21 @@ _engine = None
 
 
 def _make_engine(url: str):
-    """The database is far from the web server, so every network round trip counts (about 0.1 to 0.25 s each).
-    No ping on every checkout (that doubled the cost of each statement); instead a connection is only tested when it
-    has sat idle, and old connections are replaced before the pooler can drop them."""
-    eng = create_engine(url, pool_recycle=240)
+    """The database is far from the web server, so every network round trip counts (about 0.1 to 0.25 s each) and opening a
+    connection costs several of them. So: a small pool that is kept warm (see keep_warm), connections are replaced rarely and by the
+    keep-alive rather than by a visitor, and a connection is only tested on checkout when it has sat idle for a while."""
+    if url.startswith("postgres"):
+        eng = create_engine(url, pool_size=config.DB_POOL_SIZE, max_overflow=config.DB_MAX_OVERFLOW, pool_timeout=20,
+                            pool_recycle=config.DB_RECYCLE_SECONDS)
+    else:
+        eng = create_engine(url, pool_recycle=240)
     if eng.dialect.name == "postgresql":
         @event.listens_for(eng, "checkout")
         def _ping_if_idle(dbapi_con, record, proxy):
             now = time.time()
             idle = now - record.info.get("last_used", 0)
             record.info["last_used"] = now
-            if idle > 30:
+            if idle > 90:
                 try:
                     cur = dbapi_con.cursor()
                     cur.execute("SELECT 1")
@@ -185,6 +191,43 @@ def _make_engine(url: str):
                 except Exception as exc_:  # noqa: BLE001
                     raise exc.DisconnectionError() from exc_
     return eng
+
+
+_warm_started = False
+
+
+def keep_warm(seconds: Optional[int] = None) -> None:
+    """Start (once per process) a background thread that touches every pooled connection every `seconds`, so the first visitor after a
+    quiet minute does not pay for a new connection (about 2 s to a far database). Does nothing on SQLite or when seconds is 0."""
+    global _warm_started
+    seconds = config.DB_KEEPALIVE_SECONDS if seconds is None else seconds
+    if _warm_started or seconds <= 0 or not config.DATABASE_URL.startswith("postgres"):
+        return
+    _warm_started = True
+
+    def touch():
+        with _auto() as conn:
+            conn.execute(text("SELECT 1")).scalar()
+
+    def loop():
+        while True:
+            try:
+                parallel(*[touch] * config.DB_POOL_SIZE)           # one ping per pooled connection, at the same time
+            except Exception:  # noqa: BLE001  (a failed ping is retried next round; never let this thread die)
+                pass
+            time.sleep(seconds)
+
+    threading.Thread(target=loop, name="db-keepalive", daemon=True).start()
+
+
+def parallel(*fns):
+    """Run independent database reads at the same time, each on its own pooled connection, and return their results in the same order.
+    Every read costs a network round trip, so a page that needs five of them is five times as slow when they run one after another."""
+    if len(fns) == 1:
+        return [fns[0]()]
+    with ThreadPoolExecutor(len(fns)) as pool:
+        futures = [pool.submit(f) for f in fns]
+        return [f.result() for f in futures]
 
 
 def engine():
@@ -798,6 +841,30 @@ def perf_for(symbols) -> Dict[str, dict]:
     return {r["symbol"]: dict(r) for r in rows}
 
 
+def _followed_by(user_id: int):
+    """A subquery of every symbol on this person's watchlist or in their buckets, so one statement can use it without a first lookup."""
+    return (select(subscriptions.c.symbol).where(subscriptions.c.user_id == user_id)
+            .union(select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id).where(buckets.c.user_id == user_id)))
+
+
+def perf_for_followed(user_id: int) -> Dict[str, dict]:
+    """perf_for for everything this person follows, in one statement."""
+    with _auto() as conn:
+        rows = conn.execute(select(perf_cache).where(perf_cache.c.symbol.in_(_followed_by(user_id).scalar_subquery()))).mappings().all()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
+def perf_stale_in(perf: Dict[str, dict], symbols, max_age_hours: int = 20) -> list:
+    """perf_stale worked out from rows already loaded: the symbols with no figures, or figures older than `max_age_hours`."""
+    fresh_after = _now() - timedelta(hours=max_age_hours)
+    out = []
+    for s in symbols:
+        r = perf.get(s)
+        if not r or r["updated_at"] < fresh_after or (r.get("series") is None and r.get("last_date") is not None):
+            out.append(s)
+    return out
+
+
 def perf_stale(symbols, max_age_hours: int = 20) -> list:
     """Which of `symbols` have no figures yet, or figures older than `max_age_hours`."""
     symbols = list(symbols)
@@ -950,6 +1017,47 @@ def mover_for(symbol: str, day: str, span: str = "weeks") -> Optional[dict]:
     return _mover(r) if r else None
 
 
+def movers_latest(span: str, user_id: int) -> List[dict]:
+    """The newest day's list for `span`, plus (when that is the months list) this person's own stocks from the weeks list, in one statement."""
+    newest = select(func.max(movers.c.day)).scalar_subquery()
+    q = select(movers).where(movers.c.day == newest)
+    if span == "weeks":
+        q = q.where(movers.c.span == "weeks")
+    else:
+        q = q.where((movers.c.span == span) | ((movers.c.span == "weeks") & movers.c.symbol.in_(_followed_by(user_id).scalar_subquery())))
+    with _auto() as conn:
+        rows = conn.execute(q.order_by(movers.c.score.desc())).mappings().all()
+    return [_mover(r) for r in rows]
+
+
+def briefs_since(since_day: str) -> List[dict]:
+    """Every saved brief (notable or not) from `since_day` on, oldest first. A few hundred rows at most, and the same for everyone."""
+    with _auto() as conn:
+        rows = conn.execute(select(briefs).where((briefs.c.day >= since_day) & (briefs.c.symbol != "_run")).order_by(briefs.c.day)).mappings().all()
+    return [_brief_row(r) for r in rows]
+
+
+def bucket_items_for_user(user_id: int) -> Dict[int, List[dict]]:
+    """bucket_items_for for all of one person's buckets, without first asking which buckets they have."""
+    with _auto() as conn:
+        rows = conn.execute(select(bucket_items).join(buckets, buckets.c.id == bucket_items.c.bucket_id).where(buckets.c.user_id == user_id)
+                            .order_by(bucket_items.c.added_at, bucket_items.c.symbol)).mappings().all()
+    out: Dict[int, List[dict]] = {}
+    for r in rows:
+        out.setdefault(r["bucket_id"], []).append(dict(r))
+    return out
+
+
+def quotes_for_buckets(user_id: int, bucket_id: Optional[int] = None) -> Dict[str, dict]:
+    """The latest prices for every stock in one person's buckets (or in one bucket), without first listing the stocks."""
+    sym = select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id).where(buckets.c.user_id == user_id)
+    if bucket_id is not None:
+        sym = sym.where(bucket_items.c.bucket_id == bucket_id)
+    with _auto() as conn:
+        rows = conn.execute(select(quotes_cache).where(quotes_cache.c.symbol.in_(sym.scalar_subquery()))).mappings().all()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
 def movers_among(symbols, day: str, span: str = "weeks") -> Dict[str, dict]:
     symbols = list(symbols)
     if not symbols:
@@ -966,6 +1074,9 @@ def followed_symbols(user_id: Optional[int] = None) -> set:
         b = select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id).join(users, users.c.id == buckets.c.user_id).where(users.c.active.is_(True))
         if user_id is not None:
             a, b = a.where(subscriptions.c.user_id == user_id), b.where(buckets.c.user_id == user_id)
+            return {r[0] for r in conn.execute(select(subscriptions.c.symbol).where(subscriptions.c.user_id == user_id)
+                                               .union(select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id)
+                                                      .where(buckets.c.user_id == user_id)))}
         return {r[0] for r in conn.execute(a)} | {r[0] for r in conn.execute(b)}
 
 

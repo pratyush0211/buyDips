@@ -716,3 +716,32 @@ def test_the_colour_pairs_the_app_uses_meet_the_accessibility_minimum_in_light_a
     for name, theme in (("light", light), ("dark", night)):
         for a, b in pairs:
             assert _contrast(theme[a], theme[b]) >= 4.5, (name, a, b, round(_contrast(theme[a], theme[b]), 2))
+
+
+# ---------------- page speed ----------------
+
+def test_parallel_reads_return_results_in_order_and_surface_errors():
+    assert db.parallel(lambda: 1, lambda: 2, lambda: 3) == [1, 2, 3]
+    assert db.parallel(lambda: "only") == ["only"]
+    with pytest.raises(ZeroDivisionError):
+        db.parallel(lambda: 1, lambda: 1 / 0)
+
+
+def test_static_files_carry_a_version_and_are_cached_for_a_year(client):
+    html = client.get("/").get_data(as_text=True)
+    m = re.search(r'/static/style\.css\?v=(\d+)', html)
+    assert m, "stylesheet link should be versioned"
+    r = client.get(f"/static/style.css?v={m.group(1)}")
+    assert "max-age=31536000" in r.headers["Cache-Control"] and "immutable" in r.headers["Cache-Control"]
+    assert "max-age=86400" in client.get("/static/style.css").headers["Cache-Control"]      # an unversioned link is cached for a day only
+
+
+def test_signed_in_pages_load_with_few_sequential_waits(client):
+    from tests.test_buckets_usecases import count_queries
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    for path in ("/movers", "/buckets", "/watchlist"):
+        with count_queries() as seen:
+            assert client.get(path).status_code == 200
+        assert len(seen) <= 9, (path, len(seen))

@@ -3,21 +3,26 @@
 {% block title %}Movers · buyDips{% endblock %}
 {% block body %}
 {% set unit = "months" if span == "months" else "weeks" %}
+{% macro group_title(t, k, u) -%}
+{%- if t == 1 %}{{ "Jumped" if k == "up" else "Dropped sharply" }} this {{ u }}
+{%- else %}{{ "Went up" if k == "up" else "Went down" }} {{ t }} {{ u }}s in a row{% endif -%}
+{%- endmacro %}
 {% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% endmacro %}
 <div class="container app-page mv">
   <header class="large-head tight">
     <h1>Movers</h1>
-    <p>Stocks that have gone up or down over the last few weeks, and the news behind them.</p>
+    <p>Which stocks have gone up or down the most lately, and the news behind it.</p>
   </header>
   <details class="mv-help"{% if welcome or not m.followed %} open{% endif %}>
-    <summary>How to read this page</summary>
+    <summary>New here? What this page shows</summary>
     <ul>
-      <li><b>Rising</b> and <b>Falling</b> switch between stocks going up and stocks going down.</li>
-      <li><b>1&ndash;3 weeks</b> shows the last few weeks. <b>1&ndash;3 months</b> shows steadier, longer moves.</li>
-      <li>"Up 3 weeks running" means the stock closed higher three weeks in a row.</li>
-      <li>Your own stocks are at the top. The rest of the market is below.</li>
-      <li>Tap <b>Why?</b> on a card to look for the news behind a move. Tap the share button to send it to a friend.</li>
-      <li>This is for information only. It is not advice to buy or sell.</li>
+      <li>A <b>stock</b> is a small piece of a company. Its price goes up and down every day.</li>
+      <li>This page lists the stocks whose price has <b>changed the most</b> lately, so you don't have to hunt for them.</li>
+      <li>Stocks you added to your Watchlist or a Bucket come first.</li>
+      <li>After those come all the other stocks, so you can discover new ones.</li>
+      <li>Green <b>Rising</b> means the price went up. Red <b>Falling</b> means it went down. The big number on a card is how much.</li>
+      <li>Tap <b>Why?</b> on a card to look for the news behind the move. Tap the arrow to send it to a friend.</li>
+      <li>This is information only. It is not advice to buy or sell.</li>
     </ul>
   </details>
   <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
@@ -38,7 +43,7 @@
   {% if m.refreshing %}<p class="mv-calm" data-refreshing role="status">Updating your prices. This page will refresh by itself in a few seconds.</p>{% endif %}
   {% if m.loading %}<p class="mv-calm">We're still fetching prices for {{ m.loading }} of your stocks. Refresh in a minute.</p>{% endif %}
   <section class="mv-hero" aria-label="Your stocks this week">
-    <p class="mv-hero-k">Your stocks{% if m.mine_as_of %} &middot; prices as of {{ m.mine_as_of }}{% endif %}</p>
+    <p class="mv-hero-k">How your stocks did this week{% if m.mine_as_of %} &middot; prices as of {{ m.mine_as_of }}{% endif %}</p>
     {% if not m.followed %}
       <h2>Follow a few stocks and they show up here first.</h2>
       <p class="mv-hero-p">Pick what you own or are watching. We'll tell you when any of them moves a lot.</p>
@@ -53,7 +58,7 @@
       <ul class="mv-names" aria-label="Your stocks that moved">
         {% for n in m.hero_names %}<li><a class="mv-name mv-name-{{ n.kind }}" href="{{ url(n.kind, 'weeks') }}#s-{{ n.symbol|replace('.', '-') }}">{{ n.name }} <b>{{ n.move }}</b></a></li>{% endfor %}
       </ul>
-      <p class="mv-hero-p">Tap a name to see it. Or use the buttons to see all the rising or all the falling ones.</p>
+      <p class="mv-hero-p">Tap a name to see its card, or tap a button to see them all.</p>
     {% else %}
       <h2>A quiet week for your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }}.</h2>
       <p class="mv-hero-p">None of them rose or fell by much. Below is what moved elsewhere.</p>
@@ -96,22 +101,23 @@
     Rarely traded stocks are left out.
   </p>
 
-  <h2 class="mv-h" id="mine">Your stocks <span>{{ m.n_mine }}</span></h2>
+  <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>
   {% if not m.followed %}
     <p class="mv-calm">Nothing yet, because you aren't following any stocks. <a href="/watchlist">Choose some</a>.</p>
   {% elif not m.n_mine %}
     <p class="mv-calm">None of your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }} {{ "rose" if kind == "up" else "fell" }} enough over {{ "weeks" if span == "weeks" else "months" }} to make this list.</p>
   {% else %}
     {% for t in (3, 2, 1) %}{% if m.mine[t] %}
-    <h3 class="mv-group">{{ m.mine[t][0].title }} <span>{{ m.mine[t]|length }}</span></h3>
+    <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ m.mine[t]|length }}</span></h3>
     <ul class="mv-list">{% for r in m.mine[t] %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>
     {% endif %}{% endfor %}
   {% endif %}
 
-  <h2 class="mv-h">Everything else <span>{{ m.n_others }}</span></h2>
+  <h2 class="mv-h">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
+  <p class="mv-lead">Not on your lists. Shown so you can find new ideas.</p>
   {% if not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time.</p>{% endif %}
   {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
-  <h3 class="mv-group">{{ shown[0].title }} <span>{{ total }}</span></h3>
+  <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ total }}</span></h3>
   <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>
   {% if more %}<details class="mv-more"><summary>Show {{ more|length }} more</summary>
     <ul class="mv-list">{% for r in more %}{{ mover_card(r, ai_on) }}{% endfor %}</ul></details>{% endif %}
@@ -121,4 +127,4 @@
   {% endif %}
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/movers.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('movers.js') }}" defer></script>{% endblock %}

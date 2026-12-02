@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 import logging
 import re
 import secrets
@@ -157,6 +158,7 @@ def create_app() -> Flask:
         MAX_CONTENT_LENGTH=64 * 1024,
     )
     db.init_db()
+    db.keep_warm()
 
     # ---------- helpers ----------
 
@@ -176,6 +178,16 @@ def create_app() -> Flask:
         if "user" not in g:  # one lookup per request, shared by the page and the header badges
             g.user = db.get_user_with_badges(uid)
         return g.user
+
+    def _load(*fns):
+        """The signed-in person (with header badges) plus other database reads, all fetched at the same time: (user or None, [results]).
+        A page that asked for them one after another would wait a network round trip for each."""
+        uid = session.get("uid")
+        if not uid:
+            return None, []
+        res = db.parallel(lambda: db.get_user_with_badges(uid), *fns)
+        g.user = res[0]
+        return res[0], res[1:]
 
     def _seen(kind: str) -> None:
         """They are looking at Alerts/Buckets now: clear that badge for this page and the next."""
@@ -203,8 +215,22 @@ def create_app() -> Flask:
     def _contact_flag():
         return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL), "year": datetime.now(timezone.utc).year}
 
+    _static_v: dict = {}
+
+    def static(path: str) -> str:
+        """A static file's URL with its version on the end. A versioned file is cached by the browser (and Cloudflare) for a year, so a page
+        no longer has to ask the server whether every style and script has changed; editing a file changes its version."""
+        v = _static_v.get(path)
+        if v is None:
+            try:
+                v = int(os.path.getmtime(os.path.join(app.static_folder, path)))
+            except OSError:
+                v = 0
+            _static_v[path] = v
+        return f"/static/{path}?v={v}"
+
     app.jinja_env.globals.update(
-        csrf_token=csrf_token, contact_email=config.CONTACT_EMAIL,
+        static=static, csrf_token=csrf_token, contact_email=config.CONTACT_EMAIL,
         base_url=config.BASE_URL, icon=icons.badge
     )
 
@@ -255,6 +281,12 @@ def create_app() -> Flask:
         resp.headers["Content-Encoding"] = "gzip"
         resp.headers["Content-Length"] = str(len(gz))
         resp.headers.add("Vary", "Accept-Encoding")
+        return resp
+
+    @app.after_request
+    def cache_static(resp):
+        if request.path.startswith("/static/") and resp.status_code == 200:
+            resp.headers["Cache-Control"] = "public, max-age=31536000, immutable" if "v" in request.args else "public, max-age=86400"
         return resp
 
     @app.after_request
@@ -463,7 +495,12 @@ def create_app() -> Flask:
 
     @app.route("/watchlist", methods=["GET", "POST"])
     def watchlist():
-        user = current_user()
+        if request.method == "GET":
+            uid = session.get("uid")
+            user, rest = _load(lambda: db.get_subscriptions(uid)) if uid else (None, [])
+            preloaded_subs = rest[0] if rest else None
+        else:
+            user, preloaded_subs = current_user(), None
         if not user:
             return redirect(url_for("index"))
 
@@ -494,7 +531,7 @@ def create_app() -> Flask:
                 return redirect(url_for("movers_page", welcome=1))
             return redirect(url_for("watchlist", saved=1))
 
-        subs = db.get_subscriptions(user["id"])
+        subs = preloaded_subs if preloaded_subs is not None else db.get_subscriptions(user["id"])
         start = request.args.get("start") if request.args.get("start") in ("india", "us", "metals", "indexes") else None
         try:
             lvl = float(request.args.get("lvl", ""))
@@ -547,7 +584,12 @@ def create_app() -> Flask:
 
     @app.route("/buckets", methods=["GET", "POST"])
     def buckets_tab():
-        user = current_user()
+        if request.method == "GET":                       # a person, their buckets, the stocks in them and the prices: all at once
+            uid = session.get("uid")
+            user, rest = _load(lambda: db.list_buckets(uid), lambda: db.bucket_items_for_user(uid), lambda: db.quotes_for_buckets(uid)) if uid else (None, [])
+            rows_items_quotes = tuple(rest)
+        else:
+            user = current_user()
         if not user:
             return redirect(url_for("index"))
         if request.method == "POST":
@@ -560,22 +602,25 @@ def create_app() -> Flask:
                 return page("Too many buckets", f"You can have up to {config.MAX_BUCKETS} buckets.", 400)
             return redirect(url_for("bucket_page", bucket_id=new_id))
         _seen("buckets")
-        rows = db.list_buckets(user["id"])
-        items = db.bucket_items_for([b["id"] for b in rows])
-        quotes = db.quotes_for({i["symbol"] for v in items.values() for i in v})
-        cards = [{**b, **bucketmath.view(items[b["id"]], quotes)} for b in rows]
+        rows, by_bucket, quotes = rows_items_quotes
+        cards = [{**b, **bucketmath.view(by_bucket.get(b["id"], []), quotes)} for b in rows]
         return render_template("buckets.html", user=user, tab="buckets", cards=cards,
                                flag_pct=f"{config.BUCKET_FLAG_PCT:g}", limit=config.MAX_BUCKETS)
 
     @app.route("/buckets/<int:bucket_id>")
     def bucket_page(bucket_id):
-        user = current_user()
+        uid = session.get("uid")
+        if not uid or not 0 < bucket_id < 2**31:
+            user, rest = (current_user(), [None, {}, {}]) if uid else (None, [])
+        else:
+            user, rest = _load(lambda: db.get_bucket(uid, bucket_id), lambda: db.bucket_items_for([bucket_id]), lambda: db.quotes_for_buckets(uid, bucket_id))
         if not user:
             return redirect(url_for("index"))
-        b = _bucket_or_404(user, bucket_id)
+        b, by_bucket, quotes = rest
+        if not b:
+            abort(404)
         _seen("buckets")
-        items = db.bucket_items_for([b["id"]])[b["id"]]
-        quotes = db.quotes_for([i["symbol"] for i in items])
+        items = by_bucket.get(b["id"], [])
         q = " ".join(request.args.get("q", "").lower().split())[:40]
         have = {i["symbol"] for i in items}
         results = []
@@ -887,7 +932,7 @@ def create_app() -> Flask:
         b = saved.get(r["symbol"])
         up = r["kind"] == "up"
         u = movers.unit(r)
-        parts = [("Last " + u, r["w1"])] + ([(f"The {u} before", r["w2"])] if r["tier"] >= 2 else []) + ([("Before that", r["w3"])] if r["tier"] >= 3 else [])
+        parts = [(f"Last {u}", r["w1"])] + ([(f"2 {u}s ago", r["w2"])] if r["tier"] >= 2 else []) + ([(f"3 {u}s ago", r["w3"])] if r["tier"] >= 3 else [])
         path = f"/m/{day}/{r['span']}/{quote(r['symbol'], safe='')}"
         bounce = up and r["dd52"] <= movers.REBOUND_BELOW
         chips = [f"{label} {v:+.1f}%" for label, v in parts]
@@ -915,7 +960,7 @@ def create_app() -> Flask:
             with _refreshing_lock:
                 _refreshing.difference_update(stale)
 
-    def _fresh_for(symbols: set) -> tuple:
+    def _fresh_for(symbols: set, perf: dict) -> tuple:
         """(results, how many have no prices yet, latest price date, symbols covered, refreshing) for the stocks a person follows.
         Whatever is stored is used at once. Stocks whose prices are more than a few hours old are re-fetched in the background (the
         page offers to reload when that is done); only when nothing at all is stored yet (a brand-new list) does the page wait,
@@ -923,12 +968,11 @@ def create_app() -> Flask:
         syms = sorted(s for s in symbols if s in catalog.BY_SYMBOL)
         if not syms:
             return [], 0, None, set(), False
-        stale = db.perf_stale(syms, config.MOVERS_FRESH_HOURS)[:config.MOVERS_LIVE_MAX]
+        stale = db.perf_stale_in(perf, syms, config.MOVERS_FRESH_HOURS)[:config.MOVERS_LIVE_MAX]
         with _refreshing_lock:
             todo = [s for s in stale if s not in _refreshing]
             _refreshing.update(todo)
         future = _refresh_pool.submit(_refresh_prices, todo) if todo else None
-        perf = db.perf_for(syms)
         if future is not None and not any((perf.get(s) or {}).get("series") for s in syms):
             try:
                 future.result(timeout=config.MOVERS_FIRST_WAIT_SECONDS)
@@ -940,10 +984,13 @@ def create_app() -> Flask:
             busy = bool(stale) and any(s in _refreshing for s in stale)
         return results, len([s for s in syms if s not in as_of]), (max(as_of.values()) if as_of else None), set(as_of), busy
 
-    def _news_cards(symbols: set) -> List[dict]:
+    def _news_cards(symbols: set, brief_rows: list) -> List[dict]:
         """The notable news saved for the stocks a person follows in the last week: shown without any AI being run now."""
         since = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
-        found = db.worthy_briefs(list(symbols), since)
+        found = {}
+        for b in brief_rows:                                          # oldest first, so a later day replaces an earlier one
+            if b["worthy"] and b["day"] >= since and b["symbol"] in symbols:
+                found[b["symbol"]] = b
         cards = []
         for sym, b in found.items():
             if sym not in catalog.BY_SYMBOL:
@@ -958,21 +1005,26 @@ def create_app() -> Flask:
     def movers_page():
         """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from
         current prices every time the page opens and come first; the rest of the market comes from the daily update."""
-        user = current_user()
-        if not user:
+        uid = session.get("uid")
+        if not uid:
             return redirect(url_for("index"))
         kind = "down" if request.args.get("dir") == "down" else "up"
         span = "months" if request.args.get("span") == "months" else "weeks"
-        followed = db.followed_symbols(user["id"])
-        live, loading, mine_as_of, covered, refreshing = _fresh_for(followed)
-        scan_day = db.latest_movers_day()
+        # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
+        user, (followed, perf, scan_rows, brief_rows) = _load(
+            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
+            lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()))
+        if not user:
+            return redirect(url_for("index"))
+        live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
+        scan_day = scan_rows[0]["day"] if scan_rows else None
         day = scan_day or datetime.now(timezone.utc).date().isoformat()
-        scan_rows = db.movers_on(scan_day, span) if scan_day else []                           # only the list being looked at: the page stays light
-        if scan_day and span != "weeks":                                                      # the summary counts this week whichever list is open
-            scan_rows += db.movers_among(followed - covered, scan_day, "weeks")
         rows = [r for r in scan_rows if r["symbol"] not in covered] + live                     # a followed stock we have prices for comes only from them
         lay = movers.layout(rows, followed, kind, span)
-        saved = db.briefs_recent({r["symbol"] for r in rows if r["symbol"] in followed or r["span"] == "weeks"}, movers.since(day))
+        saved = {}
+        for b in brief_rows:                                                                   # answers still current for this list (oldest first: the newest wins)
+            if b["day"] >= movers.since(day):
+                saved[b["symbol"]] = b
         view = lambda rs: [_mover_view(r, day, saved, followed) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
         mine_week = [r for r in rows if r["symbol"] in followed and r["span"] == "weeks"]
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
@@ -982,7 +1034,7 @@ def create_app() -> Flask:
                  "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
-                 "news": _news_cards(followed) if followed else [],
+                 "news": _news_cards(followed, brief_rows) if followed else [],
                  "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}

@@ -19,6 +19,12 @@ def fresh_db(tmp_path, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_background_threads(monkeypatch):
+    """The connection keep-alive is for the live server; tests start no background threads."""
+    monkeypatch.setattr(config, "DB_KEEPALIVE_SECONDS", 0)
+
+
+@pytest.fixture(autouse=True)
 def no_live_prices(monkeypatch):
     """No test reaches Yahoo by accident: opening the Movers page tries to refresh followed stocks' prices, which here finds none."""
     from buydips.data import YahooProvider

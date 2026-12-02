@@ -189,4 +189,4 @@
   <p class="fine">Each stock is measured from its price on the day you added it. We email you once, the first time a stock is down {{ flag_pct }}% or more. Prices come from a third-party source and may be delayed.</p>
 </div>
 {% endblock %}
-{% block scripts %}<script src="/static/bucketsearch.js" defer></script><script src="/static/bucketimport.js" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('bucketsearch.js') }}" defer></script><script src="{{ static('bucketimport.js') }}" defer></script>{% endblock %}

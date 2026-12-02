@@ -12,17 +12,17 @@
   <meta name="theme-color" content="#f7f6f1" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0b1110" media="(prefers-color-scheme: dark)">
   <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="apple-touch-icon" href="{{ static('icons/apple-touch-icon.png') }}">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="buyDips">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="format-detection" content="telephone=no">
   {% block canonical %}{% endblock %}
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
-  <link rel="preload" href="/static/fonts/geist-variable.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="/static/fonts/instrument-serif-400.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="icon" type="image/svg+xml" href="{{ static('favicon.svg') }}">
+  <link rel="preload" href="{{ static('fonts/geist-variable.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="{{ static('fonts/instrument-serif-400.woff2') }}" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="{{ static('style.css') }}">
 </head>
 <body{% if user %} class="app"{% endif %}>
 <header class="site-header">
@@ -70,7 +70,7 @@
     <div>© {{ year }} buyDips</div>
   </div>
 </footer>
-<script src="/static/site.js" defer></script>
+<script src="{{ static('site.js') }}" defer></script>
 {% block scripts %}{% endblock %}
 </body>
 </html>

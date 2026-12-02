@@ -66,6 +66,10 @@ CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 
 ALERT_TIME_BUDGET_SECONDS = int(os.getenv("ALERT_TIME_BUDGET_SECONDS", "420"))   # stop sending dip emails after this long in one run; the rest go on the next run (the job has a 10 minute limit)
 TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "1"))                 # proxies between a visitor and the app that add their own entry to X-Forwarded-For (Render: 1; behind Cloudflare too: 2)
+DB_POOL_SIZE = int(os.getenv("DB_POOL_SIZE", "5"))                       # database connections kept per web worker (Supabase's session pooler allows about 15 in all)
+DB_MAX_OVERFLOW = int(os.getenv("DB_MAX_OVERFLOW", "1"))
+DB_RECYCLE_SECONDS = int(os.getenv("DB_RECYCLE_SECONDS", "1500"))        # replace a connection this old (the keep-alive below does it, not a visitor)
+DB_KEEPALIVE_SECONDS = int(os.getenv("DB_KEEPALIVE_SECONDS", "45"))      # touch every pooled connection this often so none goes cold; 0 turns it off
 SESSION_DAYS = int(os.getenv("SESSION_DAYS", "90"))                       # how long a sign-in lasts on a device
 LOGIN_LINK_MINUTES = 15
 LOGIN_LINK_COOLDOWN_SECONDS = 60
