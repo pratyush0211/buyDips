@@ -32,6 +32,7 @@ users = Table(
     Column("perf_share_token", String(32), unique=True),  # set only while they share "how my list has done"; NULL = private
     Column("brief_email", Boolean, nullable=False, default=False, server_default=false()),  # opted in to the daily brief email
     Column("brief_sent_on", String(10)),                  # the day the last daily brief email went out
+    Column("movers_sent_on", String(10)),                 # the scan day the last weekly movers email was for
 )
 
 subscriptions = Table(
@@ -138,6 +139,23 @@ reads = Table(
     Column("id", Integer, primary_key=True, autoincrement=True),
     Column("user_id", Integer, nullable=False),
     Column("created_at", DateTime, nullable=False),
+    Column("kind", String(10), nullable=False, default="photo", server_default="photo"),   # "photo" or "why": each has its own daily allowance
+)
+
+# The weekly scan: one row per flagged stock per scan day. kind is "up" or "down"; tier is how many weeks (1, 2 or 3).
+movers = Table(
+    "movers", metadata,
+    Column("symbol", String(32), primary_key=True),
+    Column("day", String(10), primary_key=True),
+    Column("span", String(6), primary_key=True, default="weeks"),          # "weeks" or "months"
+    Column("spark", Text),                                                  # JSON list of the last ~14 weekly closes, for the little chart
+    Column("as_of", String(10)),                                            # the date of the latest price this result was worked out from
+    Column("kind", String(4), nullable=False),
+    Column("tier", Integer, nullable=False),
+    Column("w1", Float), Column("w2", Float), Column("w3", Float),
+    Column("move", Float), Column("dd52", Float), Column("score", Float), Column("price", Float),
+    Column("extended", Boolean, nullable=False, default=False),
+    Column("severe", Boolean, nullable=False, default=False),
 )
 
 _engine = None
@@ -200,7 +218,8 @@ def _migrate() -> None:
               ("buckets", "share_token", "VARCHAR(32)"), ("buckets", "share_perf", "BOOLEAN DEFAULT FALSE"),
               ("users", "perf_share_token", "VARCHAR(32)"),
               ("perf_cache", "series", "TEXT"), ("perf_cache", "signals", "TEXT"),
-              ("users", "brief_email", "BOOLEAN DEFAULT FALSE"), ("users", "brief_sent_on", "VARCHAR(10)")]
+              ("users", "brief_email", "BOOLEAN DEFAULT FALSE"), ("users", "brief_sent_on", "VARCHAR(10)"),
+              ("reads", "kind", "VARCHAR(10) DEFAULT 'photo' NOT NULL"), ("users", "movers_sent_on", "VARCHAR(10)")]
     for table, column, ddl in wanted:
         if column in {c["name"] for c in inspect(engine()).get_columns(table)}:
             continue
@@ -334,24 +353,24 @@ def delete_user(user_id: int) -> None:
 
 # ---------- photo reading allowance ----------
 
-def claim_read(user_id: int, per_user: int, budget: int) -> str:
-    """Record one AI read if this person and the whole site are under today's (UTC) caps: "ok", "user" or "site"."""
+def claim_read(user_id: int, per_user: int, budget: int, kind: str = "photo") -> str:
+    """Record one AI use of this kind if this person and the whole site are under today's (UTC) caps: "ok", "user" or "site"."""
     start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
     with engine().begin() as conn:
         conn.execute(delete(reads).where(reads.c.created_at < start - timedelta(days=2)))      # tidy up
-        today = reads.c.created_at >= start
+        today = (reads.c.created_at >= start) & (reads.c.kind == kind)
         if conn.execute(select(func.count()).select_from(reads).where(today & (reads.c.user_id == user_id))).scalar() >= per_user:
             return "user"
         if conn.execute(select(func.count()).select_from(reads).where(today)).scalar() >= budget:
             return "site"
-        conn.execute(insert(reads).values(user_id=user_id, created_at=_now()))
+        conn.execute(insert(reads).values(user_id=user_id, created_at=_now(), kind=kind))
     return "ok"
 
 
-def refund_read(user_id: int) -> None:
-    """Give back the newest read: the AI could not be reached, which is not the person's doing."""
+def refund_read(user_id: int, kind: str = "photo") -> None:
+    """Give back the newest use: the AI could not be reached, which is not the person's doing."""
     with engine().begin() as conn:
-        newest = conn.execute(select(reads.c.id).where(reads.c.user_id == user_id).order_by(reads.c.id.desc()).limit(1)).scalar()
+        newest = conn.execute(select(reads.c.id).where((reads.c.user_id == user_id) & (reads.c.kind == kind)).order_by(reads.c.id.desc()).limit(1)).scalar()
         if newest is not None:
             conn.execute(delete(reads).where(reads.c.id == newest))
 
@@ -750,6 +769,37 @@ def worthy_briefs(symbols, since_day: str) -> Dict[str, dict]:
     return {r["symbol"]: _brief_row(r) for r in rows}      # later days overwrite earlier ones
 
 
+def briefs_recent(symbols, since_day: str) -> Dict[str, dict]:
+    """The newest saved answer (notable or not) on or after `since_day` for each of `symbols`."""
+    symbols = list(symbols)
+    if not symbols:
+        return {}
+    out: Dict[str, dict] = {}
+    with _auto() as conn:
+        for k in range(0, len(symbols), 500):
+            rows = conn.execute(select(briefs).where(briefs.c.symbol.in_(symbols[k:k + 500]) & (briefs.c.day >= since_day))
+                                .order_by(briefs.c.day)).mappings().all()
+            out.update({r["symbol"]: _brief_row(r) for r in rows})        # later days overwrite earlier ones
+    return out
+
+
+def recent_brief(symbol: str, since_day: str) -> Optional[dict]:
+    return briefs_recent([symbol], since_day).get(symbol)
+
+
+def briefs_map(symbols, day: str) -> Dict[str, dict]:
+    """Every saved answer (notable or not) for `symbols` on `day`: {symbol: brief}."""
+    symbols = list(symbols)
+    if not symbols:
+        return {}
+    out: Dict[str, dict] = {}
+    with _auto() as conn:
+        for k in range(0, len(symbols), 500):
+            rows = conn.execute(select(briefs).where(briefs.c.symbol.in_(symbols[k:k + 500]) & (briefs.c.day == day))).mappings().all()
+            out.update({r["symbol"]: _brief_row(r) for r in rows})
+    return out
+
+
 def briefs_on(symbols, day: str) -> List[dict]:
     """Which of `symbols` were researched on `day` (worthy or not): [{symbol, worthy}]."""
     symbols = list(symbols)
@@ -762,6 +812,94 @@ def briefs_on(symbols, day: str) -> List[dict]:
 
 def brief_run_done(day: str) -> bool:
     return get_brief(RUN_MARK, day) is not None
+
+
+# ---------- the weekly scan ----------
+
+def save_movers(day: str, results: List[dict]) -> None:
+    """Replace this scan day's results; scans older than eight weeks are dropped."""
+    keep = ("symbol", "kind", "tier", "w1", "w2", "w3", "move", "dd52", "score", "price", "extended", "severe")
+    old = (datetime.fromisoformat(day) - timedelta(weeks=8)).date().isoformat()
+    with engine().begin() as conn:
+        conn.execute(delete(movers).where(movers.c.day < old))
+        conn.execute(delete(movers).where(movers.c.day == day))
+        for k in range(0, len(results), 500):
+            conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"),
+                                           "spark": json.dumps(r["spark"]) if r.get("spark") else None} for r in results[k:k + 500]])
+
+
+def upsert_movers(day: str, results: List[dict]) -> None:
+    """Add or refresh a few results on `day` without touching the rest (used for the stocks a person follows, so their
+    share pages always work and show the latest figures)."""
+    if not results:
+        return
+    keep = ("symbol", "kind", "tier", "w1", "w2", "w3", "move", "dd52", "score", "price", "extended", "severe")
+    with engine().begin() as conn:
+        for r in results:
+            conn.execute(delete(movers).where((movers.c.symbol == r["symbol"]) & (movers.c.day == day) & (movers.c.span == r.get("span", "weeks"))))
+            conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"),
+                                           "spark": json.dumps(r["spark"]) if r.get("spark") else None}])
+
+
+def _mover(r) -> dict:
+    d = dict(r)
+    try:
+        d["spark"] = json.loads(d.get("spark") or "[]")
+    except ValueError:
+        d["spark"] = []
+    return d
+
+
+def latest_movers_day() -> Optional[str]:
+    with _auto() as conn:
+        return conn.execute(select(func.max(movers.c.day))).scalar()
+
+
+def movers_on(day: str, span: Optional[str] = None) -> List[dict]:
+    q = select(movers).where(movers.c.day == day)
+    if span:
+        q = q.where(movers.c.span == span)
+    with _auto() as conn:
+        rows = conn.execute(q.order_by(movers.c.score.desc())).mappings().all()
+    return [_mover(r) for r in rows]
+
+
+def mover_for(symbol: str, day: str, span: str = "weeks") -> Optional[dict]:
+    with _auto() as conn:
+        r = conn.execute(select(movers).where((movers.c.symbol == symbol) & (movers.c.day == day) & (movers.c.span == span))).mappings().first()
+    return _mover(r) if r else None
+
+
+def movers_among(symbols, day: str, span: str = "weeks") -> Dict[str, dict]:
+    symbols = list(symbols)
+    if not symbols:
+        return {}
+    with _auto() as conn:
+        rows = conn.execute(select(movers).where(movers.c.symbol.in_(symbols) & (movers.c.day == day) & (movers.c.span == span))).mappings().all()
+    return {r["symbol"]: _mover(r) for r in rows}
+
+
+def followed_symbols(user_id: Optional[int] = None) -> set:
+    """Symbols on a watchlist or in a bucket: one person's, or everyone's when no user is given."""
+    with _auto() as conn:
+        a = select(subscriptions.c.symbol).join(users, users.c.id == subscriptions.c.user_id).where(users.c.active.is_(True))
+        b = select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id).join(users, users.c.id == buckets.c.user_id).where(users.c.active.is_(True))
+        if user_id is not None:
+            a, b = a.where(subscriptions.c.user_id == user_id), b.where(buckets.c.user_id == user_id)
+        return {r[0] for r in conn.execute(a)} | {r[0] for r in conn.execute(b)}
+
+
+def users_for_movers_email(day: str) -> List[dict]:
+    """Active people who opted in to brief emails and haven't had this week's."""
+    with _auto() as conn:
+        rows = conn.execute(select(users.c.id, users.c.email).where(
+            users.c.active.is_(True) & users.c.brief_email & (func.coalesce(users.c.movers_sent_on, "") != day))).all()
+    return [{"user_id": r[0], "email": r[1]} for r in rows]
+
+
+def mark_movers_sent(user_id: int, day: str) -> None:
+    with _auto() as conn:
+        conn.execute(update(users).where(users.c.id == user_id).values(movers_sent_on=day))
 
 
 def users_for_brief_email(day: str) -> List[dict]:

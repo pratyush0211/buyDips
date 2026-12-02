@@ -269,10 +269,15 @@ def test_it_runs_once_a_day_and_not_before_morning_and_not_without_a_key(keyed, 
     assert briefs.run_daily(P(), IN_OPEN + timedelta(days=1))["skipped"] == "no key"
 
 
-def test_the_next_day_researches_again(keyed):
+def test_a_stock_is_not_researched_again_for_a_week_unless_it_dipped(keyed):
     user("a@x.com", {"RELIANCE.NS": 3.0}); seed_perf("RELIANCE.NS")
-    briefs.run_daily(P(), IN_OPEN); briefs.run_daily(P(), IN_OPEN + timedelta(days=1))
-    assert len(keyed) == 2
+    briefs.run_daily(P(), IN_OPEN)
+    briefs.run_daily(P(), IN_OPEN + timedelta(days=1))
+    assert len(keyed) == 1                                                    # researched yesterday: no AI today
+    briefs.run_daily(P(), IN_OPEN + timedelta(days=2), dipped={"RELIANCE.NS"})
+    assert len(keyed) == 2                                                    # a dip alert today needs today's reason
+    briefs.run_daily(P(), IN_OPEN + timedelta(days=config.MOVERS_ANSWER_DAYS + 3))
+    assert len(keyed) == 3                                                    # a week on, it is looked at again
 
 
 def test_a_brief_below_the_bar_is_recorded_but_never_worthy(monkeypatch):
@@ -504,7 +509,7 @@ def test_a_brief_without_price_history_still_has_a_page_but_no_chart(client):
 def test_the_settings_toggle_turns_the_brief_email_on_and_off(client):
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
-    assert "Daily brief by email" in client.get("/settings").get_data(as_text=True)
+    assert "Brief and weekly movers by email" in client.get("/settings").get_data(as_text=True)
     t = csrf(client, "/settings")
     client.post("/settings/brief", data={"csrf": t, "on": "1"})
     assert db.users_for_brief_email("2000-01-01") == [{"user_id": uid, "email": "a@x.com"}]

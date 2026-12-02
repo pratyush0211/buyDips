@@ -16,3 +16,10 @@ def fresh_db(tmp_path, monkeypatch):
         db.metadata.drop_all(db.engine())
     db.init_db()
     yield
+
+
+@pytest.fixture(autouse=True)
+def no_live_prices(monkeypatch):
+    """No test reaches Yahoo by accident: opening the Movers page tries to refresh followed stocks' prices, which here finds none."""
+    from buydips.data import YahooProvider
+    monkeypatch.setattr(YahooProvider, "history", lambda self, symbols, *a, **k: {})

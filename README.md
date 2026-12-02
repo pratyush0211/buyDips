@@ -11,6 +11,17 @@ Pick the indexes, stocks and gold and silver ETFs you follow (every company list
 - **Storage**: Postgres (Supabase) in production, SQLite locally. Tables: `users`, `subscriptions`, `alerts_sent`.
 - **Email** (`buydips/mailer.py`): Resend/Brevo over HTTPS, or SMTP.
 
+## The Movers dashboard
+
+Every weekday night, and Saturday morning (`.github/workflows/movers.yml`, `run_movers.py`), buyDips looks at every stock in the catalog (rolling 5-trading-day weeks), with no AI,
+and saves the early movers (up 1, 2 or 3 weeks in a row), early dips (down 1, 2 or 3 weeks), and over months the steady climbers and furthest
+fallers (1 to 3 months) to the `movers` table, with a small price chart for each. Every flagged stock has a public share page (`/m/<day>/<weeks|months>/<symbol>`)
+and share images. The Movers page (the landing page after sign-in) lists what you follow first, then everything else. AI is the last step
+and has to be earned: a free headline check (Google News, Yahoo as fallback) decides whether there is anything to explain; followed stocks
+are explained automatically each week, only the top `MOVERS_AI_OTHERS_PER_KIND` movers and fallers nobody follows are, and anyone can press
+**Why?** (limited to `WHY_PER_USER_DAILY` a day). Every answer is saved per stock and reused for `MOVERS_ANSWER_DAYS` days, shared by everyone. A person's own stocks are recalculated from current prices each time the page opens (`MOVERS_FRESH_HOURS`), so their view is never stale; the Saturday run also sends the weekly email. The weekly email goes only to people
+who opted in to brief emails, and dip alerts mention when the stock was also flagged by the scan, so it is one email, not two.
+
 ## Run locally
 
 ```bash

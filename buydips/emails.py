@@ -75,12 +75,14 @@ def alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
         rows.append({
             "name": i["name"], "drop": f"{abs(i['change_pct']):.2f}%", "day": day,
             "price": f"{cur}{i['price']:,.2f}", "prev": f"{cur}{i['prev_close']:,.2f}", "level": f"{i['threshold']:g}%",
-            "brief": i.get("brief"),
+            "brief": i.get("brief"), "trend": i.get("trend"),
         })
     lines = ["These items on your watchlist have fallen past your alert level:", ""]
     for r in rows:
         lines.append(f"- {r['name']}: down {r['drop']} on {r['day']} "
                      f"({r['price']} vs previous close {r['prev']}; your alert level: {r['level']})")
+        if r["trend"]:
+            lines.append(f"  This week: {r['trend']}")
         if r["brief"]:
             lines.append(f"  What's behind it: {r['brief']['headline']}")
             lines += [f"    * {p['t']} ({p['d']}: {p['u']})" for p in r["brief"]["points"]]
@@ -91,6 +93,34 @@ def alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
         rows=rows, watchlist_url=f"{config.BASE_URL}/watchlist", unsubscribe_url=unsubscribe_url,
         disclaimer=config.DISCLAIMER,
     )
+    return subject, "\n".join(lines), html
+
+
+def weekly(rows: List[dict], day_label: str, unsubscribe_url: str) -> Tuple[str, str, str]:
+    """(subject, plain text, html) for the weekly movers email. `rows` need name, symbol, kind ("up"/"down"), line (a
+    factual sentence), url, and optionally headline and points from the saved explanation. Movers and dips are grouped."""
+    ups = [r for r in rows if r["kind"] == "up"]
+    downs = [r for r in rows if r["kind"] == "down"]
+    n = len(rows)
+    subject = f"buyDips week: {rows[0]['name']} is moving" if n == 1 else f"buyDips week: {len(ups)} moving up, {len(downs)} falling in your lists"
+    lines = [f"Your week in stocks, for the week ending {day_label}", ""]
+    for title, group in (("Moving up", ups), ("Falling", downs)):
+        if not group:
+            continue
+        lines += [title.upper(), ""]
+        for r in group:
+            lines.append(f"- {r['name']}: {r['line']}")
+            if r.get("headline"):
+                lines.append(f"  News: {r['headline']}")
+                lines += [f"    * {p['t']} ({p['d']}: {p['u']})" for p in r.get("points", [])[:2]]
+            lines.append(f"  {r['url']}")
+        lines.append("")
+    lines += [f"Everything that moved this week, yours first: {config.BASE_URL}/movers", "",
+              "The price moves are worked out from weekly closing prices. Any news is written by AI from the sources linked above.",
+              BRIEF_DISCLAIMER, "", f"Stop brief emails: {config.BASE_URL}/settings", f"Unsubscribe from everything: {unsubscribe_url}"]
+    html = _env.get_template("weekly.html").render(ups=ups, downs=downs, day=day_label, movers_url=f"{config.BASE_URL}/movers",
+                                                   unsubscribe_url=unsubscribe_url, settings_url=f"{config.BASE_URL}/settings",
+                                                   disclaimer=BRIEF_DISCLAIMER)
     return subject, "\n".join(lines), html
 
 

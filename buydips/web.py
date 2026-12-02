@@ -6,12 +6,14 @@ import logging
 import re
 import secrets
 import threading
+from urllib.parse import quote
+from typing import List
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, config, db, emails, importer, links, markets, performance, reader
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader
 from .data import YahooProvider
 from .mailer import send_email
 
@@ -233,10 +235,15 @@ def create_app() -> Flask:
 
     # ---------- routes ----------
 
+    def _home(user_id: int) -> str:
+        """Where a signed-in person lands: the Movers dashboard, or the watchlist when they follow nothing yet and need to choose."""
+        return url_for("movers_page") if db.followed_symbols(user_id) else url_for("watchlist")
+
     @app.route("/")
     def index():
-        if safe_user():  # signed in: open straight on the app, like an iPhone app would
-            return redirect(url_for("watchlist"))
+        u = safe_user()
+        if u:  # signed in: open straight on the app, like an iPhone app would
+            return redirect(_home(u["id"]))
         examples = ["Nifty 50", "Nifty Bank", "Nasdaq-100", "Reliance", "TCS", "HDFC Bank", "Infosys", "Apple", "NVIDIA", "Microsoft", "Gold BeES"]
         return render_template(
             "index.html", user=safe_user(), examples=examples,
@@ -290,7 +297,7 @@ def create_app() -> Flask:
             _background(_announce_new_user, email)
         session.clear()
         session["uid"] = user["id"]
-        return redirect(url_for("watchlist"))
+        return redirect(_home(user["id"]))
 
     @app.route("/signin/<code>", methods=["GET", "POST"])
     @app.route("/go/<code>", methods=["GET", "POST"])  # earlier short-link format; kept so links already emailed still work
@@ -340,6 +347,8 @@ def create_app() -> Flask:
             if errors:
                 return page("Couldn't save", " ".join(errors), 400)
             db.set_subscriptions(user["id"], chosen)
+            if chosen and not following:                      # their first list: show them straight away how those stocks are doing
+                return redirect(url_for("movers_page", welcome=1))
             return redirect(url_for("watchlist", saved=1))
 
         subs = db.get_subscriptions(user["id"])
@@ -701,6 +710,172 @@ def create_app() -> Flask:
         return render_template("performance.html", user=user, tab="watchlist", m=model, summary=text, cards=cards, pct=performance.pct, status=status,
                                can_share=performance.share_model(model) is not None, token=token,
                                share_url=f"{config.BASE_URL}/p/{token}" if token else None, changed=request.args.get("changed"))
+
+    _why_slot = threading.BoundedSemaphore(1)       # one new piece of research at a time per server process
+
+    def _mover_view(r: dict, day: str, saved: dict, followed: set) -> dict:
+        """Everything a Movers card, a share page or a share image needs about one flagged stock."""
+        item = catalog.BY_SYMBOL[r["symbol"]]
+        b = saved.get(r["symbol"])
+        up = r["kind"] == "up"
+        u = movers.unit(r)
+        parts = [("Last " + u, r["w1"])] + ([(f"The {u} before", r["w2"])] if r["tier"] >= 2 else []) + ([("Before that", r["w3"])] if r["tier"] >= 3 else [])
+        path = f"/m/{day}/{r['span']}/{quote(r['symbol'], safe='')}"
+        bounce = up and r["dd52"] <= movers.REBOUND_BELOW
+        chips = [f"{label} {v:+.1f}%" for label, v in parts]
+        if bounce:
+            chips.append("Bouncing back after a big fall")
+        as_of = datetime.fromisoformat(r["as_of"]).strftime("%d %b") if r.get("as_of") else None
+        return {**r, "name": item["name"], "market": "BSE" if r["symbol"].endswith(".BO") else "India" if item["group"] == "India" else "US",
+                "title": movers.title(r), "over": f"over {r['tier']} {u}{'' if r['tier'] == 1 else 's'}", "tone": "up" if up else "down",
+                "move_text": f"{r['move']:+.1f}%", "parts": parts, "chips": chips, "mine": r["symbol"] in followed, "bounce": bounce,
+                "story": movers.story(r, catalog.currency_symbol(r["symbol"])), "as_of_text": as_of,
+                "chart": charts.geometry(r.get("spark") or [], 300, 64, 5), "chart_big": charts.geometry(r.get("spark") or [], 320, 130, 8),
+                "path": path, "url": f"{config.BASE_URL}{path}",
+                "share_title": f"{item['name']}: {movers.title(r).lower()} ({r['move']:+.1f}%)",
+                "state": "none" if not b else "ready" if b["worthy"] else "nothing", "brief": b if b and b["worthy"] else None,
+                "stretched": bool(r.get("extended")), "severe": bool(r.get("severe"))}
+
+    def _fresh_for(symbols: set) -> tuple:
+        """(results, how many are still loading, latest price date) for the stocks a person follows, from prices that are at
+        most a few hours old: anything older is fetched right now, so opening the app always shows today's picture."""
+        syms = sorted(s for s in symbols if s in catalog.BY_SYMBOL)
+        if not syms:
+            return [], 0, None, set()
+        stale = db.perf_stale(syms, config.MOVERS_FRESH_HOURS)[:config.MOVERS_LIVE_MAX]
+        if stale:
+            try:
+                got = YahooProvider().history(stale)
+                db.save_perf({s: performance.snapshot(got[s]) for s in stale if s in got})
+            except Exception as exc:  # noqa: BLE001  (Yahoo being unreachable must not break the page: use what we have)
+                log.warning("movers: could not refresh %d followed stocks: %s", len(stale), exc)
+        perf = db.perf_for(syms)
+        results, as_of = movers.live_results(perf, syms)
+        return results, len([s for s in syms if s not in as_of]), (max(as_of.values()) if as_of else None), set(as_of)
+
+    def _news_cards(symbols: set) -> List[dict]:
+        """The notable news saved for the stocks a person follows in the last week: shown without any AI being run now."""
+        since = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
+        found = db.worthy_briefs(list(symbols), since)
+        cards = []
+        for sym, b in found.items():
+            if sym not in catalog.BY_SYMBOL:
+                continue
+            body = b.get("body") or {}
+            cards.append({"symbol": sym, "name": catalog.BY_SYMBOL[sym]["name"], "headline": b["headline"], "material": b.get("material", 0),
+                          "points": body.get("points", [])[:2], "day": b["day"], "when": datetime.fromisoformat(b["day"]).strftime("%a %d %b"),
+                          "path": f"/brief/{b['day']}/{quote(sym, safe='')}", "url": briefs.url(sym, b["day"])})
+        return sorted(cards, key=lambda c: (-c["material"], -int(c["day"].replace("-", ""))))[:6]
+
+    @app.route("/movers")
+    def movers_page():
+        """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from
+        current prices every time the page opens and come first; the rest of the market comes from the daily update."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        kind = "down" if request.args.get("dir") == "down" else "up"
+        span = "months" if request.args.get("span") == "months" else "weeks"
+        followed = db.followed_symbols(user["id"])
+        live, loading, mine_as_of, covered = _fresh_for(followed)
+        scan_day = db.latest_movers_day()
+        day = scan_day or datetime.now(timezone.utc).date().isoformat()
+        db.upsert_movers(day, [r for r in live if r["symbol"] in followed])               # so their share pages work and show the latest figures
+        rows = [r for r in (db.movers_on(scan_day) if scan_day else []) if r["symbol"] not in covered] + live      # a followed stock we have fresh prices for comes only from them
+        lay = movers.layout(rows, followed, kind, span)
+        saved = db.briefs_recent({r["symbol"] for r in rows if r["symbol"] in followed or r["span"] == "weeks"}, movers.since(day))
+        view = lambda rs: [_mover_view(r, day, saved, followed) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
+        mine_week = [r for r in rows if r["symbol"] in followed and r["span"] == "weeks"]
+        age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
+        model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},
+                 "others": {t: (view(lay["others"][t][0]), view(lay["others"][t][1]), lay["others"][t][2]) for t in movers.TIERS},
+                 "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading,
+                 "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
+                 "news": _news_cards(followed) if followed else [],
+                 "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
+                 "old": age is not None and age >= 4,
+                 "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
+        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, m=model, welcome=bool(request.args.get("welcome")),
+                               ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
+
+    @app.route("/movers/why", methods=["POST"])
+    def movers_why():
+        """Look for the news behind one stock's move. Free when the answer is already saved or no headline looks important; only
+        otherwise does it use AI, within a per-person daily allowance. JSON: {html}."""
+        user = current_user()
+        if not user:
+            return Response("{}", status=401, mimetype="application/json")
+        check_csrf()
+        sym = request.form.get("sym", "")
+        span = "months" if request.form.get("span") == "months" else "weeks"
+        day = db.latest_movers_day() or datetime.now(timezone.utc).date().isoformat()
+        m = db.mover_for(sym, day, span) if sym in catalog.BY_SYMBOL else None
+        if not m and sym in db.followed_symbols(user["id"]):                                # one of their own stocks, flagged just now
+            live, _ = movers.live_results(db.perf_for([sym]), [sym])
+            m = next((r for r in live if r["span"] == span), None)
+        if not m:
+            return Response(json.dumps({"html": render_template("_mover_ai_frag.html", state="msg", text="That stock isn't on this list.")}), status=404, mimetype="application/json")
+
+        def reply(state, b=None, text=""):
+            html = render_template("_mover_ai_frag.html", state=state, b=b, text=text, sym=sym, span=span)
+            r = Response(json.dumps({"html": html}), mimetype="application/json")
+            r.headers["Cache-Control"] = "no-store"
+            return r
+
+        saved = db.recent_brief(sym, movers.since(day))
+        if saved:
+            return reply("ready" if saved["worthy"] else "nothing", saved)
+        if not config.ANTHROPIC_API_KEY:
+            return reply("msg", text="News explanations aren't switched on right now.")
+        claim = db.claim_read(user["id"], config.WHY_PER_USER_DAILY, config.WHY_DAILY_BUDGET, "why")
+        if claim == "user":
+            return reply("msg", text=f"You've used today's {config.WHY_PER_USER_DAILY} lookups. They reset at midnight UTC (5:30 AM IST).")
+        if claim == "site":
+            return reply("msg", text="Lookups are very busy today. Try again tomorrow.")
+        if not _why_slot.acquire(blocking=False):
+            db.refund_read(user["id"], "why")
+            return reply("msg", text="Another lookup is running. Try again in a moment.")
+        try:
+            res = movers.explain(YahooProvider(), sym, m, day)
+        finally:
+            _why_slot.release()
+        if res["state"] == "failed":
+            db.refund_read(user["id"], "why")
+            return reply("msg", text="We couldn't reach the research service just now. Try again in a minute.")
+        log.info("movers why: state=%s", res["state"])
+        return reply(res["state"], res["brief"])
+
+    def _mover_or_404(day: str, span: str, symbol: str) -> dict:
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or span not in ("weeks", "months") or symbol not in catalog.BY_SYMBOL:
+            abort(404)
+        m = db.mover_for(symbol, day, span)
+        if not m:
+            abort(404)
+        return _mover_view(m, day, db.briefs_recent([symbol], movers.since(day)), set())
+
+    @app.route("/m/<day>/<span>/<symbol>")
+    def mover_page(day, span, symbol):
+        v = _mover_or_404(day, span, symbol)
+        resp = app.make_response(render_template("mover.html", user=safe_user(), tab=None, r=v, base=config.BASE_URL,
+                                                 day_label=datetime.fromisoformat(day).strftime("%d %b %Y")))
+        resp.headers["X-Robots-Tag"] = "noindex"
+        return resp
+
+    @app.route("/m/<day>/<span>/<symbol>/<kind>.png")
+    def mover_image(day, span, symbol, kind):
+        if kind not in ("story", "link", "chart"):
+            abort(404)
+        v = _mover_or_404(day, span, symbol)
+        if len(v["spark"]) < 10:
+            abort(404)
+        png = card.render_brief({"name": v["name"], "market": "IN" if v["market"] != "US" else "US", "headline": f"{v['title']} ({v['move_text']})",
+                                 "series": v["spark"], "tone": v["tone"], "move": v["move_text"], "signals": v["chips"][:2]}, kind)
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=300"
+        resp.headers["X-Robots-Tag"] = "noindex"
+        if request.args.get("download"):
+            resp.headers["Content-Disposition"] = f'attachment; filename="buydips-{symbol.split(".")[0].lower()}.png"'
+        return resp
 
     def _brief_or_404(day: str, symbol: str):
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or symbol not in catalog.BY_SYMBOL:

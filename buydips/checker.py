@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from . import briefs, buckets as bucketmath, catalog, config, db, emails, links, markets, performance
+from . import briefs, buckets as bucketmath, catalog, config, db, emails, links, markets, movers, performance
 from .data import Provider, YahooProvider
 from .mailer import send_email
 
@@ -66,6 +66,18 @@ def _attach_briefs(hits: list, now: Optional[datetime]) -> None:
         b = found.get(h["symbol"])
         if b:
             h["brief"] = {"headline": b["headline"], "points": b["body"].get("points", [])[:2], "url": briefs.url(h["symbol"], b["day"])}
+
+
+def _attach_trend(hits: list, now: Optional[datetime] = None) -> None:
+    """Tell a dip alert when the same stock was also on this week's list of big fallers, so that is one email and not two."""
+    day = db.latest_movers_day()
+    if not day or ((now or datetime.now(timezone.utc)).date() - datetime.fromisoformat(day).date()).days > 8:
+        return                                       # no scan, or an old one
+    found = db.movers_among([h["symbol"] for h in hits], day)
+    for h in hits:
+        m = found.get(h["symbol"])
+        if m and m["kind"] == "down":
+            h["trend"] = movers.describe(m)
 
 
 def _send_brief_emails(send, now: Optional[datetime]) -> int:
@@ -151,6 +163,7 @@ def _run_check(provider, send, now) -> dict:
         if not hits:
             continue
         _attach_briefs(hits, now)
+        _attach_trend(hits, now)
         unsub = links.unsubscribe_url(user_id)
         subject, body, html = emails.alert(hits, unsub)
         if send(email, subject, body, unsubscribe_url=unsub, html=html):

@@ -1,0 +1,36 @@
+{% from "_mover_ai.html" import ai %}
+{% macro share_icon() %}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>{% endmacro %}
+{% macro sparkle_icon() %}<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2z"/><path d="M19 13l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>{% endmacro %}
+
+{% macro mover_card(r, ai_on) %}
+<li class="mv-card tone-{{ r.tone }}" id="s-{{ r.symbol|replace('.', '-') }}">
+  <div class="mv-top">
+    <div class="lident">{{ icon(r.symbol) }}<div class="lmain"><span class="lname">{{ r.name }}</span><span class="lsub">{{ r.symbol }} &middot; {{ r.market }}{% if r.mine %} <b class="mv-yours">Yours</b>{% endif %}</span></div></div>
+    <div class="mv-fig"><span class="mv-big">{{ r.move_text }}</span><span class="mv-over">{{ r.over }}</span></div>
+  </div>
+  {% if r.chart %}
+  <svg class="mv-spark" viewBox="0 0 {{ r.chart.w }} {{ r.chart.h }}" preserveAspectRatio="none" role="img" aria-label="Price over the last few months, {{ r.move_text }} {{ r.over }}">
+    <path class="mv-area" d="{{ r.chart.area }}"/><path class="mv-line" d="{{ r.chart.line }}" fill="none"/><circle class="mv-dot" cx="{{ r.chart.dot_x }}" cy="{{ r.chart.dot_y }}" r="3.5"/>
+  </svg>
+  <p class="mv-cap">Last 3 months</p>
+  {% endif %}
+  <p class="mv-story">{{ r.story|join(" ") }}</p>
+  <ul class="mv-parts">
+    {% for label, v in r.parts|reverse %}<li><span>{{ label }}</span><b class="tone-{{ 'up' if v >= 0 else 'down' }}">{{ "%+.1f"|format(v) }}%</b></li>{% endfor %}
+  </ul>
+  {% if r.severe or r.stretched or r.bounce or r.dd52 <= -15 %}
+  <p class="mv-tags">
+    {% if r.bounce %}<span class="mv-tag mv-tag-warn">Bouncing back after a big fall</span>{% endif %}
+    {% if r.severe %}<span class="mv-tag mv-tag-down">Fallen a long way</span>{% endif %}
+    {% if r.dd52 <= -15 %}<span class="mv-tag">{{ "Still " if r.kind == "up" else "" }}{{ "%.0f"|format(r.dd52|abs) }}% below its 52-week high</span>{% endif %}
+    {% if r.stretched %}<span class="mv-tag mv-tag-warn">Already far above its recent average</span>{% endif %}
+  </p>
+  {% endif %}
+  {% if r.as_of_text %}<p class="mv-cap">Prices as of {{ r.as_of_text }}</p>{% endif %}
+  <div class="mv-ai" data-slot>{{ ai(r.state, r.brief, r.symbol) }}</div>
+  <div class="mv-foot">
+    <button type="button" class="mv-act" data-share data-noimage data-url="{{ r.url }}" data-title="{{ r.share_title }}" aria-label="Share {{ r.name }}">{{ share_icon() }}</button>
+    {% if ai_on and r.state == "none" %}<button type="button" class="mv-why" data-why="{{ r.symbol }}" data-span="{{ r.span }}" aria-label="Find the news behind {{ r.name }}'s move">{{ sparkle_icon() }} Why?</button>{% endif %}
+  </div>
+</li>
+{% endmacro %}

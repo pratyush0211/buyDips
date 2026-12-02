@@ -214,7 +214,7 @@ def test_watchlist_page_has_tabs_for_each_market(client):
 
 # ---------- the iOS-style app shell: two tabs (Watchlist, Buckets), Alerts and Settings as header icons ----------
 
-PAGES = ["/watchlist", "/buckets", "/alerts", "/markets", "/settings"]
+PAGES = ["/movers", "/watchlist", "/buckets", "/alerts", "/markets", "/settings"]
 TABS = PAGES
 
 
@@ -228,14 +228,14 @@ def _bar(html):
     return html.split('<nav class="tabbar"')[1].split("</nav>")[0]
 
 
-def test_the_bar_has_two_tabs_and_alerts_and_settings_are_header_icons(client):
+def test_the_bar_has_three_tabs_movers_first_and_alerts_and_settings_are_header_icons(client):
     sign_in(client)
-    selected = {"/watchlist": "/watchlist", "/markets": "/watchlist", "/buckets": "/buckets"}  # Markets is a sub-page of Watchlist
+    selected = {"/movers": "/movers", "/watchlist": "/watchlist", "/markets": "/watchlist", "/buckets": "/buckets"}  # Markets is a sub-page of Watchlist
     for path in PAGES:
         html = client.get(path).get_data(as_text=True)
         assert 'class="app"' in html and 'class="tabbar"' in html, path
         bar = _bar(html)
-        assert bar.count("<a ") == 2 and 'href="/watchlist"' in bar and 'href="/buckets"' in bar, path
+        assert bar.count("<a ") == 3 and bar.index('href="/movers"') < bar.index('href="/watchlist"') < bar.index('href="/buckets"'), path
         assert 'href="/alerts"' not in bar and 'href="/settings"' not in bar and 'href="/markets"' not in bar
         header = html.split("</header>")[0]
         assert 'class="iconbtn"' in header and 'href="/alerts"' in header and 'href="/settings"' in header, path

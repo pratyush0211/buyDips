@@ -2,6 +2,7 @@
 for a licensed provider later means writing one new class here and nothing else."""
 
 import logging
+import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Dict, Iterable, Optional, Protocol
@@ -86,6 +87,81 @@ class YahooProvider:
             except Exception as exc:  # noqa: BLE001
                 log.info("No analyst targets for %s: %s", s, exc)
         return out
+
+    _last_news = 0.0
+    NEWS_GAP = 1.5          # seconds between headline requests: Google answers a quick burst with "too many requests"
+
+    def _google_news(self, name: str, india: bool, days: int):
+        import time
+        import xml.etree.ElementTree as ET
+        from email.utils import parsedate_to_datetime
+        from urllib.parse import quote
+
+        import requests
+
+        region = "hl=en-IN&gl=IN&ceid=IN:en" if india else "hl=en-US&gl=US&ceid=US:en"
+        url = f"https://news.google.com/rss/search?q={quote(f'{name} stock when:{days}d')}&{region}"
+        for attempt in (0, 1):
+            wait = YahooProvider._last_news + self.NEWS_GAP - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            YahooProvider._last_news = time.monotonic()
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+            if r.status_code == 429 and attempt == 0:
+                time.sleep(8)
+                continue
+            r.raise_for_status()
+            break
+        out = []
+        for it in ET.fromstring(r.content).iter("item"):
+            try:
+                when = parsedate_to_datetime(it.findtext("pubDate")).timestamp()
+            except (TypeError, ValueError):
+                when = None
+            out.append((" ".join((it.findtext("title") or "").split()), when))
+        return out
+
+    def _yahoo_news(self, name: str, base: str, days: int):
+        import time
+        import yfinance as yf
+
+        cutoff = time.time() - days * 86400
+        out = []
+        for n in yf.Search(name, news_count=10, max_results=0).news or []:
+            when = n.get("providerPublishTime")
+            if when is not None and when < cutoff:
+                continue
+            related = {str(t).upper().split(":")[-1].split(".")[0] for t in n.get("relatedTickers") or []}
+            if base in related:
+                out.append((" ".join(str(n.get("title") or "").split()), when))
+        return out
+
+    def news(self, symbol: str, days: int = 7):
+        """[(headline, unix time)] about this company in the last `days` days, free. Google News is the main source (Yahoo
+        lists almost nothing recent for Indian companies, and its per-ticker call is broken in current yfinance); Yahoo's
+        search is the fallback. Only headlines that name the company or its ticker are kept."""
+        import time
+        from . import catalog, importer
+
+        item = catalog.BY_SYMBOL.get(symbol) or {}
+        name = catalog.name_of(symbol)
+        base = symbol.split(".")[0].upper()
+        words = importer.norm(name).split()
+        phrase = " ".join(words[:2]) if len(words) >= 2 else (words[0] if words and len(words[0]) >= 5 else None)
+        ticker = re.compile(rf"\b{re.escape(base)}\b", 0 if len(base) < 4 else re.I)       # short tickers (TCS) must be written in capitals
+        try:
+            found = self._google_news(name, item.get("group") != "US", days)
+        except Exception as exc:  # noqa: BLE001
+            log.info("Google News failed for %s (%s); using Yahoo search", symbol, exc)
+            return self._yahoo_news(name, base, days)
+        cutoff = time.time() - days * 86400
+        keep = []
+        for title, when in found:
+            if not title or (when is not None and when < cutoff):
+                continue
+            if (phrase and phrase in importer.norm(title)) or ticker.search(title):
+                keep.append((title, when))
+        return keep
 
     def history(self, symbols: Iterable[str]) -> Dict[str, list]:
         """{symbol: [(YYYY-MM-DD, adjusted close, volume or None), ...] oldest first} for roughly the last year. Failed symbols are absent."""

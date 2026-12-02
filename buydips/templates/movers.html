@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import mover_card, share_icon %}
+{% block title %}Movers · buyDips{% endblock %}
+{% block body %}
+{% set unit = "months" if span == "months" else "weeks" %}
+{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% endmacro %}
+<div class="container app-page mv">
+  <header class="large-head tight">
+    <h1>Movers</h1>
+    <p>Stocks that have gone up or down over the last few weeks, and the news behind them.</p>
+  </header>
+  <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
+
+  {% if not have_scan and not m.followed %}
+    <section class="mv-hero"><p class="mv-hero-k">Coming soon</p><h2>Your first list of movers arrives soon.</h2><p class="mv-hero-p">Every weekday night we look at how every stock has moved and list the ones worth a look, with your own stocks first.</p></section>
+  {% else %}
+
+  {% if welcome %}<p class="mv-welcome">You're all set. Here is how your stocks are doing right now. We'll email you when one moves a lot.</p>{% endif %}
+  {% if m.loading %}<p class="mv-calm">We're still fetching prices for {{ m.loading }} of your stocks. Refresh in a minute.</p>{% endif %}
+  <section class="mv-hero" aria-label="Your stocks this week">
+    <p class="mv-hero-k">Your stocks{% if m.mine_as_of %} &middot; prices as of {{ m.mine_as_of }}{% endif %}</p>
+    {% if not m.followed %}
+      <h2>Follow a few stocks and they show up here first.</h2>
+      <p class="mv-hero-p">Pick what you own or are watching. We'll tell you when any of them moves a lot.</p>
+      <a class="btn btn-primary" href="/watchlist">Choose stocks</a>
+    {% elif m.hero_up or m.hero_down %}
+      {% set moved = m.hero_up + m.hero_down %}
+      <h2>{% if moved == m.followed %}{{ "Your stock" if m.followed == 1 else "All " ~ m.followed ~ " of your stocks" }} moved a lot this week.{% else %}{{ moved }} of your {{ m.followed }} stocks moved a lot this week.{% endif %}</h2>
+      <p class="mv-hero-pills">
+        <a class="mv-pill mv-pill-up" href="{{ url('up', 'weeks') }}"><b>{{ m.hero_up }}</b> rising</a>
+        <a class="mv-pill mv-pill-down" href="{{ url('down', 'weeks') }}"><b>{{ m.hero_down }}</b> falling</a>
+      </p>
+    {% else %}
+      <h2>A quiet week for your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }}.</h2>
+      <p class="mv-hero-p">None of them rose or fell by much. Below is what moved elsewhere.</p>
+    {% endif %}
+  </section>
+
+  {% if m.news %}
+  <section aria-labelledby="news-h">
+    <h2 class="mv-h" id="news-h">News on your stocks <span>from the last 7 days</span></h2>
+    <ul class="mv-newsrow">
+      {% for n in m.news %}
+      <li class="mv-newscard">
+        <p class="mv-newsmeta"><b>{{ n.name }}</b> &middot; {{ n.when }}</p>
+        <a class="mv-newshead" href="{{ n.path }}">{{ n.headline }}</a>
+        {% if n.points %}<p class="mv-newssrc"><a href="{{ n.points[0].u }}" target="_blank" rel="noopener nofollow">{{ n.points[0].d }} &#8599;</a></p>{% endif %}
+        <button type="button" class="mv-act" data-share data-noimage data-url="{{ n.url }}" data-title="{{ n.name }}: {{ n.headline }}" aria-label="Share this news">{{ share_icon() }}</button>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="mv-ainote">News is found and summarised by AI from the linked sources, only when something important turns up.</p>
+  </section>
+  {% elif m.followed %}
+  <p class="mv-calm">No important news on your stocks in the last 7 days.</p>
+  {% endif %}
+
+  <nav class="mv-bar" aria-label="Choose what to see">
+    <div class="seg" role="group" aria-label="Direction">
+      <a href="{{ url('up', span) }}"{% if kind == "up" %} aria-current="true"{% endif %}><i class="dot dot-up"></i>Rising</a>
+      <a href="{{ url('down', span) }}"{% if kind == "down" %} aria-current="true"{% endif %}><i class="dot dot-down"></i>Falling</a>
+    </div>
+    <div class="seg" role="group" aria-label="Over how long">
+      <a href="{{ url(kind, 'weeks') }}"{% if span == "weeks" %} aria-current="true"{% endif %}>1&ndash;3 weeks</a>
+      <a href="{{ url(kind, 'months') }}"{% if span == "months" %} aria-current="true"{% endif %}>1&ndash;3 months</a>
+    </div>
+  </nav>
+  <p class="mv-lead">
+    {% if span == "weeks" %}{% if kind == "up" %}Stocks that rose, week after week.{% else %}Stocks that fell sharply, week after week.{% endif %}
+    {% else %}{% if kind == "up" %}Stocks that climbed steadily for months, without big drops on the way.{% else %}Stocks that have fallen furthest over the last few months.{% endif %}{% endif %}
+    Rarely traded stocks are left out.
+  </p>
+
+  <h2 class="mv-h">Your stocks <span>{{ m.n_mine }}</span></h2>
+  {% if not m.followed %}
+    <p class="mv-calm">Nothing yet, because you aren't following any stocks. <a href="/watchlist">Choose some</a>.</p>
+  {% elif not m.n_mine %}
+    <p class="mv-calm">None of your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }} {{ "rose" if kind == "up" else "fell" }} enough over {{ "weeks" if span == "weeks" else "months" }} to make this list.</p>
+  {% else %}
+    {% for t in (3, 2, 1) %}{% if m.mine[t] %}
+    <h3 class="mv-group">{{ m.mine[t][0].title }} <span>{{ m.mine[t]|length }}</span></h3>
+    <ul class="mv-list">{% for r in m.mine[t] %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>
+    {% endif %}{% endfor %}
+  {% endif %}
+
+  <h2 class="mv-h">Everything else <span>{{ m.n_others }}</span></h2>
+  {% if not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time.</p>{% endif %}
+  {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
+  <h3 class="mv-group">{{ shown[0].title }} <span>{{ total }}</span></h3>
+  <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>
+  {% if more %}<details class="mv-more"><summary>Show {{ more|length }} more</summary>
+    <ul class="mv-list">{% for r in more %}{{ mover_card(r, ai_on) }}{% endfor %}</ul></details>{% endif %}
+  {% endif %}{% endfor %}
+
+  <p class="mv-foot-note">{% if m.updated %}The list of everything else was updated {{ m.updated }}. {% endif %}Your own stocks are checked fresh each time you open this page. Everything else updates every weekday night from each stock's closing prices. Press <b>Why?</b> to look for the news behind a move; we only use AI when something important turns up. For information only, not investment advice.</p>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="/static/movers.js" defer></script>{% endblock %}

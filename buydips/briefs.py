@@ -145,10 +145,10 @@ def _search_tool(model: str) -> dict:
     return {"type": kind, "name": "web_search", "max_uses": config.BRIEF_MAX_SEARCHES}
 
 
-def ask(facts: str) -> Optional[Tuple[str, Set[str], str]]:
+def ask(facts: str, system: str = SYSTEM) -> Optional[Tuple[str, Set[str], str]]:
     """One research request. Returns (reply text, source URLs, quoted passages) or None for any problem."""
     kw = dict(model=config.BRIEF_MODEL, max_tokens=900, thinking=_thinking_for(config.BRIEF_MODEL), output_config={"effort": "low"},
-              system=SYSTEM, tools=[_search_tool(config.BRIEF_MODEL)], messages=[{"role": "user", "content": facts}])
+              system=system, tools=[_search_tool(config.BRIEF_MODEL)], messages=[{"role": "user", "content": facts}])
     try:
         client = _client()
         try:
@@ -260,7 +260,9 @@ def run_daily(provider, now: Optional[datetime] = None, dipped: Set[str] = froze
 
     followed = {s["symbol"] for s in db.active_subscriptions()}
     perf = db.perf_for(followed)
-    todo = [s for s in candidates({s: perf[s] for s in followed if s in perf}, dipped) if config.BRIEF_FORCE or not db.get_brief(s, day)]
+    recent = db.briefs_recent(followed, (now.date() - timedelta(days=config.MOVERS_ANSWER_DAYS)).isoformat())     # Movers already researched these lately
+    todo = [s for s in candidates({s: perf[s] for s in followed if s in perf}, dipped)
+            if config.BRIEF_FORCE or (not db.get_brief(s, day) and (s in dipped or s not in recent))]
     stocks = [s for s in todo if catalog.BY_SYMBOL[s]["type"] == "stock"]       # funds like gold ETFs have no analyst targets
     consensus = provider.analyst(stocks) if stocks and hasattr(provider, "analyst") else {}
     failures = 0

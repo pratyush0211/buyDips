@@ -86,7 +86,7 @@ document.addEventListener("change", function (e) {
     var box = document.getElementById("sharelink");
     if (box) { box.select(); try { document.execCommand("copy"); say("Link copied."); } catch (e) { say("Press and hold the link to copy it."); } }
   }
-  var btn = document.querySelector("[data-share]");
+  var btn = document.querySelector("[data-share]:not([data-noimage])");      // lists of share buttons share the link only: one prefetched picture would be the wrong one for the others
   if (btn && window.fetch && window.File) {
     fetch(btn.getAttribute("data-image")).then(function (r) { return r.ok ? r.blob() : null; }).then(function (blob) {
       if (blob) file = new File([blob], "buydips-bucket.png", { type: "image/png" });
@@ -99,7 +99,7 @@ document.addEventListener("change", function (e) {
     if (!b) return;
     var url = b.getAttribute("data-url"), title = b.getAttribute("data-title"), text = title + " on buyDips";
     if (!navigator.share) { copy(url); return; }
-    var withImage = file && navigator.canShare && navigator.canShare({ files: [file] });
+    var withImage = b === btn && file && navigator.canShare && navigator.canShare({ files: [file] });
     var p = withImage ? navigator.share({ files: [file], title: title, text: text + " " + url })
                       : navigator.share({ title: title, text: text, url: url });
     p.catch(function (err) {

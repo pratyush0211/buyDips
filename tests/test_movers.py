@@ -1,0 +1,802 @@
+"""The weekly scan (early movers and early dips over 1, 2 and 3 weeks), the free news check, AI only where it earns its place,
+the Movers dashboard as the landing page, and the weekly and dip-alert emails."""
+import json
+import re
+from html import unescape
+from datetime import date, timedelta
+
+import pytest
+
+from buydips import briefs, catalog, config, db, emails, movers
+from buydips.checker import run_check
+from tests.test_briefs import CITED, URLS, good
+from tests.test_checker import FakeProvider, IN_OPEN, Outbox, q, user
+from tests.test_web import client, csrf, sign_in  # noqa: F401  (client is a fixture)
+
+FRIDAY = date(2026, 11, 27)
+SATURDAY = date(2026, 11, 28)
+
+
+def series(a1, a2, a3, base=100.0, vol=1_000_000.0, end=FRIDAY, days=300):
+    """Daily rows ending on `end` (a Friday): flat at `base`, then weekly closes a3 (two weeks before the latest week), a2, a1."""
+    c3 = base
+    c2 = c3 * (1 + a3 / 100)
+    c1 = c2 * (1 + a2 / 100)
+    c0 = c1 * (1 + a1 / 100)
+    rows = []
+    d = end - timedelta(days=days)
+    while d <= end:
+        if d.weekday() < 5:
+            weeks_back = (end - d).days // 7
+            close = {0: c0, 1: c1, 2: c2}.get(weeks_back, c3)
+            rows.append((d.isoformat(), close, vol))
+        d += timedelta(days=1)
+    return rows
+
+
+def kind_tier(rows, market="India", today=SATURDAY):
+    m = movers.classify(rows, market, today)
+    return (m["kind"], m["tier"]) if m else None
+
+
+# ---------------------------------------------------------------- the arithmetic: 1, 2 and 3 weeks
+
+@pytest.mark.parametrize("a1,a2,a3,expected", [
+    (3, 3, 3, ("up", 3)),            # three weeks in a row
+    (4, 3, 0, ("up", 2)),            # two weeks in a row
+    (12, 0, 0, ("up", 1)),           # one big week
+    (0.5, 0.5, 0.5, None),           # too small to matter
+    (3, 3, -4, ("up", 2)),           # the third week was down, so the run is two weeks
+    (-5, -5, -4, ("down", 3)),
+    (-6, -5, 0, ("down", 2)),
+    (-12, 0, 0, ("down", 1)),
+    (-0.5, 0, 0, None),
+    (5, -5, 5, None),                # up, down, up: not a run
+])
+def test_movers_and_dips_are_found_over_one_two_and_three_weeks(a1, a2, a3, expected):
+    assert kind_tier(series(a1, a2, a3)) == expected
+
+
+def test_the_longest_run_wins_so_a_stock_appears_once():
+    m = movers.classify(series(4, 4, 4), "India", SATURDAY)
+    assert (m["kind"], m["tier"]) == ("up", 3) and m["move"] == pytest.approx(12.49, abs=0.05)
+    assert m["w1"] == pytest.approx(4, abs=0.01) and m["w2"] == pytest.approx(4, abs=0.01) and m["w3"] == pytest.approx(4, abs=0.01)
+
+
+def test_a_severe_fall_and_an_extended_run_are_marked_and_ranked():
+    sev = movers.classify(series(-10, -8, -5), "India", SATURDAY)
+    assert sev["kind"] == "down" and sev["severe"] and sev["dd52"] < -20
+    plain = movers.classify(series(-5, -5, -4), "India", SATURDAY)
+    assert not plain["severe"] and sev["score"] > plain["score"]
+    ext = movers.classify(series(20, 15, 10), "India", SATURDAY)
+    assert ext["extended"] and ext["kind"] == "up"
+    calm = movers.classify(series(3, 3, 3), "India", SATURDAY)
+    assert not calm["extended"]
+    assert movers.describe(ext).startswith("Up 3 weeks running (+") and "above its recent average" in movers.describe(ext)
+    assert "52-week high" in movers.describe(sev) and movers.describe(plain) == "Down 3 weeks running (-13.4%)"
+
+
+def test_thin_stale_penny_and_short_histories_are_skipped():
+    assert movers.classify(series(4, 4, 4, vol=100), "India", SATURDAY) is None             # barely traded
+    assert movers.classify(series(4, 4, 4), "India", SATURDAY + timedelta(days=9)) is None    # last price too old
+    assert movers.classify(series(4, 4, 4, base=2.0), "India", SATURDAY) is None             # a penny price
+    assert movers.classify(series(4, 4, 4, days=30), "India", SATURDAY) is None              # too little history
+    assert movers.classify(series(4, 4, 4, vol=None), "India", SATURDAY) is None             # no volume to judge liquidity by
+    assert kind_tier(series(4, 4, 4, vol=5_000), "US") is None and kind_tier(series(4, 4, 4, vol=200_000), "US") == ("up", 3)
+
+
+# ---------------------------------------------------------------- fetching everything
+
+def test_a_throttled_batch_is_asked_for_again_smaller_and_a_thin_scan_is_never_saved():
+    calls, sleeps = [], []
+    def download(batch):
+        calls.append(len(batch))
+        return {s: series(4, 4, 4) for s in batch if not (len(batch) > 20 and s.endswith("0.NS"))}   # big batches lose some
+    symbols = [f"S{i}.NS" for i in range(100)]
+    got = movers.fetch_all(symbols, download, sleeps.append)
+    assert len(got) == 100 and max(calls[:2]) == 50 and calls[2] == 10 and sleeps[0] == 5
+    with pytest.raises(RuntimeError, match="not saving a partial scan"):
+        movers.scan(["RELIANCE.NS", "TCS.NS", "INFY.NS"], SATURDAY, lambda b: {"TCS.NS": series(4, 4, 4)}, lambda s: None)
+
+
+def test_a_scan_returns_only_flagged_stocks_with_counts():
+    data = {"RELIANCE.NS": series(4, 4, 4), "TCS.NS": series(-5, -5, -4), "INFY.NS": series(0, 0, 0)}
+    results, stats = movers.scan(list(data), SATURDAY, lambda b: {s: data[s] for s in b}, lambda s: None)
+    assert {r["symbol"]: (r["kind"], r["tier"]) for r in results} == {"RELIANCE.NS": ("up", 3), "TCS.NS": ("down", 3)}
+    assert stats == {"symbols": 3, "loaded": 3, "up": 1, "down": 1, "months_up": 0, "months_down": 0}
+
+
+# ---------------------------------------------------------------- the free news check and AI only when it is earned
+
+class NewsProvider:
+    def __init__(self, titles=()):
+        self.titles, self.asked = list(titles), []
+
+    def news(self, sym, days=7):
+        self.asked.append(sym)
+        return [(t, 0) for t in self.titles]
+
+
+SMALL = {"kind": "up", "tier": 3, "w1": 3.0, "w2": 3.0, "w3": 3.0, "move": 9.3, "dd52": -1.0, "score": 9.3, "price": 100.0, "extended": False, "severe": False}
+
+
+def test_the_news_check_looks_for_material_words_and_a_huge_move_passes_alone():
+    assert movers.news_hits(["Reliance Q2 profit rises", "Stock market today", "SEBI orders probe into firm", None]) == \
+        ["Reliance Q2 profit rises", "SEBI orders probe into firm"]
+    ok, hits = movers.has_news(NewsProvider(["Reliance wins order worth 500 crore", "Weather today"]), "RELIANCE.NS", SMALL)
+    assert ok and hits == ["Reliance wins order worth 500 crore"]
+    assert movers.has_news(NewsProvider(["Weather today"]), "RELIANCE.NS", SMALL) == (False, [])
+    assert movers.has_news(NewsProvider([]), "RELIANCE.NS", {**SMALL, "move": 31.0})[0]            # unexplained huge move
+    assert movers.has_news(NewsProvider([]), "RELIANCE.NS", {**SMALL, "severe": True})[0]
+    assert movers.has_news(object(), "RELIANCE.NS", SMALL) == (False, [])                          # a provider with no news support
+
+
+@pytest.fixture
+def ai(monkeypatch):
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    calls = []
+    def ask(facts, system=briefs.SYSTEM):
+        calls.append((facts, system))
+        return json.dumps(good(headline="Reliance posts quarterly profit of 18540 crore")), URLS, CITED
+    monkeypatch.setattr(briefs, "ask", ask)
+    return calls
+
+
+def test_no_headline_means_no_ai_and_the_answer_is_saved_so_nobody_asks_again(ai):
+    p = NewsProvider(["Weather today"])
+    r = movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")
+    assert r["state"] == "nothing" and ai == [] and db.get_brief("RELIANCE.NS", "2026-11-28")["body"] == {"checked": "no_news"}
+    movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")
+    assert len(p.asked) == 1                                                  # not even the free check ran twice
+
+
+def test_a_material_headline_uses_ai_once_and_the_answer_is_shared(ai):
+    p = NewsProvider(["Reliance Q2 profit rises"])
+    r = movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")
+    assert r["state"] == "ready" and r["brief"]["headline"].startswith("Reliance posts") and len(ai) == 1
+    assert "last 7 days" in ai[0][1] and "last 3 days" not in ai[0][1]        # the weekly prompt, not the daily one
+    assert "Reliance Q2 profit rises" in ai[0][0] and "Up 3 weeks running" in ai[0][0] and "@" not in ai[0][0]
+    again = movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")
+    assert again["state"] == "ready" and len(ai) == 1
+    body = db.get_brief("RELIANCE.NS", "2026-11-28")["body"]
+    assert body["points"] and body["signals"][0]["text"].startswith("Up 3 weeks")
+
+
+def test_a_failed_request_saves_nothing_so_it_can_be_tried_again_and_a_weak_answer_is_not_shown(ai, monkeypatch):
+    p = NewsProvider(["Reliance Q2 profit rises"])
+    monkeypatch.setattr(briefs, "ask", lambda f, s=briefs.SYSTEM: None)
+    assert movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")["state"] == "failed"
+    assert db.get_brief("RELIANCE.NS", "2026-11-28") is None
+    monkeypatch.setattr(briefs, "ask", lambda f, s=briefs.SYSTEM: (json.dumps(good(material=2)), URLS, CITED))
+    r = movers.explain(p, "RELIANCE.NS", SMALL, "2026-11-28")
+    assert r["state"] == "nothing" and not db.get_brief("RELIANCE.NS", "2026-11-28")["worthy"]
+
+
+def flagged_set(n_up_others=30, n_down_others=30):
+    """Followed stocks plus many others, all with news so the only limit is the cap."""
+    syms = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:80]
+    rows = []
+    for k, s in enumerate(syms):
+        kind = "up" if k % 2 == 0 else "down"
+        rows.append({**SMALL, "symbol": s, "kind": kind, "move": 9.0 + k / 10, "score": 9.0 + k / 10})
+    return rows
+
+
+def test_followed_stocks_are_explained_automatically_and_others_only_up_to_the_weekly_cap(ai, monkeypatch):
+    rows = flagged_set()
+    followed = {rows[0]["symbol"], rows[1]["symbol"], rows[5]["symbol"]}
+    monkeypatch.setattr(config, "MOVERS_AI_OTHERS_PER_KIND", 4)
+    p = NewsProvider(["Company wins order"])
+    out = movers.research_update(p, rows, followed, "2026-11-28")
+    assert out["followed"] == 3 and out["others"] == 8 and out["asked"] == 11 and len(ai) == 11
+    done = {r["symbol"] for r in rows if db.get_brief(r["symbol"], "2026-11-28")}
+    assert followed <= done and len(done) == 11
+    others_up = sorted((r for r in rows if r["kind"] == "up" and r["symbol"] not in followed), key=lambda r: -r["score"])[:4]
+    assert {r["symbol"] for r in others_up} <= done                           # the biggest movers nobody follows, not random ones
+
+
+def test_the_weekly_run_costs_nothing_when_there_is_no_news_and_stops_after_repeated_failures(ai, monkeypatch):
+    rows = flagged_set()
+    out = movers.research_update(NewsProvider(["Weather today"]), [{**r, "move": 9.0, "severe": False} for r in rows], {rows[0]["symbol"]}, "2026-11-28")
+    assert ai == [] and out["asked"] > 0 and out["nothing"] == out["asked"]
+    monkeypatch.setattr(briefs, "ask", lambda f, s=briefs.SYSTEM: None)
+    out = movers.research_update(NewsProvider(["Company wins order"]), rows, {r["symbol"] for r in rows[:10]}, "2026-11-29")
+    assert out["failed"] == config.BRIEF_MAX_FAILURES and out["ready"] == 0
+
+
+# ---------------------------------------------------------------- storage
+
+def result(sym, kind="up", tier=3, score=9.0):
+    return {**SMALL, "symbol": sym, "kind": kind, "tier": tier, "score": score}
+
+
+def test_a_scan_replaces_its_own_day_and_old_scans_are_dropped():
+    db.save_movers("2026-09-05", [result("TCS.NS")])
+    db.save_movers("2026-11-28", [result("TCS.NS"), result("INFY.NS", "down")])
+    db.save_movers("2026-11-28", [result("INFY.NS", "down"), result("RELIANCE.NS", score=12.0)])
+    assert db.latest_movers_day() == "2026-11-28"
+    assert [r["symbol"] for r in db.movers_on("2026-11-28")] == ["RELIANCE.NS", "INFY.NS"]          # best score first, TCS replaced
+    assert db.movers_on("2026-09-05") == []
+    assert set(db.movers_among(["INFY.NS", "TCS.NS"], "2026-11-28")) == {"INFY.NS"}
+    assert db.mover_for("INFY.NS", "2026-11-28")["kind"] == "down" and db.mover_for("TCS.NS", "2026-11-28") is None
+
+
+def test_the_two_daily_allowances_are_counted_separately():
+    u = db.get_or_create_user("a@x.com")["id"]
+    assert [db.claim_read(u, 1, 10, "photo"), db.claim_read(u, 1, 10, "photo")] == ["ok", "user"]
+    assert db.claim_read(u, 1, 10, "why") == "ok" and db.claim_read(u, 1, 10, "why") == "user"
+    db.refund_read(u, "why")
+    assert db.claim_read(u, 1, 10, "why") == "ok"                                                  # a refund gives back a "why", not a photo
+    assert db.claim_read(u, 5, 1, "photo") == "site"
+
+
+def test_what_a_person_follows_includes_watchlist_and_buckets():
+    a = user("a@x.com", {"TCS.NS": 3.0})
+    bid = db.create_bucket(a["id"], "Banks")
+    db.add_bucket_items(bid, [("INFY.NS", 100.0)])
+    user("b@x.com", {"RELIANCE.NS": 3.0})
+    assert db.followed_symbols(a["id"]) == {"TCS.NS", "INFY.NS"}
+    assert db.followed_symbols() == {"TCS.NS", "INFY.NS", "RELIANCE.NS"}
+
+
+def test_layout_puts_what_you_follow_first_in_full_and_caps_the_rest():
+    rows = [result(f"S{i}.NS", tier=3, score=100 - i) for i in range(70)] + [result("MINE.NS", tier=2, score=1.0), result("DIP.NS", "down")]
+    lay = movers.layout(rows, {"MINE.NS", "S60.NS"}, "up")
+    assert [r["symbol"] for r in lay["mine"][3]] == ["S60.NS"] and [r["symbol"] for r in lay["mine"][2]] == ["MINE.NS"]    # followed ones are low scorers but listed
+    shown, more, total = lay["others"][3]
+    assert len(shown) == 15 and len(more) == 45 and total == 69 and shown[0]["symbol"] == "S0.NS"
+    assert lay["n_mine"] == 2 and lay["n_others"] == 69 and movers.layout(rows, set(), "down")["n_others"] == 1
+
+
+# ---------------------------------------------------------------- the dashboard
+
+def scan_saved(followed_symbol="TCS.NS"):
+    db.save_movers("2026-11-28", [result(followed_symbol, score=5.0), result("INFY.NS", score=20.0),
+                                  result("RELIANCE.NS", "down", 2, 11.0)])
+
+
+def test_the_dashboard_needs_sign_in_and_explains_when_no_scan_has_run(client):
+    assert client.get("/movers").status_code == 302
+    sign_in(client)
+    html = client.get("/movers").get_data(as_text=True)
+    assert "first list of movers arrives soon" in html and "Rising" not in html and "scan" not in html.lower().replace("scanner", "")
+
+
+def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3_week_groups(client, monkeypatch):
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "RELIANCE.NS": 3.0})
+    scan_saved()
+    up = client.get("/movers").get_data(as_text=True)
+    assert up.index("Your stocks <span>") < up.index("Tata Consultancy") < up.index("Everything else") < up.index("Infosys")
+    assert "Up 3 weeks running" in up and "Reliance Industries" not in up.split("Everything else")[1] and "Reliance Industries" not in up.split("Everything else")[0].split("Your stocks <span>")[1]
+    down = client.get("/movers?dir=down").get_data(as_text=True)
+    assert "Reliance Industries" in down.split("Everything else")[0] and "Down 2 weeks running" in down and "Tata Consultancy" not in down
+    assert 'data-why="TCS.NS"' in up
+    assert 'href="/movers?dir=down&amp;span=weeks"' in up and 'aria-current="true"' in up       # the switches are plain links
+
+
+def test_a_saved_explanation_is_shown_and_a_checked_nothing_says_so(client, monkeypatch):
+    sign_in(client)
+    scan_saved()
+    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
+    db.save_brief("TCS.NS", "2026-11-28", False, 0, None, {"checked": "no_news"})
+    html = client.get("/movers").get_data(as_text=True)
+    assert "Infosys wins a large deal" in html and "Written by AI from the sources below" in html and 'data-why="INFY.NS"' not in html
+    assert "found no important news behind this move" in html and 'data-why="TCS.NS"' not in html
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    assert "data-why" not in client.get("/movers").get_data(as_text=True)                    # no key: no buttons that cannot work
+
+
+def post_why(client, sym, token=None):
+    token = token or csrf(client, "/movers")
+    return client.post("/movers/why", data={"csrf": token, "sym": sym})
+
+
+def test_why_returns_a_saved_answer_without_asking_ai_or_using_the_allowance(client, ai):
+    sign_in(client)
+    scan_saved()
+    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
+    r = post_why(client, "INFY.NS")
+    assert r.status_code == 200 and "Infosys wins a large deal" in r.get_json()["html"] and ai == []
+    uid = db.get_or_create_user("a@x.com")["id"]
+    assert db.claim_read(uid, 1, 10, "why") == "ok"                                              # nothing was used up
+
+
+def test_why_runs_the_free_check_then_ai_only_for_material_news_and_saves_for_everyone(client, ai, monkeypatch):
+    sign_in(client)
+    scan_saved()
+    monkeypatch.setattr(movers, "YahooProvider", lambda: NewsProvider(["Infosys wins order"]), raising=False)
+    monkeypatch.setattr("buydips.web.YahooProvider", lambda: NewsProvider(["Infosys wins order"]))
+    html = post_why(client, "INFY.NS").get_json()["html"]
+    assert "Reliance posts quarterly profit" in html and len(ai) == 1
+    sign_in(client, "b@x.com")
+    assert "Reliance posts quarterly profit" in post_why(client, "INFY.NS").get_json()["html"] and len(ai) == 1   # shared: no second request
+
+
+def test_why_with_no_headline_says_so_and_uses_no_ai(client, ai, monkeypatch):
+    sign_in(client)
+    scan_saved()
+    monkeypatch.setattr("buydips.web.YahooProvider", lambda: NewsProvider(["Weather today"]))
+    html = post_why(client, "INFY.NS").get_json()["html"]
+    assert "no important news" in html and ai == []
+
+
+def test_why_is_limited_per_person_refunds_failures_and_checks_everything(client, ai, monkeypatch):
+    sign_in(client)
+    scan_saved()
+    monkeypatch.setattr(config, "WHY_PER_USER_DAILY", 2)
+    monkeypatch.setattr("buydips.web.YahooProvider", lambda: NewsProvider(["Infosys wins order"]))
+    db.save_movers("2026-11-28", [result(s) for s in ("INFY.NS", "TCS.NS", "RELIANCE.NS", "HDFCBANK.NS")])
+    assert post_why(client, "TCS.NS").status_code == 200 and post_why(client, "INFY.NS").status_code == 200
+    assert "used today's 2" in unescape(post_why(client, "RELIANCE.NS").get_json()["html"]) and len(ai) == 2
+    assert post_why(client, "TCS.NS").status_code == 200                                         # already saved: still free
+    assert post_why(client, "ZZZZ").status_code == 404 and post_why(client, "AAPL").status_code == 404   # not in this week's scan
+    assert client.post("/movers/why", data={"sym": "INFY.NS"}).status_code in (400, 403)         # CSRF is required
+    assert client.application.test_client().post("/movers/why", data={"sym": "INFY.NS"}).status_code == 401
+
+
+def test_a_failed_why_gives_the_allowance_back_and_no_key_is_explained(client, monkeypatch):
+    sign_in(client)
+    scan_saved()
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    assert "aren't switched on" in unescape(post_why(client, "INFY.NS").get_json()["html"])
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.setattr(config, "WHY_PER_USER_DAILY", 1)
+    monkeypatch.setattr(briefs, "ask", lambda f, s=briefs.SYSTEM: None)
+    monkeypatch.setattr("buydips.web.YahooProvider", lambda: NewsProvider(["Infosys wins order"]))
+    assert "couldn't reach the research service" in unescape(post_why(client, "INFY.NS").get_json()["html"])
+    assert "couldn't reach the research service" in unescape(post_why(client, "INFY.NS").get_json()["html"])      # still allowed: the failure was refunded
+
+
+# ---------------------------------------------------------------- landing page and navigation
+
+def test_signed_in_people_land_on_movers_unless_they_follow_nothing(client):
+    sign_in(client)
+    assert client.get("/").headers["Location"].endswith("/watchlist")                 # nothing followed yet: choose first
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    assert client.get("/").headers["Location"].endswith("/movers")
+    sign_in(client, "b@x.com")
+    assert client.get("/").headers["Location"].endswith("/watchlist")
+    uid = db.get_or_create_user("b@x.com")["id"]
+    bid = db.create_bucket(uid, "Banks")
+    db.add_bucket_items(bid, [("INFY.NS", 100.0)])
+    assert client.get("/").headers["Location"].endswith("/movers")                    # a bucket counts as following
+
+
+def test_movers_is_the_first_tab_then_watchlist_then_buckets(client):
+    sign_in(client)
+    html = client.get("/movers").get_data(as_text=True)
+    head = html.split("</header>")[0]
+    assert head.index('href="/movers"') < head.index('href="/watchlist"') < head.index('href="/buckets"')
+    bar = html.split('<nav class="tabbar"')[1].split("</nav>")[0]
+    assert bar.index('href="/movers"') < bar.index('href="/watchlist"') < bar.index('href="/buckets"') and 'aria-current="page"' in bar.split('href="/watchlist"')[0]
+
+
+# ---------------------------------------------------------------- emails: fewer, merged
+
+def test_a_dip_alert_says_when_the_same_stock_was_also_flagged_this_week_in_the_same_email():
+    user("a@x.com", {"RELIANCE.NS": 3.0, "TCS.NS": 3.0})
+    db.save_movers(IN_OPEN.date().isoformat(), [result("RELIANCE.NS", "down", 3, 10.0)])
+    out = Outbox()
+    run_check(FakeProvider({"RELIANCE.NS": q("RELIANCE.NS", -4.0), "TCS.NS": q("TCS.NS", -4.0)}), out, IN_OPEN)
+    assert len(out.sent) == 1                                                        # both dips are still one email
+    assert "This week: Down 3 weeks running" in out.sent[0][2] and out.sent[0][2].count("This week:") == 1
+    assert "Down 3 weeks running" in out.html
+
+
+def test_an_old_scan_or_an_upward_one_is_not_mentioned_in_a_dip_alert():
+    user("a@x.com", {"RELIANCE.NS": 3.0, "TCS.NS": 3.0})
+    db.save_movers("2026-10-01", [result("RELIANCE.NS", "down", 3, 10.0)])              # seven weeks old
+    out = Outbox()
+    run_check(FakeProvider({"RELIANCE.NS": q("RELIANCE.NS", -4.0)}), out, IN_OPEN)
+    assert "This week:" not in out.sent[0][2]
+    db.save_movers(IN_OPEN.date().isoformat(), [result("TCS.NS", "up", 3, 10.0)])
+    out = Outbox()
+    run_check(FakeProvider({"TCS.NS": q("TCS.NS", -5.0, "2026-11-20")}), out, IN_OPEN + timedelta(hours=1))
+    assert len(out.sent) == 1 and "This week:" not in out.sent[0][2]
+
+
+def opted_in(email, subs):
+    u = user(email, subs)
+    db.set_brief_email(u["id"], True)
+    return u
+
+
+def test_one_weekly_email_per_opted_in_person_with_only_their_flagged_stocks_and_nothing_to_others():
+    opted_in("a@x.com", {"TCS.NS": 3.0, "RELIANCE.NS": 3.0, "HDFCBANK.NS": 3.0})
+    opted_in("b@x.com", {"HDFCBANK.NS": 3.0})                                          # follows nothing that was flagged
+    user("c@x.com", {"TCS.NS": 3.0})                                                   # not opted in
+    scan_saved()
+    db.save_brief("TCS.NS", "2026-11-28", True, 8, "TCS wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
+    out = Outbox()
+    assert movers.send_weekly_emails(out, "2026-11-28") == 1
+    to, subject, body, unsub = out.sent[0]
+    assert to == "a@x.com" and "moving up" in subject and "falling" in subject
+    assert body.index("MOVING UP") < body.index("FALLING") and "Tata Consultancy" in body and "Reliance Industries" in body
+    assert "Infosys" not in body and "TCS wins a large deal" in body and "Written by AI" not in body or "news is written by AI" in body
+    assert "not investment advice" in body and "/movers" in body and unsub
+    assert "Tata Consultancy" in out.html and "TCS wins a large deal" in out.html
+    assert movers.send_weekly_emails(out, "2026-11-28") == 0 and len(out.sent) == 1     # never twice for the same week
+    assert movers.send_weekly_emails(out, "2026-12-05") == 0                             # a week with nothing flagged for them sends nothing
+
+
+def test_a_failed_weekly_email_is_retried_next_run():
+    opted_in("a@x.com", {"TCS.NS": 3.0})
+    scan_saved()
+    bad = Outbox(ok=False)
+    assert movers.send_weekly_emails(bad, "2026-11-28") == 0
+    good_box = Outbox()
+    assert movers.send_weekly_emails(good_box, "2026-11-28") == 1
+
+
+def test_a_single_stock_week_has_a_plain_subject():
+    s, body, html = emails.weekly([{"name": "Infosys", "symbol": "INFY.NS", "kind": "up", "line": "Up 3 weeks running (+9.3%)",
+                                    "url": "https://x/movers", "headline": None, "points": []}], "28 Nov", "https://x/u")
+    assert s == "buyDips week: Infosys is moving" and "Infosys" in html
+
+
+# ---------------------------------------------------------------- the whole weekly run
+
+def test_the_weekly_run_scans_saves_researches_followed_stocks_and_emails(ai):
+    opted_in("a@x.com", {"TCS.NS": 3.0})
+    data = {s["symbol"]: series(0, 0, 0) for s in catalog.ITEMS if s["type"] == "stock"}
+    data["TCS.NS"] = series(4, 4, 4)
+    data["INFY.NS"] = series(-5, -5, -4)
+    out = Outbox()
+    res = movers.run_update(NewsProvider(["TCS wins order"]), out, SATURDAY, lambda b: {s: data[s] for s in b if s in data}, lambda s: None, send_emails=True)
+    assert res["day"] == "2026-11-28" and res["up"] == 1 and res["down"] == 1 and res["emails"] == 1
+    assert res["research"]["followed"] == 1 and res["research"]["others"] == 1 and len(ai) == 2
+    assert {r["symbol"] for r in db.movers_on("2026-11-28")} == {"TCS.NS", "INFY.NS"}
+    assert out.sent[0][0] == "a@x.com"
+
+
+def test_without_an_ai_key_the_scan_and_emails_still_work(monkeypatch):
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    opted_in("a@x.com", {"TCS.NS": 3.0})
+    data = {"TCS.NS": series(4, 4, 4)}
+    out = Outbox()
+    res = movers.run_update(NewsProvider(), out, SATURDAY, lambda b: {s: data.get(s, series(0, 0, 0)) for s in b}, lambda s: None, send_emails=True)
+    assert res["research"] == "no key" and res["emails"] == 1
+
+
+def test_the_weekly_workflow_runs_on_saturday_with_the_secrets_it_needs():
+    from pathlib import Path
+    text = (Path(__file__).parent.parent / ".github/workflows/movers.yml").read_text()
+    assert 'cron: "30 3 * * 6"' in text and 'cron: "30 22 * * 0-4"' in text and "python run_movers.py" in text and "ANTHROPIC_API_KEY" in text and "DATABASE_URL" in text
+    assert "group: buydips" in text                                                       # never overlaps the price checks
+
+
+# ---------------------------------------------------------------- where the free headlines come from
+
+def rss(*items):
+    from email.utils import format_datetime
+    from datetime import datetime, timezone
+    body = "".join(f"<item><title>{t}</title><pubDate>{format_datetime(datetime.fromtimestamp(w, timezone.utc))}</pubDate></item>" for t, w in items)
+    return f'<?xml version="1.0"?><rss><channel>{body}</channel></rss>'.encode()
+
+
+class Resp:
+    def __init__(self, status=200, content=b""):
+        self.status_code, self.content = status, content
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise RuntimeError(f"HTTP {self.status_code}")
+
+
+@pytest.fixture
+def web_news(monkeypatch):
+    import time as _t
+    from buydips.data import YahooProvider
+    monkeypatch.setattr(YahooProvider, "NEWS_GAP", 0)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    return YahooProvider(), _t.time()
+
+
+def test_headlines_come_from_google_news_filtered_to_this_company_and_this_week(web_news, monkeypatch):
+    p, now = web_news
+    feed = rss(("Reliance Industries posts record Q2 profit", now - 86400), ("Reliance, Adani Power among stocks with promoter changes", now - 2 * 86400),
+               ("Some other company wins order", now - 86400), ("Reliance Industries old story", now - 20 * 86400))
+    seen = []
+    monkeypatch.setattr("requests.get", lambda url, **kw: seen.append(url) or Resp(200, feed))
+    got = [t for t, _ in p.news("RELIANCE.NS")]
+    assert got == ["Reliance Industries posts record Q2 profit", "Reliance, Adani Power among stocks with promoter changes"]
+    assert "hl=en-IN" in seen[0] and "when%3A7d" in seen[0] and "Reliance%20Industries" in seen[0]
+    p.news("AAPL")
+    assert "hl=en-US" in seen[1]
+
+
+def test_a_short_ticker_must_be_in_capitals_to_count(web_news, monkeypatch):
+    p, now = web_news
+    monkeypatch.setattr("requests.get", lambda url, **kw: Resp(200, rss(("TCS named India's most valuable brand", now - 3600), ("Ties between two firms tcs say", now - 3600))))
+    assert [t for t, _ in p.news("TCS.NS")] == ["TCS named India's most valuable brand"]
+
+
+def test_a_rate_limited_request_is_retried_once_and_a_failure_falls_back_to_yahoo(web_news, monkeypatch):
+    p, now = web_news
+    replies = [Resp(429), Resp(200, rss(("Infosys wins order from client", now - 3600)))]
+    monkeypatch.setattr("requests.get", lambda url, **kw: replies.pop(0))
+    assert [t for t, _ in p.news("INFY.NS")] == ["Infosys wins order from client"] and replies == []
+    monkeypatch.setattr("requests.get", lambda url, **kw: Resp(429))
+    monkeypatch.setattr(type(p), "_yahoo_news", lambda self, name, base, days: [("From Yahoo", 0)])
+    assert p.news("INFY.NS") == [("From Yahoo", 0)]                                  # still 429 after the retry: use the fallback
+
+
+# ---------------------------------------------------------------- months: steady climbers and the furthest fallers
+
+def monthly(m1, m2, m3, base=100.0, vol=1_000_000.0, wiggle=0.0):
+    """Daily rows (trading days only) ending 2026-11-27: flat at `base`, then month-end closes after m3, m2 and m1 percent moves, each month 21 days."""
+    c3 = base
+    c2 = c3 * (1 + m3 / 100)
+    c1 = c2 * (1 + m2 / 100)
+    c0 = c1 * (1 + m1 / 100)
+    days = []
+    d = FRIDAY - timedelta(days=500)
+    while d <= FRIDAY:
+        if d.weekday() < 5:
+            days.append(d)
+        d += timedelta(days=1)
+    n = len(days)
+    rows = []
+    for i, d in enumerate(days):
+        back = n - 1 - i                                # trading days before the last one
+        close = c0 if back < 1 else c1 if back < 22 else c2 if back < 43 else c3
+        if back == 5 and wiggle:                        # a sharp dip a week ago, to test the "steady" rule
+            close *= (1 - wiggle / 100)
+        rows.append((d.isoformat(), close, vol))
+    return rows
+
+
+def month_kind(rows, today=SATURDAY):
+    m = movers.classify_months(rows, "India", today)
+    return (m["kind"], m["tier"]) if m else None
+
+
+@pytest.mark.parametrize("m1,m2,m3,expected", [
+    (6, 6, 6, ("up", 3)),                 # three steady months
+    (6, 6, -2, ("up", 2)),                # the third month broke the run
+    (25, 0, 0, ("up", 1)),                # one big month
+    (1, 1, 1, None),                      # too small
+    (-8, -8, -8, ("down", 3)),            # three months down
+    (-9, -8, 0, ("down", 2)),
+    (-25, 0, 0, ("down", 1)),
+    (-1, -1, -1, None),
+    (8, -8, 8, None),                     # up, down, up: not steady
+])
+def test_steady_climbers_and_the_furthest_fallers_over_one_two_and_three_months(m1, m2, m3, expected):
+    assert month_kind(monthly(m1, m2, m3)) == expected
+
+
+def test_a_climb_that_gave_back_a_lot_on_the_way_is_not_called_steady():
+    assert month_kind(monthly(6, 6, 6)) == ("up", 3)
+    assert month_kind(monthly(6, 6, 6, wiggle=20)) != ("up", 3)                           # a 20% drop inside the last month spoils "steady"
+
+
+def test_months_use_the_same_filters_for_thin_stale_and_short_histories():
+    assert month_kind(monthly(6, 6, 6, vol=100)) is None
+    assert month_kind(monthly(6, 6, 6), SATURDAY + timedelta(days=9)) is None
+    assert movers.classify_months(monthly(6, 6, 6)[-40:], "India", SATURDAY) is None
+    m = movers.classify_months(monthly(-15, -15, -15), "India", SATURDAY)
+    assert m["severe"] and m["span"] == "months" and movers.title(m) == "Down 3 months running"
+    assert movers.describe(m).endswith("a steep fall") and len(m["spark"]) == 14 and all(isinstance(x, float) for x in m["spark"])
+
+
+def test_titles_are_plain_words():
+    base = {"span": "weeks", "kind": "up", "tier": 3}
+    assert movers.title(base) == "Up 3 weeks running" and movers.title({**base, "tier": 1}) == "Up sharply this week"
+    assert movers.title({**base, "kind": "down", "span": "months", "tier": 2}) == "Down 2 months running"
+    assert movers.title({**base, "span": "months", "tier": 1}) == "Up sharply this month"
+
+
+def test_a_scan_keeps_a_stock_in_both_lists_and_stores_its_little_chart():
+    rows = series(4, 4, 4)
+    results, stats = movers.scan(["TCS.NS"], SATURDAY, lambda b: {"TCS.NS": rows}, lambda s: None)
+    assert {(r["span"], r["tier"]) for r in results} >= {("weeks", 3)} and all(len(r["spark"]) == 14 for r in results)
+    db.save_movers("2026-11-28", results)
+    saved = db.mover_for("TCS.NS", "2026-11-28", "weeks")
+    assert saved["spark"] == results[0]["spark"] and saved["span"] == "weeks"
+    assert db.mover_for("TCS.NS", "2026-11-28", "months") is None or db.mover_for("TCS.NS", "2026-11-28", "months")["span"] == "months"
+
+
+def test_the_weekly_ai_step_ignores_the_month_lists(ai):
+    rows = [{**result("RELIANCE.NS"), "span": "weeks"}, {**result("TCS.NS"), "span": "months"}]
+    out = movers.research_update(NewsProvider(["Company wins order"]), rows, {"RELIANCE.NS", "TCS.NS"}, "2026-11-28")
+    assert out["followed"] == 1 and db.get_brief("TCS.NS", "2026-11-28") is None
+
+
+# ---------------------------------------------------------------- the page: simple, plain words, sharing
+
+def month_and_week_rows():
+    spark = [100 + i for i in range(14)]
+    return [{**result("TCS.NS", score=5.0), "spark": spark},
+            {**result("INFY.NS", score=20.0), "spark": spark},
+            {**result("RELIANCE.NS", "down", 2, 11.0), "spark": spark[::-1]},
+            {**result("HDFCBANK.NS", "up", 3, 9.0), "span": "months", "spark": spark},
+            {**result("WIPRO.NS", "down", 3, 9.0), "span": "months", "spark": spark[::-1]}]
+
+
+def test_the_weeks_and_months_views_are_one_click_apart_and_keep_each_stocks_place(client):
+    sign_in(client)
+    db.save_movers("2026-11-28", month_and_week_rows())
+    weeks_up = client.get("/movers").get_data(as_text=True)
+    months_up = client.get("/movers?span=months").get_data(as_text=True)
+    months_down = client.get("/movers?span=months&dir=down").get_data(as_text=True)
+    assert "Infosys" in weeks_up and "HDFC Bank" not in weeks_up and "HDFC Bank" in months_up and "Infosys" not in months_up
+    assert "Wipro" in months_down and "Up 3 months running" in months_up and "Down 3 months running" in months_down
+    assert "climbed steadily for months" in months_up and "fallen furthest over the last few months" in months_down
+    for html, span, other in ((weeks_up, "weeks", "up"), (months_up, "months", "up"), (months_down, "months", "down")):
+        assert f'href="/movers?dir=up&amp;span={span}"' in html and f'href="/movers?dir=down&amp;span={span}"' in html     # rising / falling
+        assert f'href="/movers?dir={other}&amp;span=weeks"' in html and f'href="/movers?dir={other}&amp;span=months"' in html   # weeks / months
+
+
+def test_no_technical_words_on_the_page_or_in_the_email_wording(client):
+    sign_in(client)
+    db.save_movers("2026-11-28", month_and_week_rows())
+    for path in ("/movers", "/movers?dir=down", "/movers?span=months", "/m/2026-11-28/weeks/INFY.NS"):
+        text = re.sub(r"<(script|style|svg)[^>]*>.*?</\1>", " ", client.get(path).get_data(as_text=True), flags=re.S)
+        text = re.sub(r"<[^>]+>", " ", text).lower()
+        for word in ("scan", "tier", "arithmetic", "material", "thinly", "kind="):
+            assert word not in text, (path, word)
+    body = emails.weekly([{"name": "Infosys", "symbol": "INFY.NS", "kind": "up", "line": "Up 3 weeks running (+9.3%)", "url": "u", "headline": None, "points": []}], "28 Nov", "x")
+    assert "scan" not in (body[1] + body[2]).lower()
+
+
+def test_a_card_has_its_chart_its_weekly_figures_and_share_and_why_in_the_footer(client, monkeypatch):
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    sign_in(client)
+    db.save_movers("2026-11-28", month_and_week_rows())
+    html = client.get("/movers").get_data(as_text=True)
+    card = html.split('id="s-INFY-NS"')[1].split('class="mv-card')[0]
+    assert 'class="mv-spark"' in card and "Last 3 months" in card and "+3.0%" in card
+    foot = card.split('class="mv-foot"')[1]
+    assert 'data-share' in foot and 'data-why="INFY.NS"' in foot and 'data-span="weeks"' in foot
+    assert foot.index("data-share") < foot.index("data-why")                                  # share, then the explain button at the far right
+    assert 'data-url="http' in foot and "/m/2026-11-28/weeks/INFY.NS" in foot
+
+
+def test_a_rise_that_is_still_far_below_the_high_says_so_plainly(client):
+    sign_in(client)
+    db.save_movers("2026-11-28", [{**result("INFY.NS"), "dd52": -46.0, "spark": [1] * 14}, {**result("TCS.NS"), "dd52": -3.0, "spark": [1] * 14}])
+    html = client.get("/movers").get_data(as_text=True)
+    assert "Still 46% below its 52-week high" in html and "3% below its 52-week high" not in html
+
+
+def test_the_summary_at_the_top_counts_your_stocks_and_links_to_each_side(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "RELIANCE.NS": 3.0, "HDFCBANK.NS": 3.0})
+    db.save_movers("2026-11-28", month_and_week_rows())
+    html = client.get("/movers").get_data(as_text=True)
+    assert "2 of your 3 stocks moved a lot this week" in html and '<b>1</b> rising' in html and '<b>1</b> falling' in html
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "RELIANCE.NS": 3.0})
+    assert "All 2 of your stocks moved a lot this week" in client.get("/movers").get_data(as_text=True)
+    db.set_subscriptions(uid, {"HDFCBANK.NS": 3.0})
+    assert "A quiet week for your 1 stock" in client.get("/movers").get_data(as_text=True)
+    db.set_subscriptions(uid, {})
+    assert "Follow a few stocks" in client.get("/movers").get_data(as_text=True)
+
+
+def test_news_on_your_stocks_shows_saved_news_for_what_you_follow_without_running_any_ai(client, ai):
+    from datetime import datetime, timezone
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    today = datetime.now(timezone.utc).date().isoformat()
+    db.save_movers("2026-11-28", month_and_week_rows())
+    body = {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []}
+    db.save_brief("TCS.NS", today, True, 9, "TCS wins a very large deal", body)
+    db.save_brief("INFY.NS", today, True, 9, "Infosys wins a deal", body)                    # not followed: not in this person's news
+    html = client.get("/movers").get_data(as_text=True)
+    assert "News on your stocks" in html and "TCS wins a very large deal" in html and "Infosys wins a deal" not in html.split("News on your stocks")[1].split("mv-bar")[0]
+    assert "economictimes.com" in html and ai == []
+    db.set_subscriptions(uid, {"HDFCBANK.NS": 3.0})
+    assert "No important news on your stocks in the last 7 days" in client.get("/movers").get_data(as_text=True)
+
+
+# ---------------------------------------------------------------- sharing
+
+def test_every_flagged_stock_has_a_public_page_and_share_images(client):
+    db.save_movers("2026-11-28", month_and_week_rows())
+    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
+    page = client.get("/m/2026-11-28/weeks/INFY.NS")                                           # no sign-in needed to open a shared link
+    html = page.get_data(as_text=True)
+    assert page.status_code == 200 and "Infosys" in html and "Up 3 weeks running" in html and "Infosys wins a large deal" in html
+    assert 'name="robots" content="noindex"' in html and "og:image" in html and "/m/2026-11-28/weeks/INFY.NS/link.png" in html
+    assert "not investment advice" in html and "Try buyDips" in html
+    assert client.get("/m/2026-11-28/months/HDFCBANK.NS").status_code == 200
+    for kind in ("story", "link", "chart"):
+        img = client.get(f"/m/2026-11-28/weeks/INFY.NS/{kind}.png")
+        assert img.status_code == 200 and img.mimetype == "image/png" and img.data[:4] == b"\x89PNG", kind
+    dl = client.get("/m/2026-11-28/weeks/INFY.NS/story.png?download=1")
+    assert "attachment" in dl.headers["Content-Disposition"] and "infy" in dl.headers["Content-Disposition"]
+
+
+def test_public_pages_reveal_nothing_about_people_and_refuse_anything_not_on_the_list(client):
+    db.save_movers("2026-11-28", month_and_week_rows())
+    user("secret@x.com", {"INFY.NS": 3.0})
+    assert "secret@x.com" not in client.get("/m/2026-11-28/weeks/INFY.NS").get_data(as_text=True)
+    assert "Yours" not in client.get("/m/2026-11-28/weeks/INFY.NS").get_data(as_text=True)
+    for bad in ("/m/2026-11-28/weeks/ZZZZ", "/m/2026-11-28/weeks/AAPL", "/m/2026-11-28/years/INFY.NS", "/m/not-a-date/weeks/INFY.NS",
+                "/m/2026-11-21/weeks/INFY.NS", "/m/2026-11-28/months/INFY.NS", "/m/2026-11-28/weeks/INFY.NS/gif.png"):
+        assert client.get(bad).status_code == 404, bad
+
+
+def test_the_share_button_on_a_list_shares_the_link_not_the_wrong_picture():
+    from pathlib import Path
+    js = (Path(__file__).parent.parent / "buydips/static/site.js").read_text()
+    assert '[data-share]:not([data-noimage])' in js and "b === btn && file" in js
+
+
+# ---------------------------------------------------------------- always fresh for the person's own stocks, and AI kept small
+
+def seed_prices(symbol, *moves):
+    """Store a year of closes for `symbol` ending on the latest trading day, as the price refresh would."""
+    import json as _json
+    from buydips import performance
+    rows = series(*moves)
+    db.save_perf({symbol: performance.snapshot([(d, c, v) for d, c, v in rows])})
+
+
+def test_opening_the_page_works_out_the_persons_own_stocks_from_current_prices(client, monkeypatch):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    seed_prices("TCS.NS", 4, 4, 4)
+    db.save_movers("2026-11-21", [result("INFY.NS", score=20.0)])                         # an old daily list: nothing about TCS in it
+    html = client.get("/movers").get_data(as_text=True)
+    assert "Tata Consultancy" in html.split("Everything else")[0] and "Up 3 weeks running" in html
+    assert "Prices as of" in html and "1 rising" not in html and "<b>1</b> rising" in html
+    assert db.mover_for("TCS.NS", "2026-11-21", "weeks") is not None                      # so their share link works too
+
+
+def test_stale_prices_are_refetched_when_the_page_opens_and_a_failure_does_not_break_it(client, monkeypatch):
+    from buydips.data import YahooProvider
+    calls = []
+    def hist(self, symbols, *a, **k):
+        calls.append(list(symbols))
+        return {s: series(4, 4, 4) for s in symbols}
+    monkeypatch.setattr(YahooProvider, "history", hist)
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    assert "Tata Consultancy" in client.get("/movers").get_data(as_text=True) and calls == [["TCS.NS"]]
+    client.get("/movers")
+    assert len(calls) == 1                                                                 # fresh enough: not fetched again
+    monkeypatch.setattr(YahooProvider, "history", lambda self, s, *a, **k: (_ for _ in ()).throw(RuntimeError("yahoo down")))
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "INFY.NS": 3.0})
+    assert client.get("/movers").status_code == 200
+
+
+def test_saving_a_first_watchlist_lands_on_movers_with_a_welcome(client):
+    sign_in(client)
+    token = csrf(client, "/watchlist")
+    r = client.post("/watchlist", data={"csrf": token, "sym": ["TCS.NS"], "th_TCS.NS": "3"})
+    assert r.status_code == 302 and "/movers?welcome=1" in r.headers["Location"]
+    assert "You're all set" in client.get("/movers?welcome=1").get_data(as_text=True)
+    token = csrf(client, "/watchlist")
+    r = client.post("/watchlist", data={"csrf": token, "sym": ["TCS.NS", "INFY.NS"], "th_TCS.NS": "3", "th_INFY.NS": "3"})
+    assert "/watchlist?saved=1" in r.headers["Location"]                                   # later edits stay on the watchlist
+
+
+def test_a_stock_explained_this_week_is_not_sent_to_ai_again(ai):
+    db.save_brief("TCS.NS", "2026-11-25", True, 8, "TCS wins a deal", {"points": [], "signals": []})
+    out = movers.research_update(NewsProvider(["Company wins order"]), [result("TCS.NS")], {"TCS.NS"}, "2026-11-28")
+    assert ai == []                                              # answered three days ago: reused
+    out = movers.research_update(NewsProvider(["Company wins order"]), [result("TCS.NS")], {"TCS.NS"}, "2026-12-08")
+    assert len(ai) == 1                                                                    # answered long ago: asked again
+
+
+def test_the_ai_allowances_are_small():
+    assert config.MOVERS_AI_FOLLOWED_MAX <= 15 and config.MOVERS_AI_OTHERS_PER_KIND <= 5
+    assert config.WHY_PER_USER_DAILY <= 3 and config.BRIEF_MAX_PER_DAY <= 10
+
+
+def test_every_card_explains_itself_in_plain_sentences():
+    up = movers.story({"kind": "up", "span": "weeks", "tier": 3, "w1": 4.0, "w2": 4.0, "w3": 4.0, "move": 12.5, "price": 1500.0, "dd52": -35.0, "extended": False}, "₹")
+    text = " ".join(up)
+    assert "Rose 3 weeks in a row" in text and "12.5% in all" in text and "bounce back" in text and "still 35% below its highest price of the past year" in text
+    down = " ".join(movers.story({"kind": "down", "span": "months", "tier": 1, "w1": -22.0, "w2": 0, "w3": 0, "move": -22.0, "price": 80.0, "dd52": -50.0, "extended": False}, "$"))
+    assert "Fell 22.0% in just the last month" in down and "50% below its highest price" in down and "bounce" not in down

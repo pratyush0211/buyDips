@@ -1,0 +1,2 @@
+{% from "_mover_ai.html" import ai %}
+{% if state == "msg" %}<p class="mv-quiet">{{ text }}</p>{% else %}{{ ai(state, b, sym) }}{% endif %}

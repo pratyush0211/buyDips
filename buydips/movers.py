@@ -1,0 +1,472 @@
+"""The weekly scan: every stock on the NSE, BSE and Nasdaq-100, looked at once a week with no AI at all.
+
+Early movers are stocks that have risen week after week; early dips are stocks that have fallen hard. Both come from
+plain arithmetic on weekly closes. AI is the last and rarest step, and each use of it has to earn its place:
+
+  1. The scan itself is free: prices only.
+  2. A free news check (Yahoo's headlines, matched against words like results, order, downgrade, SEBI) decides whether
+     there is anything to explain. No material headline means no AI, and that answer is saved so nobody pays to ask again.
+  3. Stocks people follow get their explanation automatically, every week. Everything else gets it for only the few
+     biggest movers and the few biggest fallers, or when someone presses "Why?" (with a per-person daily limit).
+  4. Every explanation is saved per stock per week and shared by everyone, so a stock is never researched twice.
+
+The wording stays factual ("up 3 weeks in a row"). Nothing here is advice."""
+
+import json
+import logging
+import re
+import statistics
+import time
+from datetime import date, datetime, timedelta, timezone
+from typing import Dict, Iterable, List, Optional, Set, Tuple
+
+from . import briefs, catalog, config, db, emails, links
+
+log = logging.getLogger("buyDips.movers")
+
+# ---------------------------------------------------------------- the rules (all in one place, easy to tune)
+
+UP_WEEK = 1.0            # a week counts as "up" at +1% or more, as "down" at -1% or less
+UP3_TOTAL = 6.0          # up three weeks running and at least this much in all
+UP2_TOTAL = 5.0          # up two weeks running and at least this much in all
+UP1_WEEK = 10.0          # one big week on its own
+DOWN3_TOTAL = -12.0
+DOWN2_TOTAL = -9.0
+DOWN1_WEEK = -10.0
+# Over months (21 trading days each): steady climbers and the furthest fallers.
+MUP_MONTH = 3.0          # a month counts as "up" at +3% or more, as "down" at -3% or less
+MUP3_TOTAL, MUP2_TOTAL, MUP1_MONTH = 15.0, 10.0, 20.0
+MUP_MAX_DIP = -12.0      # a "steady" climb never gave back more than this from a peak on the way
+MDOWN3_TOTAL, MDOWN2_TOTAL, MDOWN1_MONTH = -20.0, -15.0, -20.0
+REBOUND_BELOW = -20.0     # a rise that is still this far below the year's high is called a bounce back
+SEVERE_3W = -20.0        # "severely fallen": this far down in three weeks...
+SEVERE_52W = -40.0       # ...or this far below the 52-week high
+EXTENDED_PCT = 30.0      # already this far above its 50-day average: still listed, but ranked lower and labelled
+MIN_TURNOVER = {"India": 5_000_000.0, "US": 1_000_000.0}   # median daily value traded (rupees / dollars): thinly traded stocks are skipped
+MIN_PRICE = {"India": 5.0, "US": 1.0}
+MIN_DAYS = 60            # trading days of history needed
+FRESH_DAYS = 6           # the last price must be this recent
+MIN_COVERAGE = 0.85      # a scan that loaded fewer symbols than this is thrown away, not saved
+
+NEWS_WORDS = re.compile(
+    r"\b(results?|profit|loss|earnings|revenue|quarter\w*|q[1-4]|order|orders|contract|wins?|bags?|acqui\w+|merger|demerger|"
+    r"stake|downgrad\w+|upgrad\w+|target price|brokerage|rating|sebi|ban|probe|fraud|default\w*|bankrupt\w*|insolvency|"
+    r"policy|tariff|government|govt|approval|approves?|usfda|fda|dividend|buyback|split|bonus|guidance|recall|lawsuit|"
+    r"raid|resigns?|ceo|block deal|promoter|ipo|rights issue|penalty|fine|plant|capacity|export|nclt)\b", re.I)
+
+
+# ---------------------------------------------------------------- the arithmetic
+
+def _spark(closes: List[float]) -> List[float]:
+    """Up to 14 closes, five trading days apart, oldest first, ending on the latest: the little chart on a card."""
+    n = len(closes)
+    return [round(closes[-1 - 5 * k], 4) for k in range(min(13, (n - 1) // 5), -1, -1)]
+
+
+def _pct(a: float, b: float) -> float:
+    return (a / b - 1.0) * 100.0
+
+
+def classify(rows: List[Tuple[str, float, Optional[float]]], market: str, today: date, check_liquidity: bool = True) -> Optional[dict]:
+    """The result for one stock over the last 1, 2 and 3 weeks (five trading days each, counted back from the latest
+    close), or None if it is not an early mover or early dip (or not usable). `rows` is [(YYYY-MM-DD, adjusted close,
+    volume or None)], oldest first. Stocks people follow skip the liquidity check: they asked to see them."""
+    if len(rows) < MIN_DAYS or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS:
+        return None
+    price = rows[-1][1]
+    if price < MIN_PRICE.get(market, 1.0) and check_liquidity:
+        return None
+    if check_liquidity:
+        recent = [(c * v) for _, c, v in rows[-20:] if v]
+        if len(recent) < 10 or statistics.median(recent) < MIN_TURNOVER.get(market, 1_000_000.0):
+            return None                                # too thinly traded for a weekly move to mean much
+    closes = [x[1] for x in rows]
+    c = [closes[-1], closes[-6], closes[-11], closes[-16]]       # now, one, two and three weeks ago
+    if min(c) <= 0:
+        return None
+    w = [_pct(c[i], c[i + 1]) for i in range(3)]       # w[0] latest week's move, w[1] the week before, w[2] before that
+    high52 = max(closes[-252:])
+    dd52 = _pct(price, high52)
+    avg50 = sum(closes[-50:]) / len(closes[-50:])
+    over50 = _pct(price, avg50)
+
+    def streak(test) -> int:
+        n = 0
+        for x in w:
+            if not test(x):
+                break
+            n += 1
+        return n
+
+    up, down = streak(lambda x: x >= UP_WEEK), streak(lambda x: x <= -UP_WEEK)
+    kind = tier = None
+    span = lambda n: _pct(c[0], c[n])                  # the move over the latest n weeks
+    if up >= 3 and span(3) >= UP3_TOTAL:
+        kind, tier = "up", 3
+    elif up == 2 and span(2) >= UP2_TOTAL:
+        kind, tier = "up", 2
+    elif w[0] >= UP1_WEEK:
+        kind, tier = "up", 1
+    elif down >= 3 and span(3) <= DOWN3_TOTAL:
+        kind, tier = "down", 3
+    elif down == 2 and span(2) <= DOWN2_TOTAL:
+        kind, tier = "down", 2
+    elif w[0] <= DOWN1_WEEK:
+        kind, tier = "down", 1
+    if kind is None:
+        return None
+    move = span(tier)
+    extended = kind == "up" and over50 >= EXTENDED_PCT
+    severe = kind == "down" and (span(3) <= SEVERE_3W or dd52 <= SEVERE_52W)
+    score = abs(move) * (1 + 0.25 * (tier - 1)) * (0.7 if extended else 1.0) * (1.25 if severe else 1.0)
+    return {"span": "weeks", "kind": kind, "tier": tier, "w1": round(w[0], 2), "w2": round(w[1], 2), "w3": round(w[2], 2),
+            "move": round(move, 2), "dd52": round(dd52, 2), "extended": extended, "severe": severe,
+            "score": round(score, 2), "price": round(price, 4), "spark": _spark(closes)}
+
+
+def _usable(rows, market: str, today: date, need: int) -> bool:
+    if len(rows) < need or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS or rows[-1][1] < MIN_PRICE.get(market, 1.0):
+        return False
+    recent = [(c * v) for _, c, v in rows[-20:] if v]
+    return len(recent) >= 10 and statistics.median(recent) >= MIN_TURNOVER.get(market, 1_000_000.0)
+
+
+def _worst_dip(values: List[float]) -> float:
+    """The deepest fall from a running peak, in percent (zero or negative)."""
+    peak, worst = values[0], 0.0
+    for v in values:
+        peak = max(peak, v)
+        worst = min(worst, _pct(v, peak))
+    return worst
+
+
+def classify_months(rows: List[Tuple[str, float, Optional[float]]], market: str, today: date, check_liquidity: bool = True) -> Optional[dict]:
+    """Steady climbers and the furthest fallers over 1 to 3 months, or None. A climb only counts as steady when every
+    month rose and it never gave back much on the way."""
+    if check_liquidity and not _usable(rows, market, today, 70):
+        return None
+    if len(rows) < 70 or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS:
+        return None
+    closes = [x[1] for x in rows]
+    c = [closes[-1], closes[-22], closes[-43], closes[-64]]
+    if min(c) <= 0:
+        return None
+    m = [_pct(c[i], c[i + 1]) for i in range(3)]           # latest month first
+    dip = [_worst_dip(closes[-22:]), _worst_dip(closes[-43:]), _worst_dip(closes[-64:])]
+    up = next((n for n, x in enumerate(m) if x < MUP_MONTH), 3)
+    down = next((n for n, x in enumerate(m) if x > -MUP_MONTH), 3)
+    span = lambda n: _pct(c[0], c[n])
+    kind = tier = None
+    if up >= 3 and span(3) >= MUP3_TOTAL and dip[2] >= MUP_MAX_DIP:
+        kind, tier = "up", 3
+    elif up == 2 and span(2) >= MUP2_TOTAL and dip[1] >= MUP_MAX_DIP:
+        kind, tier = "up", 2
+    elif m[0] >= MUP1_MONTH:
+        kind, tier = "up", 1
+    elif down >= 3 and span(3) <= MDOWN3_TOTAL:
+        kind, tier = "down", 3
+    elif down == 2 and span(2) <= MDOWN2_TOTAL:
+        kind, tier = "down", 2
+    elif m[0] <= MDOWN1_MONTH:
+        kind, tier = "down", 1
+    if kind is None:
+        return None
+    move = span(tier)
+    severe = kind == "down" and span(3) <= -35.0
+    score = abs(move) * (1 + 0.25 * (tier - 1)) * (1.25 if severe else 1.0)
+    return {"span": "months", "kind": kind, "tier": tier, "w1": round(m[0], 2), "w2": round(m[1], 2), "w3": round(m[2], 2),
+            "move": round(move, 2), "dd52": round(_pct(closes[-1], max(closes[-252:])), 2), "extended": False, "severe": severe,
+            "score": round(score, 2), "price": round(closes[-1], 4), "spark": _spark(closes)}
+
+
+def unit(m: dict) -> str:
+    return "month" if m.get("span") == "months" else "week"
+
+
+def title(m: dict) -> str:
+    """The plain-words heading for a result: "Up 3 weeks running", "Down sharply this week"."""
+    u = unit(m)
+    word = "Up" if m["kind"] == "up" else "Down"
+    if m["tier"] == 1:
+        return f"{word} sharply this {u}"
+    return f"{word} {m['tier']} {u}s running"
+
+
+def describe(m: dict) -> str:
+    """One factual line for a result."""
+    line = f"{title(m)} ({m['move']:+.1f}%)"
+    if m.get("severe"):
+        line += f", {abs(m['dd52']):.0f}% below its 52-week high" if m.get("span") != "months" else ", a steep fall"
+    if m.get("extended"):
+        line += ", already well above its recent average"
+    return line
+
+
+# ---------------------------------------------------------------- fetching
+
+def _download(symbols: List[str]) -> Dict[str, list]:
+    import yfinance as yf
+
+    df = yf.download(symbols, period="1y", interval="1d", group_by="ticker", threads=True, progress=False, auto_adjust=True)
+    out = {}
+    for s in symbols:
+        try:
+            frame = df[s] if len(symbols) > 1 else df
+            close, vol = frame["Close"], frame["Volume"]
+            rows = [(i.date().isoformat(), float(c), float(v) if v == v and v > 0 else None)
+                    for i, c, v in zip(close.index, close.values, vol.values) if c == c]
+            if rows:
+                out[s] = rows
+        except Exception:  # noqa: BLE001
+            pass
+    return out
+
+
+def fetch_all(symbols: List[str], download=_download, sleep=time.sleep) -> Dict[str, list]:
+    """Daily history for every symbol. What a throttled batch missed is asked for again, smaller and slower."""
+    got: Dict[str, list] = {}
+    for size, pause in ((50, 0), (20, 5), (5, 15)):
+        todo = [s for s in symbols if s not in got]
+        if not todo:
+            break
+        if pause:
+            sleep(pause)
+        for k in range(0, len(todo), size):
+            got.update(download(todo[k:k + size]))
+    return got
+
+
+def scan(symbols: Optional[List[str]] = None, today: Optional[date] = None, download=_download, sleep=time.sleep) -> Tuple[List[dict], dict]:
+    """(results, stats) for the whole catalog. Raises if too few symbols loaded, so a Yahoo outage never replaces
+    last week's good scan with a partial one."""
+    today = today or datetime.now(timezone.utc).date()
+    symbols = symbols or [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock"]
+    history = fetch_all(symbols, download, sleep)
+    if len(history) < MIN_COVERAGE * len(symbols):
+        raise RuntimeError(f"only {len(history)} of {len(symbols)} symbols loaded; not saving a partial scan")
+    results = []
+    for s, rows in history.items():
+        market = catalog.BY_SYMBOL[s]["group"]
+        for m in (classify(rows, market, today), classify_months(rows, market, today)):
+            if m:
+                results.append({"symbol": s, "as_of": rows[-1][0], **m})
+    weeks = [r for r in results if r["span"] == "weeks"]
+    months = [r for r in results if r["span"] == "months"]
+    stats = {"symbols": len(symbols), "loaded": len(history), "up": sum(r["kind"] == "up" for r in weeks),
+             "down": sum(r["kind"] == "down" for r in weeks), "months_up": sum(r["kind"] == "up" for r in months),
+             "months_down": sum(r["kind"] == "down" for r in months)}
+    return results, stats
+
+
+# ---------------------------------------------------------------- the free news check
+
+def news_hits(titles: Iterable[str]) -> List[str]:
+    return [t for t in titles if t and NEWS_WORDS.search(t)]
+
+
+def has_news(provider, sym: str, m: dict) -> Tuple[bool, List[str]]:
+    """(is there anything for AI to explain, the headlines that matched). A huge unexplained move passes on its own."""
+    titles = []
+    try:
+        titles = [t for t, _ in provider.news(sym, days=7)] if hasattr(provider, "news") else []
+    except Exception as exc:  # noqa: BLE001
+        log.info("news check failed for %s: %s", sym, exc)
+    hits = news_hits(titles)
+    if hits:
+        return True, hits[:4]
+    return (m.get("severe") or abs(m["move"]) >= config.MOVERS_BIG_MOVE_PCT), []
+
+
+def facts(sym: str, m: dict, headlines: List[str]) -> str:
+    item = catalog.BY_SYMBOL[sym]
+    lines = [f"{item['name']} ({sym})", "This week: " + describe(m),
+             f"Weekly moves, latest first: {m['w1']:+.1f}%, {m['w2']:+.1f}%, {m['w3']:+.1f}%; {m['dd52']:+.1f}% vs 52-week high",
+             "Explain, with sources, what was reported about this company in the last 7 days."]
+    if headlines:
+        lines.append("Headlines seen: " + " | ".join(h[:110] for h in headlines))
+    return "\n".join(lines)
+
+
+WEEKLY_SYSTEM = briefs.SYSTEM.replace("nothing new in the last 3 days", "nothing new in the last 7 days")
+
+
+# ---------------------------------------------------------------- explaining a move (the only place AI runs)
+
+def since(day: str) -> str:
+    """The oldest day whose saved answer still counts as current: an answer is reused for a few days, so one stock is
+    researched about once a week however often the list is refreshed."""
+    return (date.fromisoformat(day) - timedelta(days=config.MOVERS_ANSWER_DAYS)).isoformat()
+
+
+def explain(provider, sym: str, m: dict, day: str, force: bool = False) -> dict:
+    """Make sure `sym` has this week's saved answer, and return it: {"state": "ready"|"nothing"|"failed", "brief": ...}.
+    Free when the answer is already saved or the news check finds nothing."""
+    saved = db.recent_brief(sym, since(day))
+    if saved and not force:
+        return {"state": "ready" if saved["worthy"] else "nothing", "brief": saved}
+    passed, headlines = has_news(provider, sym, m)
+    if not passed:
+        db.save_brief(sym, day, False, 0, None, {"checked": "no_news"})
+        return {"state": "nothing", "brief": db.get_brief(sym, day)}
+    f = facts(sym, m, headlines)
+    got = briefs.ask(f, WEEKLY_SYSTEM)
+    if got is None:
+        return {"state": "failed", "brief": None}            # nothing saved: the next try is allowed
+    raw = briefs.parse(got[0])
+    brief = briefs.validate(raw, got[1], got[2], f, None, catalog.BY_SYMBOL[sym]["name"]) if raw else None
+    worthy = bool(brief and brief["material"] >= config.BRIEF_MIN_MATERIAL)
+    body = {"points": brief["points"], "targets": brief["targets"], "consensus": None, "signals": [{"s": 2, "text": describe(m)}]} if worthy else {"checked": "ai"}
+    db.save_brief(sym, day, worthy, brief["material"] if brief else 0, brief["headline"] if worthy else None, body)
+    return {"state": "ready" if worthy else "nothing", "brief": db.get_brief(sym, day)}
+
+
+def research_update(provider, results: List[dict], followed: Set[str], day: str, budget_seconds: Optional[int] = None) -> dict:
+    """The automatic AI step after each daily update: flagged stocks somebody follows (a few), plus the very biggest movers
+    and fallers nobody does. A stock explained in the last few days is not asked about again, and nothing is asked unless
+    the free headline check finds something. Stops at the time budget or after repeated failures."""
+    budget_seconds = budget_seconds or config.MOVERS_TIME_BUDGET_SECONDS
+    results = [r for r in results if r.get("span", "weeks") == "weeks"]
+    mine = sorted((r for r in results if r["symbol"] in followed), key=lambda r: -r["score"])[:config.MOVERS_AI_FOLLOWED_MAX]
+    others = [r for r in results if r["symbol"] not in followed]
+    top = [r for kind in ("up", "down") for r in sorted((o for o in others if o["kind"] == kind), key=lambda r: -r["score"])[:config.MOVERS_AI_OTHERS_PER_KIND]]
+    out = {"asked": 0, "ready": 0, "nothing": 0, "failed": 0, "followed": len(mine), "others": len(top)}
+    briefs.USAGE.update(tokens_in=0, tokens_out=0, searches=0)
+    started, failures = time.monotonic(), 0
+    for r in mine + top:
+        if time.monotonic() - started > budget_seconds:
+            log.info("weekly research paused at its time budget")
+            break
+        before = db.recent_brief(r["symbol"], since(day))
+        res = explain(provider, r["symbol"], r, day)
+        if res["state"] == "failed":
+            out["failed"] += 1
+            failures += 1
+            if failures >= config.BRIEF_MAX_FAILURES:
+                log.warning("stopping the weekly research after %d failed requests in a row", failures)
+                break
+            continue
+        failures = 0
+        if not before:
+            out["asked"] += 1
+        out[res["state"]] += 1
+    out.update(briefs.USAGE)
+    return out
+
+
+# ---------------------------------------------------------------- the weekly email and the whole weekly run
+
+def url(sym: str, day: str) -> str:
+    """Where a person lands for one stock: its saved explanation if there is one, otherwise the dashboard."""
+    saved = db.get_brief(sym, day)
+    return briefs.url(sym, day) if saved and saved["worthy"] else f"{config.BASE_URL}/movers"
+
+
+def send_weekly_emails(send, day: str) -> int:
+    """One email per opted-in person who follows at least one flagged stock. Their own stocks only, movers and dips
+    together, with the saved explanation where there is one. Nothing is sent to anyone with nothing to report."""
+    people = db.users_for_movers_email(day)
+    if not people:
+        return 0
+    flagged = {m["symbol"]: m for m in db.movers_on(day, "weeks")}
+    sent = 0
+    for u in people:
+        mine = [flagged[s] for s in db.followed_symbols(u["user_id"]) if s in flagged]
+        if not mine:
+            continue
+        saved = {s: db.get_brief(s, day) for s in (m["symbol"] for m in mine)}
+        rows = []
+        for m in sorted(mine, key=lambda m: (m["kind"] != "up", -m["score"])):
+            b = saved[m["symbol"]]
+            good = b if b and b["worthy"] else None
+            rows.append({"name": catalog.name_of(m["symbol"]), "symbol": m["symbol"], "kind": m["kind"], "line": describe(m),
+                         "url": url(m["symbol"], day), "headline": good["headline"] if good else None,
+                         "points": (good["body"] or {}).get("points", []) if good else []})
+        unsub = links.unsubscribe_url(u["user_id"])
+        subject, body, html = emails.weekly(rows, datetime.fromisoformat(day).strftime("%d %b"), unsub)
+        if send(u["email"], subject, body, unsubscribe_url=unsub, html=html):
+            db.mark_movers_sent(u["user_id"], day)
+            sent += 1
+        else:
+            log.error("Weekly email to user %s failed", u["user_id"])
+    return sent
+
+
+def run_update(provider, send, today: Optional[date] = None, download=_download, sleep=time.sleep, send_emails: bool = False) -> dict:
+    """The daily update: look at every stock, save the result, explain what earns an explanation, and (on the weekly
+    day) send the weekly emails."""
+    today = today or datetime.now(timezone.utc).date()
+    day = today.isoformat()
+    results, stats = scan(today=today, download=download, sleep=sleep)
+    db.save_movers(day, results)
+    out = dict(stats, day=day)
+    if config.ANTHROPIC_API_KEY:
+        out["research"] = research_update(provider, results, db.followed_symbols(), day)
+    else:
+        out["research"] = "no key"
+    out["emails"] = send_weekly_emails(send, day) if send_emails else "not today"
+    return out
+
+
+# ---------------------------------------------------------------- the person's own stocks, always up to date
+
+def rows_from_series(series_json: Optional[str]) -> List[Tuple[str, float, Optional[float]]]:
+    try:
+        return [(p[0], float(p[1]), None) for p in json.loads(series_json or "[]") if p and p[1] and p[1] > 0]
+    except (ValueError, TypeError, IndexError):
+        return []
+
+
+def live_results(perf: Dict[str, dict], symbols: Iterable[str], today: Optional[date] = None) -> Tuple[List[dict], Dict[str, str]]:
+    """(results, {symbol: date of its latest price}) for stocks a person follows, worked out from their stored price
+    history right now: nothing waits for the daily update, and nothing is dropped for being rarely traded."""
+    today = today or datetime.now(timezone.utc).date()
+    results, as_of = [], {}
+    for s in symbols:
+        item = catalog.BY_SYMBOL.get(s)
+        rows = rows_from_series((perf.get(s) or {}).get("series"))
+        if not item or not rows:
+            continue
+        as_of[s] = rows[-1][0]
+        for m in (classify(rows, item["group"], today, False), classify_months(rows, item["group"], today, False)):
+            if m:
+                results.append({"symbol": s, "as_of": rows[-1][0], **m})
+    return results, as_of
+
+
+def story(m: dict, currency: str) -> List[str]:
+    """Two or three plain sentences about a result, for someone who does not follow markets daily."""
+    unit_ = unit(m)
+    up = m["kind"] == "up"
+    sentences = []
+    if m["tier"] == 1:
+        sentences.append(f"{'Rose' if up else 'Fell'} {abs(m['w1']):.1f}% in just the last {unit_}.")
+    else:
+        parts = [m["w3"], m["w2"], m["w1"]][3 - m["tier"]:]
+        run = ", ".join(f"{p:+.1f}%" for p in parts)
+        sentences.append(f"{'Rose' if up else 'Fell'} {m['tier']} {unit_}s in a row ({run}), {abs(m['move']):.1f}% in all.")
+    sentences.append(f"Price now {currency}{m['price']:,.2f}." if m["price"] >= 100 else f"Price now {currency}{m['price']:,.2f}.")
+    far = abs(m["dd52"])
+    if m["dd52"] <= REBOUND_BELOW and up:
+        sentences.append(f"This is a bounce back: it is still {far:.0f}% below its highest price of the past year, so the rise starts from a low level.")
+    elif m["dd52"] <= REBOUND_BELOW:
+        sentences.append(f"It is now {far:.0f}% below its highest price of the past year.")
+    if m.get("extended"):
+        sentences.append("It was already well above its usual recent price before this rise.")
+    return sentences
+
+
+# ---------------------------------------------------------------- laying results out for the dashboard
+
+TIERS = (3, 2, 1)
+
+
+def layout(rows: List[dict], followed: Set[str], kind: str, span: str = "weeks", shown: int = 15, more: int = 45) -> dict:
+    """{"mine": {tier: [rows]}, "others": {tier: (first rows, further rows, total)}} for one direction ("up" or "down") over
+    weeks or months. Everything the person follows is listed in full, ahead of everything else; the rest is capped per group."""
+    pick = [r for r in rows if r["kind"] == kind and r.get("span", "weeks") == span]
+    mine = {t: sorted((r for r in pick if r["tier"] == t and r["symbol"] in followed), key=lambda r: -r["score"]) for t in TIERS}
+    others = {}
+    for t in TIERS:
+        rest = sorted((r for r in pick if r["tier"] == t and r["symbol"] not in followed), key=lambda r: -r["score"])
+        others[t] = (rest[:shown], rest[shown:shown + more], len(rest))
+    return {"mine": mine, "others": others, "n_mine": sum(len(v) for v in mine.values()), "n_others": sum(v[2] for v in others.values())}

@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% from "_mover_ai.html" import ai %}
+{% from "_mover_card.html" import share_icon %}
+{% block title %}{{ r.name }}: {{ r.title|lower }} · buyDips{% endblock %}
+{% block description %}{{ r.name }} is {{ r.title|lower }}, {{ r.move_text }} {{ r.over }}. See the move and the news behind it on buyDips.{% endblock %}
+{% block ogtitle %}{{ r.name }}: {{ r.title|lower }} ({{ r.move_text }}){% endblock %}
+{% block ogdesc %}{{ r.over|capitalize }}. Not investment advice.{% endblock %}
+{% block ogextra %}<meta property="og:image" content="{{ base }}{{ r.path }}/link.png">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="robots" content="noindex">{% endblock %}
+{% block body %}
+<div class="container app-page shared mv-public">
+  <header class="large-head"><div class="kicker">Week ending {{ day_label }}</div></header>
+  <article class="mv-full tone-{{ r.tone }}">
+    <p class="mv-full-name">{{ r.name }} <span>{{ r.symbol }} &middot; {{ r.market }}</span></p>
+    <p class="mv-full-title">{{ r.title }}</p>
+    <p class="mv-full-big">{{ r.move_text }} <span>{{ r.over }}</span></p>
+    {% if r.chart_big %}
+    <svg class="mv-spark mv-spark-big" viewBox="0 0 {{ r.chart_big.w }} {{ r.chart_big.h }}" preserveAspectRatio="none" role="img" aria-label="Price over the last few months, {{ r.move_text }} {{ r.over }}">
+      <path class="mv-area" d="{{ r.chart_big.area }}"/><path class="mv-line" d="{{ r.chart_big.line }}" fill="none"/><circle class="mv-dot" cx="{{ r.chart_big.dot_x }}" cy="{{ r.chart_big.dot_y }}" r="4"/>
+    </svg>
+    {% endif %}
+    <p class="mv-cap">Last 3 months</p>
+    <ul class="mv-parts">{% for label, v in r.parts|reverse %}<li><span>{{ label }}</span><b class="tone-{{ 'up' if v >= 0 else 'down' }}">{{ "%+.1f"|format(v) }}%</b></li>{% endfor %}</ul>
+    <div class="mv-ai">{{ ai(r.state, r.brief, r.symbol) }}</div>
+    <div class="sharebtns">
+      <button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ r.url }}" data-title="{{ r.share_title }}" data-image="{{ r.path }}/story.png">Share</button>
+      <a class="btn btn-ghost btn-sm" href="{{ r.path }}/story.png?download=1">Save image</a>
+    </div>
+    <p class="fine" data-share-status role="status"></p>
+  </article>
+  <div class="sharecta">
+    <h2>See what's moving in your own stocks</h2>
+    <p>Follow the stocks you care about, get one email when any falls past your level, and see every week which of them rose or fell most, with the news behind it. Free, no password.</p>
+    <a class="btn btn-primary" href="/">{% if user %}Back to my list{% else %}Try buyDips{% endif %}</a>
+  </div>
+  <p class="fine">Price moves are worked out from weekly closing prices. Any news is written by AI from the sources linked. For information only. This is not investment advice and not a recommendation to buy or sell anything. buyDips is not a SEBI-registered investment adviser or research analyst.</p>
+</div>
+{% endblock %}
