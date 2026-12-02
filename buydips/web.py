@@ -47,6 +47,9 @@ def _announce_new_user(email: str) -> None:
 
 
 _price_pool = ThreadPoolExecutor(2)
+_refresh_pool = ThreadPoolExecutor(1)       # refreshes followed stocks' prices behind the Movers page, one batch at a time
+_refreshing: set = set()
+_refreshing_lock = threading.Lock()
 
 
 def _fetch_quotes(symbols: list) -> dict:
@@ -759,22 +762,41 @@ def create_app() -> Flask:
                 "state": "none" if not b else "ready" if b["worthy"] else "nothing", "brief": b if b and b["worthy"] else None,
                 "stretched": bool(r.get("extended")), "severe": bool(r.get("severe"))}
 
+    def _refresh_prices(stale: list) -> None:
+        """Fetch price history for `stale` stocks and store it. Runs on a background thread so a page never waits on Yahoo."""
+        try:
+            got = YahooProvider().history(stale)
+            db.save_perf({s: performance.snapshot(got[s]) for s in stale if s in got})
+        except Exception as exc:  # noqa: BLE001  (Yahoo being unreachable must not matter: pages use what is stored)
+            log.warning("movers: could not refresh %d followed stocks: %s", len(stale), exc)
+        finally:
+            with _refreshing_lock:
+                _refreshing.difference_update(stale)
+
     def _fresh_for(symbols: set) -> tuple:
-        """(results, how many are still loading, latest price date) for the stocks a person follows, from prices that are at
-        most a few hours old: anything older is fetched right now, so opening the app always shows today's picture."""
+        """(results, how many have no prices yet, latest price date, symbols covered, refreshing) for the stocks a person follows.
+        Whatever is stored is used at once. Stocks whose prices are more than a few hours old are re-fetched in the background (the
+        page offers to reload when that is done); only when nothing at all is stored yet (a brand-new list) does the page wait,
+        briefly, so a first visit is not empty."""
         syms = sorted(s for s in symbols if s in catalog.BY_SYMBOL)
         if not syms:
-            return [], 0, None, set()
+            return [], 0, None, set(), False
         stale = db.perf_stale(syms, config.MOVERS_FRESH_HOURS)[:config.MOVERS_LIVE_MAX]
-        if stale:
-            try:
-                got = YahooProvider().history(stale)
-                db.save_perf({s: performance.snapshot(got[s]) for s in stale if s in got})
-            except Exception as exc:  # noqa: BLE001  (Yahoo being unreachable must not break the page: use what we have)
-                log.warning("movers: could not refresh %d followed stocks: %s", len(stale), exc)
+        with _refreshing_lock:
+            todo = [s for s in stale if s not in _refreshing]
+            _refreshing.update(todo)
+        future = _refresh_pool.submit(_refresh_prices, todo) if todo else None
         perf = db.perf_for(syms)
+        if future is not None and not any((perf.get(s) or {}).get("series") for s in syms):
+            try:
+                future.result(timeout=config.MOVERS_FIRST_WAIT_SECONDS)
+                perf = db.perf_for(syms)
+            except Exception:  # noqa: BLE001  (still loading: the page says so and reloads)
+                pass
         results, as_of = movers.live_results(perf, syms)
-        return results, len([s for s in syms if s not in as_of]), (max(as_of.values()) if as_of else None), set(as_of)
+        with _refreshing_lock:
+            busy = bool(stale) and any(s in _refreshing for s in stale)
+        return results, len([s for s in syms if s not in as_of]), (max(as_of.values()) if as_of else None), set(as_of), busy
 
     def _news_cards(symbols: set) -> List[dict]:
         """The notable news saved for the stocks a person follows in the last week: shown without any AI being run now."""
@@ -800,11 +822,14 @@ def create_app() -> Flask:
         kind = "down" if request.args.get("dir") == "down" else "up"
         span = "months" if request.args.get("span") == "months" else "weeks"
         followed = db.followed_symbols(user["id"])
-        live, loading, mine_as_of, covered = _fresh_for(followed)
+        live, loading, mine_as_of, covered, refreshing = _fresh_for(followed)
         scan_day = db.latest_movers_day()
         day = scan_day or datetime.now(timezone.utc).date().isoformat()
         db.upsert_movers(day, [r for r in live if r["symbol"] in followed])               # so their share pages work and show the latest figures
-        rows = [r for r in (db.movers_on(scan_day) if scan_day else []) if r["symbol"] not in covered] + live      # a followed stock we have fresh prices for comes only from them
+        scan_rows = db.movers_on(scan_day, span) if scan_day else []                           # only the list being looked at: the page stays light
+        if scan_day and span != "weeks":                                                      # the summary counts this week whichever list is open
+            scan_rows += db.movers_among(followed - covered, scan_day, "weeks")
+        rows = [r for r in scan_rows if r["symbol"] not in covered] + live                     # a followed stock we have prices for comes only from them
         lay = movers.layout(rows, followed, kind, span)
         saved = db.briefs_recent({r["symbol"] for r in rows if r["symbol"] in followed or r["span"] == "weeks"}, movers.since(day))
         view = lambda rs: [_mover_view(r, day, saved, followed) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
@@ -812,7 +837,7 @@ def create_app() -> Flask:
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
         model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},
                  "others": {t: (view(lay["others"][t][0]), view(lay["others"][t][1]), lay["others"][t][2]) for t in movers.TIERS},
-                 "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading,
+                 "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading, "refreshing": refreshing,
                  "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],

@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from buydips import briefs, catalog, config, db, emails, movers
+from buydips import briefs, catalog, config, db, emails, movers, web
 from buydips.checker import run_check
 from tests.test_briefs import CITED, URLS, good
 from tests.test_checker import FakeProvider, IN_OPEN, Outbox, q, user
@@ -259,7 +259,7 @@ def test_the_dashboard_needs_sign_in_and_explains_when_no_scan_has_run(client):
     assert client.get("/movers").status_code == 302
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
-    assert "first list of movers arrives soon" in html and "Rising" not in html and "scan" not in html.lower().replace("scanner", "")
+    assert "first list of movers arrives soon" in html and "mv-bar" not in html and "scan" not in html.lower().replace("scanner", "")
 
 
 def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3_week_groups(client, monkeypatch):
@@ -271,7 +271,7 @@ def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3
     up = client.get("/movers").get_data(as_text=True)
     lists = up.split('id="mine"')[1]                                                          # below the summary: the lists themselves
     assert lists.index("Tata Consultancy") < lists.index("Everything else") < lists.index("Infosys")
-    assert "Up 3 weeks running" in up and "Reliance Industries" not in up.split("Everything else")[1] and "Reliance Industries" not in up.split("Everything else")[0].split("Your stocks <span>")[1]
+    assert "Up 3 weeks running" in up and "Reliance Industries" not in lists                      # the dip is on the Falling side
     down = client.get("/movers?dir=down").get_data(as_text=True)
     cards = down.split('id="mine"')[1]
     assert "Reliance Industries" in cards.split("Everything else")[0] and "Down 2 weeks running" in down and "Tata Consultancy" not in cards
@@ -832,3 +832,44 @@ def test_the_share_picture_has_the_move_the_weekly_figures_the_story_and_the_new
     a, b = card.render_mover(base), card.render_mover({**base, "news": "Infosys wins a large deal"})
     assert a != b and card.render_mover({**base, "parts": [("Last week", 11.0)], "title": "Up sharply this week"})   # a one-figure card draws too
     assert card.render_mover({**base, "story": "x " * 400, "news": "y " * 200}, "link")                            # very long text is cut, not a crash
+
+
+# ---------------------------------------------------------------- the page never waits on Yahoo, and explains itself
+
+def test_stored_prices_show_at_once_while_stale_ones_refresh_in_the_background(client, monkeypatch):
+    import threading
+    from buydips.data import YahooProvider
+    gate, calls = threading.Event(), []
+    def slow(self, symbols, *a, **k):
+        calls.append(list(symbols))
+        gate.wait(5)                                                                        # Yahoo is slow: the page must not wait for it
+        return {s: series(4, 4, 4) for s in symbols}
+    monkeypatch.setattr(YahooProvider, "history", slow)
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    seed_prices("TCS.NS", 4, 4, 4)
+    from datetime import datetime, timedelta
+    with db.engine().begin() as c:                                                           # make the stored prices a day old
+        c.execute(db.perf_cache.update().values(updated_at=datetime.utcnow() - timedelta(days=1)))
+    import time
+    t0 = time.time()
+    html = client.get("/movers").get_data(as_text=True)
+    assert time.time() - t0 < 3 and "Tata Consultancy" in html and "data-refreshing" in html and "Updating your prices" in html
+    gate.set()
+    for _ in range(50):                                                                      # the background fetch lands and is stored
+        if not web._refreshing:
+            break
+        time.sleep(0.1)
+    assert calls == [["TCS.NS"]] and "data-refreshing" not in client.get("/movers").get_data(as_text=True)
+
+
+def test_the_page_explains_how_to_read_it_and_a_new_list_gets_a_how_it_works_box(client):
+    sign_in(client)
+    html = client.get("/movers").get_data(as_text=True)
+    assert "How to read this page" in html and "Up 3 weeks running" in html and "not advice" in html.lower()
+    first = client.get("/watchlist").get_data(as_text=True)
+    assert "How buyDips works" in first and "never tells you to buy or sell" in first
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    assert "How buyDips works" not in client.get("/watchlist").get_data(as_text=True)         # once they have a list, the box is gone

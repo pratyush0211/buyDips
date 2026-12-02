@@ -9,6 +9,17 @@
     <h1>Movers</h1>
     <p>Stocks that have gone up or down over the last few weeks, and the news behind them.</p>
   </header>
+  <details class="mv-help"{% if welcome or not m.followed %} open{% endif %}>
+    <summary>How to read this page</summary>
+    <ul>
+      <li><b>Rising</b> and <b>Falling</b> switch between stocks going up and stocks going down.</li>
+      <li><b>1&ndash;3 weeks</b> shows the last few weeks. <b>1&ndash;3 months</b> shows steadier, longer moves.</li>
+      <li>"Up 3 weeks running" means the stock closed higher three weeks in a row.</li>
+      <li>Your own stocks are at the top. The rest of the market is below.</li>
+      <li>Tap <b>Why?</b> on a card to look for the news behind a move. Tap the share button to send it to a friend.</li>
+      <li>This is for information only. It is not advice to buy or sell.</li>
+    </ul>
+  </details>
   <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
 
   {% if not have_scan and not m.followed %}
@@ -16,6 +27,7 @@
   {% else %}
 
   {% if welcome %}<p class="mv-welcome">You're all set. Here is how your stocks are doing right now. We'll email you when one moves a lot.</p>{% endif %}
+  {% if m.refreshing %}<p class="mv-calm" data-refreshing role="status">Updating your prices. This page will refresh by itself in a few seconds.</p>{% endif %}
   {% if m.loading %}<p class="mv-calm">We're still fetching prices for {{ m.loading }} of your stocks. Refresh in a minute.</p>{% endif %}
   <section class="mv-hero" aria-label="Your stocks this week">
     <p class="mv-hero-k">Your stocks{% if m.mine_as_of %} &middot; prices as of {{ m.mine_as_of }}{% endif %}</p>
@@ -58,6 +70,7 @@
   {% elif m.followed %}
   <p class="mv-calm">No important news on your stocks in the last 7 days.</p>
   {% endif %}
+
 
   <nav class="mv-bar" aria-label="Choose what to see">
     <div class="seg" role="group" aria-label="Direction">

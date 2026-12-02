@@ -725,3 +725,11 @@ a.lval { color: var(--brand); }
 .mv-name:hover, .mv-name:focus-visible { background: rgba(255,255,255,.16); }
 html { scroll-behavior: smooth; } .mv-card:target { outline: 2px solid var(--brand); outline-offset: 3px; }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+.howto { margin: 0 0 22px; padding: 18px 20px; border-radius: 16px; background: var(--brand-soft); }
+.howto h2 { margin: 0 0 8px; font: 400 24px/1.2 var(--serif, "Instrument Serif", serif); }
+.howto ol { margin: 0; padding-left: 22px; font-size: 16px; line-height: 1.55; }
+.howto li { margin: 4px 0; }
+.howto .fine { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.mv-help { margin: 0 0 14px; border: 1px solid var(--line, #e3e0d6); border-radius: 14px; background: var(--card, #fff); }
+.mv-help summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; padding: 0 16px; font-size: 15px; font-weight: 600; }
+.mv-help ul { margin: 0; padding: 0 18px 14px 36px; font-size: 15px; line-height: 1.55; }

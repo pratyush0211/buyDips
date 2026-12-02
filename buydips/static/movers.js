@@ -29,3 +29,15 @@
       });
   });
 })();
+
+// When prices are being updated behind the page, reload once, a few seconds later, so the figures are today's.
+(function () {
+  if (!document.querySelector("[data-refreshing]")) return;
+  var KEY = "mv-reloaded", last = 0;
+  try { last = parseInt(sessionStorage.getItem(KEY) || "0", 10); } catch (e) {}
+  if (Date.now() - last < 30000) return;                         // never twice in a row: no reload loops
+  setTimeout(function () {
+    try { sessionStorage.setItem(KEY, String(Date.now())); } catch (e) {}
+    location.reload();
+  }, 7000);
+})();
