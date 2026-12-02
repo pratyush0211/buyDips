@@ -115,7 +115,8 @@
 
   <h2 class="mv-h">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
   <p class="mv-lead">Not on your lists. Shown so you can find new ideas.</p>
-  {% if not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time.</p>{% endif %}
+  {% if not m.built %}<p class="mv-calm">The list for the whole market hasn't been built yet. It is built every weekday night, so check back soon. Your own stocks above are already up to date.</p>
+  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time.</p>{% endif %}
   {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
   <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ total }}</span></h3>
   <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>

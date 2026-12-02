@@ -1035,8 +1035,9 @@ def create_app() -> Flask:
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
                  "news": _news_cards(followed, brief_rows) if followed else [],
-                 "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
+                 "updated": None if age is None or len(scan_rows) < config.MOVERS_MIN_SCAN else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
+                 "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
         return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),

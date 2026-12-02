@@ -929,3 +929,16 @@ def test_simultaneous_ai_requests_cannot_overshoot_the_daily_limit():
     ts = [threading.Thread(target=go, args=(i,)) for i in ids]
     [t.start() for t in ts]; [t.join() for t in ts]
     assert results.count("ok") == 4 and results.count("site") == 8                            # the site-wide limit of 4 held exactly
+
+
+def test_a_tiny_or_missing_market_scan_says_the_list_is_not_built_instead_of_nothing_moved(client, monkeypatch):
+    monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 40)
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    scan_saved()                                                                               # a handful of stocks: far from a real market scan
+    html = client.get("/movers").get_data(as_text=True)
+    assert "hasn't been built yet" in html and "Nothing else" not in html and "was updated" not in html
+    monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 1)
+    html = client.get("/movers").get_data(as_text=True)
+    assert "hasn't been built yet" not in html and "was updated 4 days ago" in html
