@@ -1,6 +1,7 @@
 """Outgoing email via SMTP or an HTTPS API. Falls back to printing the message when nothing is
 configured, which is what makes sign-in links work during local development."""
 
+import hashlib
 import logging
 import smtplib
 from email.message import EmailMessage
@@ -15,6 +16,11 @@ HTTP_TIMEOUT = 15
 API_PROVIDERS = ("brevo", "resend")
 
 
+def _who(address: str) -> str:
+    """A short stable tag for an address, so logs (which can be public on GitHub) never contain anyone's email."""
+    return "recipient-" + hashlib.sha256(address.strip().lower().encode()).hexdigest()[:8]
+
+
 def configured() -> bool:
     if config.EMAIL_PROVIDER in API_PROVIDERS:
         return bool(config.EMAIL_API_KEY and config.MAIL_FROM)
@@ -24,7 +30,7 @@ def configured() -> bool:
 def send_email(to: str, subject: str, body: str, unsubscribe_url: Optional[str] = None,
                html: Optional[str] = None, reply_to: Optional[str] = None) -> bool:
     if not configured():
-        log.warning("Email not configured; email to %s not sent.\nSubject: %s\n%s", to, subject, body)
+        log.warning("Email not configured; email %s not sent. Subject: %s", _who(to), subject)
         return False
     try:
         if config.EMAIL_PROVIDER == "brevo":
@@ -33,10 +39,10 @@ def send_email(to: str, subject: str, body: str, unsubscribe_url: Optional[str] 
             _send_resend(to, subject, body, unsubscribe_url, html, reply_to)
         else:
             _send_smtp(to, subject, body, unsubscribe_url, html, reply_to)
-        log.info("Email sent to %s: %s", to, subject)
+        log.info("Email sent to %s: %s", _who(to), subject)
         return True
     except Exception as exc:  # noqa: BLE001
-        log.error("Email to %s failed (%s): %s", to, config.EMAIL_PROVIDER, exc)
+        log.error("Email to %s failed (%s): %s", _who(to), config.EMAIL_PROVIDER, str(exc).replace(to, "<address>"))
         return False
 
 

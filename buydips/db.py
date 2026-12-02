@@ -41,6 +41,7 @@ subscriptions = Table(
     Column("symbol", String(40), nullable=False),
     Column("threshold_pct", Float, nullable=False),
     PrimaryKeyConstraint("user_id", "symbol"),
+    Index("ix_subs_symbol", "symbol"),
 )
 
 alerts_sent = Table(
@@ -52,6 +53,7 @@ alerts_sent = Table(
     # What the alert said, kept for the Alerts tab. Empty on rows sent before 24 Nov 2026.
     Column("change_pct", Float), Column("price", Float), Column("prev_close", Float), Column("threshold_pct", Float),
     PrimaryKeyConstraint("user_id", "symbol", "session"),
+    Index("ix_alerts_user_sent", "user_id", "sent_at"),   # the Alerts tab and the badge on every page
 )
 
 buckets = Table(
@@ -157,6 +159,7 @@ movers = Table(
     Column("move", Float), Column("dd52", Float), Column("score", Float), Column("price", Float),
     Column("extended", Boolean, nullable=False, default=False),
     Column("severe", Boolean, nullable=False, default=False),
+    Index("ix_movers_day_span", "day", "span"),     # every Movers page reads one day and span; the primary key starts with the symbol
 )
 
 _engine = None
@@ -236,10 +239,11 @@ def _migrate() -> None:
         except Exception:  # noqa: BLE001  (another worker may have added it at the same moment)
             if column not in {c["name"] for c in inspect(engine()).get_columns(table)}:
                 raise
-    # create_all never touches a table that already exists, so the buckets index has to be added by hand.
-    if "ix_buckets_user" not in {i["name"] for i in inspect(engine()).get_indexes("buckets")}:
-        with engine().begin() as conn:
-            conn.execute(text("CREATE INDEX IF NOT EXISTS ix_buckets_user ON buckets (user_id)"))
+    # create_all never touches a table that already exists, so indexes added later are created by hand (safe to repeat).
+    with engine().begin() as conn:
+        for name, table, cols in (("ix_buckets_user", "buckets", "user_id"), ("ix_movers_day_span", "movers", "day, span"),
+                                  ("ix_alerts_user_sent", "alerts_sent", "user_id, sent_at"), ("ix_subs_symbol", "subscriptions", "symbol")):
+            conn.execute(text(f"CREATE INDEX IF NOT EXISTS {name} ON {table} ({cols})"))
 
 
 def _now() -> datetime:
@@ -331,10 +335,17 @@ def is_returning_user(email: str) -> bool:
 
 
 def new_login_emails_since(hours: int = 24) -> int:
-    """How many addresses that have never signed in were sent a sign-in email in the last `hours` hours."""
+    """How many accounts for first-time addresses were opened in the last `hours` hours. An account counts once, whether or not
+    its owner has clicked the link yet, so real sign-ups use up the allowance just as made-up addresses do."""
     with _auto() as conn:
-        return conn.execute(select(func.count()).select_from(users).where(
-            (users.c.last_login_sent_at > _now() - timedelta(hours=hours)) & users.c.first_signin_at.is_(None))).scalar() or 0
+        return conn.execute(select(func.count()).select_from(users).where(users.c.created_at > _now() - timedelta(hours=hours))).scalar() or 0
+
+def prune_old(days: int = 60) -> dict:
+    """Forget Movers lists and researched briefs older than `days` days (shared pages for them stop working)."""
+    cutoff = (_now() - timedelta(days=days)).date().isoformat()
+    with engine().begin() as conn:
+        return {"movers": conn.execute(delete(movers).where(movers.c.day < cutoff)).rowcount,
+                "briefs": conn.execute(delete(briefs).where(briefs.c.day < cutoff)).rowcount}
 
 
 def mark_login_link_sent(email: str) -> None:
@@ -372,6 +383,8 @@ def claim_read(user_id: int, per_user: int, budget: int, kind: str = "photo") ->
     """Record one AI use of this kind if this person and the whole site are under today's (UTC) caps: "ok", "user" or "site"."""
     start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
     with engine().begin() as conn:
+        if conn.dialect.name == "postgresql":      # one claim at a time per kind, so simultaneous requests cannot all pass the check
+            conn.execute(text("SELECT pg_advisory_xact_lock(:k)"), {"k": 7_300_000 + sum(map(ord, kind))})
         conn.execute(delete(reads).where(reads.c.created_at < start - timedelta(days=2)))      # tidy up
         today = (reads.c.created_at >= start) & (reads.c.kind == kind)
         if conn.execute(select(func.count()).select_from(reads).where(today & (reads.c.user_id == user_id))).scalar() >= per_user:
@@ -433,6 +446,31 @@ def sent_sessions(user_id: int) -> set:
             select(alerts_sent.c.symbol, alerts_sent.c.session).where(alerts_sent.c.user_id == user_id)
         ).all()
     return {(s, sess) for s, sess in rows}
+
+
+def sent_sessions_many(user_ids) -> Dict[int, set]:
+    """sent_sessions for several people in one query: {user_id: {(symbol, session), ...}}."""
+    out: Dict[int, set] = {u: set() for u in user_ids}
+    ids = list(out)
+    with _auto() as conn:
+        for k in range(0, len(ids), 500):
+            for uid, sym, sess in conn.execute(select(alerts_sent.c.user_id, alerts_sent.c.symbol, alerts_sent.c.session)
+                                               .where(alerts_sent.c.user_id.in_(ids[k:k + 500]))):
+                out[uid].add((sym, sess))
+    return out
+
+
+def alert_prices_many(user_ids) -> Dict[int, Dict[tuple, float]]:
+    """alert_prices for several people in one query."""
+    out: Dict[int, Dict[tuple, float]] = {u: {} for u in user_ids}
+    ids = list(out)
+    with _auto() as conn:
+        for k in range(0, len(ids), 500):
+            for uid, sym, sess, price in conn.execute(select(alerts_sent.c.user_id, alerts_sent.c.symbol, alerts_sent.c.session, alerts_sent.c.price)
+                                                      .where(alerts_sent.c.user_id.in_(ids[k:k + 500]) & alerts_sent.c.price.isnot(None))):
+                if not sess.startswith("f"):
+                    out[uid][(sym, sess)] = price
+    return out
 
 
 def followup_key(session: str) -> str:
@@ -881,19 +919,6 @@ def save_movers(day: str, results: List[dict]) -> None:
         for k in range(0, len(results), 500):
             conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"),
                                            "spark": json.dumps(r["spark"]) if r.get("spark") else None} for r in results[k:k + 500]])
-
-
-def upsert_movers(day: str, results: List[dict]) -> None:
-    """Add or refresh a few results on `day` without touching the rest (used for the stocks a person follows, so their
-    share pages always work and show the latest figures)."""
-    if not results:
-        return
-    keep = ("symbol", "kind", "tier", "w1", "w2", "w3", "move", "dd52", "score", "price", "extended", "severe")
-    with engine().begin() as conn:
-        for r in results:
-            conn.execute(delete(movers).where((movers.c.symbol == r["symbol"]) & (movers.c.day == day) & (movers.c.span == r.get("span", "weeks"))))
-            conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"),
-                                           "spark": json.dumps(r["spark"]) if r.get("spark") else None}])
 
 
 def _mover(r) -> dict:

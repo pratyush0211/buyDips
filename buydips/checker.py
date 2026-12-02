@@ -2,6 +2,7 @@
 was crossed today. Each (user, symbol, trading session) is alerted at most once."""
 
 import logging
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
@@ -144,16 +145,29 @@ def _run_check(provider, send, now) -> dict:
     for s in subs:
         by_user[(s["user_id"], s["email"])].append(s)
 
+    # A person only needs their alert history looked up if one of their stocks has fallen past their level on a fresh price.
+    # Working that out needs no database, so quiet runs cost no per-person queries at all.
+    def _candidates(user_subs):
+        return [s for s in user_subs if (q := quotes.get(s["symbol"])) is not None and q.change_pct <= -s["threshold_pct"]
+                and markets.is_fresh(q.symbol, q.session, now)]
+
+    cands = {key: _candidates(user_subs) for key, user_subs in by_user.items()}
+    needy = [key[0] for key, c in cands.items() if c]
+    sent_by = db.sent_sessions_many(needy)
+    prices_by = db.alert_prices_many(needy)
+    started = time.monotonic()
+
     for (user_id, email), user_subs in by_user.items():
-        already = db.sent_sessions(user_id)
-        first_prices = db.alert_prices(user_id)
+        if not cands[(user_id, email)]:
+            continue
+        if time.monotonic() - started > config.ALERT_TIME_BUDGET_SECONDS:
+            log.warning("Alert time budget used up; the remaining people are done on the next run (nothing is recorded until sent)")
+            break
+        already = sent_by[user_id]
+        first_prices = prices_by[user_id]
         hits = []
-        for s in user_subs:
-            q = quotes.get(s["symbol"])
-            if q is None or q.change_pct > -s["threshold_pct"]:
-                continue
-            if not markets.is_fresh(q.symbol, q.session, now):
-                continue  # not this market's current trading day: stale data, weekend or holiday
+        for s in cands[(user_id, email)]:
+            q = quotes[s["symbol"]]
             if (q.symbol, q.session) in already:
                 # Already alerted today. One follow-up if it has since fallen by the person's alert level again from the price in
                 # that alert, so a stock that keeps sliding is not missed. Never more than one per stock per day.

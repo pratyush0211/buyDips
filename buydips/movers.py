@@ -398,7 +398,7 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     day = today.isoformat()
     results, stats = scan(today=today, download=download, sleep=sleep)
     db.save_movers(day, results)
-    out = dict(stats, day=day)
+    out = dict(stats, day=day, pruned=db.prune_old())
     if config.ANTHROPIC_API_KEY:
         out["research"] = research_update(provider, results, db.followed_symbols(), day)
     else:

@@ -293,7 +293,7 @@ def render(model: dict, kind: str = "story") -> bytes:
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
     with _lock:
-        if len(_cache) > 64:
+        if len(_cache) > 256:
             _cache.clear()
         _cache[key] = data
     return data
@@ -398,7 +398,7 @@ def render_mover(model: dict, kind: str = "story") -> bytes:
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
     with _lock:
-        if len(_cache) > 64:
+        if len(_cache) > 256:
             _cache.clear()
         _cache[key] = data
     return data
@@ -417,7 +417,7 @@ def render_brief(model: dict, kind: str = "story") -> bytes:
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
     with _lock:
-        if len(_cache) > 64:
+        if len(_cache) > 256:
             _cache.clear()
         _cache[key] = data
     return data

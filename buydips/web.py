@@ -6,6 +6,7 @@ import logging
 import re
 import secrets
 import threading
+import zlib
 from urllib.parse import quote
 from typing import List
 from concurrent.futures import ThreadPoolExecutor
@@ -149,6 +150,7 @@ def create_app() -> Flask:
     app = Flask(__name__)
     app.secret_key = config.SECRET_KEY
     app.config.update(
+        PERMANENT_SESSION_LIFETIME=timedelta(days=config.SESSION_DAYS),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=config.BASE_URL.startswith("https://"),
@@ -199,15 +201,66 @@ def create_app() -> Flask:
 
     @app.context_processor
     def _contact_flag():
-        return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL)}
+        return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL), "year": datetime.now(timezone.utc).year}
 
     app.jinja_env.globals.update(
-        csrf_token=csrf_token, year=datetime.utcnow().year, contact_email=config.CONTACT_EMAIL,
+        csrf_token=csrf_token, contact_email=config.CONTACT_EMAIL,
         base_url=config.BASE_URL, icon=icons.badge
     )
 
+    _img_hits: list = []
+    _img_ip: dict = {}
+    _img_lock = threading.Lock()
+
+    @app.before_request
+    def _limit_share_images():
+        """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
+        whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
+        p = request.path
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/")):
+            return None
+        now = datetime.now(timezone.utc).timestamp()
+        ip = _client_ip()
+        with _img_lock:
+            _img_hits[:] = [t for t in _img_hits if now - t < 60]
+            mine = [t for t in _img_ip.get(ip, []) if now - t < 60]
+            if len(mine) >= 40 or len(_img_hits) >= 400:
+                return Response("Too many picture requests. Try again in a minute.", status=429, headers={"Retry-After": "60"})
+            _img_ip[ip] = mine + [now]
+            _img_hits.append(now)
+            if len(_img_ip) > 2000:
+                for k in [k for k, v in _img_ip.items() if not v or now - v[-1] > 60]:
+                    del _img_ip[k]
+        return None
+
+    _gz_cache: dict = {}
+
+    @app.after_request
+    def compress(resp):
+        """Send text (pages, scripts, styles, the stock list) gzipped to browsers that accept it: the stock list alone drops from 334 KB to about 60 KB."""
+        if (resp.status_code != 200 or resp.headers.get("Content-Encoding") or "gzip" not in request.headers.get("Accept-Encoding", "")
+                or not resp.mimetype.startswith(("text/", "application/json", "application/javascript", "application/manifest+json", "image/svg+xml"))):
+            return resp
+        resp.direct_passthrough = False
+        data = resp.get_data()
+        if len(data) < 1024:
+            return resp
+        key = (request.path, len(data), zlib.crc32(data))
+        gz = _gz_cache.get(key)
+        if gz is None:
+            if len(_gz_cache) > 48:
+                _gz_cache.clear()
+            gz = _gz_cache[key] = gzip.compress(data, 5, mtime=0)
+        resp.set_data(gz)
+        resp.headers["Content-Encoding"] = "gzip"
+        resp.headers["Content-Length"] = str(len(gz))
+        resp.headers.add("Vary", "Accept-Encoding")
+        return resp
+
     @app.after_request
     def security_headers(resp):
+        if config.BASE_URL.startswith("https://"):
+            resp.headers["Strict-Transport-Security"] = "max-age=31536000"
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "same-origin"
@@ -314,10 +367,12 @@ def create_app() -> Flask:
     _login_lock = threading.Lock()
 
     def _client_ip() -> str:
-        """The visitor's address: the first one the host's proxy reports (this is only used to slow abuse down; the site-wide daily cap
-        is the real limit)."""
-        fwd = request.headers.get("X-Forwarded-For", "")
-        return (fwd.split(",")[0].strip() or request.remote_addr or "?")[:64]
+        """The visitor's address as the host's own proxy saw it (a visitor cannot fake that entry). Only used to slow abuse down; the
+        site-wide daily caps are the real limit."""
+        parts = [p.strip() for p in request.headers.get("X-Forwarded-For", "").split(",") if p.strip()]
+        hops = max(1, config.TRUSTED_PROXY_HOPS)
+        # Entries a visitor adds themselves come first; each trusted proxy adds one at the end. Count back from the end.
+        return (parts[-hops] if len(parts) >= hops else (parts[0] if parts else request.remote_addr or "?"))[:64]
 
     def _login_rate_limited(ip: str) -> bool:
         """True when `ip` has already asked for LOGIN_PER_IP_HOURLY sign-in emails in the last hour; otherwise counts this one."""
@@ -383,6 +438,7 @@ def create_app() -> Flask:
         if db.mark_first_signin(user["id"]):
             _background(_announce_new_user, email)
         session.clear()
+        session.permanent = True                    # stay signed in (config.SESSION_DAYS) instead of ending when the browser closes
         session["uid"] = user["id"]
         return redirect(_home(user["id"]))
 
@@ -697,7 +753,7 @@ def create_app() -> Flask:
             abort(404)
         png = card.render(_shared_model(_shared_or_404(token)), kind)
         resp = Response(png, mimetype="image/png")
-        resp.headers["Cache-Control"] = "public, max-age=300"
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         resp.headers["X-Robots-Tag"] = "noindex"
         if request.args.get("download"):
             resp.headers["Content-Disposition"] = 'attachment; filename="buydips-bucket.png"'
@@ -748,6 +804,8 @@ def create_app() -> Flask:
         check_csrf()
         on = request.form.get("on") == "1"
         db.set_brief_email(user["id"], on)
+        if request.form.get("back") == "movers":
+            return redirect(url_for("movers_page", emailed="1" if on else None))
         return redirect(url_for("settings", changed="brief_on" if on else "brief_off"))
 
     @app.route("/settings/alerts", methods=["POST"])
@@ -909,7 +967,6 @@ def create_app() -> Flask:
         live, loading, mine_as_of, covered, refreshing = _fresh_for(followed)
         scan_day = db.latest_movers_day()
         day = scan_day or datetime.now(timezone.utc).date().isoformat()
-        db.upsert_movers(day, [r for r in live if r["symbol"] in followed])               # so their share pages work and show the latest figures
         scan_rows = db.movers_on(scan_day, span) if scan_day else []                           # only the list being looked at: the page stays light
         if scan_day and span != "weeks":                                                      # the summary counts this week whichever list is open
             scan_rows += db.movers_among(followed - covered, scan_day, "weeks")
@@ -930,6 +987,7 @@ def create_app() -> Flask:
                  "old": age is not None and age >= 4,
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
         return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, m=model, welcome=bool(request.args.get("welcome")),
+                               emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
 
     @app.route("/movers/why", methods=["POST"])
@@ -983,6 +1041,10 @@ def create_app() -> Flask:
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or span not in ("weeks", "months") or symbol not in catalog.BY_SYMBOL:
             abort(404)
         m = db.mover_for(symbol, day, span)
+        if not m and day in (db.latest_movers_day(), datetime.now(timezone.utc).date().isoformat()):
+            # Not in the market-wide list (it fails that list's liquidity bar) but flagged on the prices we hold: still shareable.
+            live, _ = movers.live_results(db.perf_for([symbol]), [symbol])
+            m = next((r for r in live if r["span"] == span), None)
         if not m:
             abort(404)
         return _mover_view(m, day, db.briefs_recent([symbol], movers.since(day)), set())
@@ -1008,7 +1070,7 @@ def create_app() -> Flask:
                                  "news": b["headline"] if b and b.get("headline") else None, "series": v["spark"], "chart_label": "Last 3 months",
                                  "as_of": v["as_of_text"]}, kind)
         resp = Response(png, mimetype="image/png")
-        resp.headers["Cache-Control"] = "public, max-age=300"
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         resp.headers["X-Robots-Tag"] = "noindex"
         if request.args.get("download"):
             resp.headers["Content-Disposition"] = f'attachment; filename="buydips-{symbol.split(".")[0].lower()}.png"'
@@ -1039,7 +1101,7 @@ def create_app() -> Flask:
         png = card.render_brief({"name": v["name"], "market": v["market"], "headline": v["headline"], "series": v["values"],
                                  "tone": v["tone"], "move": v["move"], "signals": v["signals"]}, kind)
         resp = Response(png, mimetype="image/png")
-        resp.headers["Cache-Control"] = "public, max-age=300"
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         resp.headers["X-Robots-Tag"] = "noindex"
         if request.args.get("download"):
             resp.headers["Content-Disposition"] = f'attachment; filename="buydips-{symbol.split(".")[0].lower()}.png"'
@@ -1087,7 +1149,7 @@ def create_app() -> Flask:
         if kind not in ("story", "link"):
             abort(404)
         resp = Response(card.render(_perf_share_or_404(token), kind), mimetype="image/png")
-        resp.headers["Cache-Control"] = "public, max-age=300"
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         resp.headers["X-Robots-Tag"] = "noindex"
         if request.args.get("download"):
             resp.headers["Content-Disposition"] = 'attachment; filename="buydips-performance.png"'

@@ -751,7 +751,10 @@ def test_opening_the_page_works_out_the_persons_own_stocks_from_current_prices(c
     html = client.get("/movers").get_data(as_text=True)
     assert "Tata Consultancy" in html.split("Everything else")[0] and "Up 3 weeks running" in html
     assert "Prices as of" in html and "1 rising" not in html and "<b>1</b> rising" in html
-    assert db.mover_for("TCS.NS", "2026-11-21", "weeks") is not None                      # so their share link works too
+    assert db.mover_for("TCS.NS", "2026-11-21", "weeks") is None                          # their own stocks are never written into the shared list
+    assert client.get("/m/2026-11-21/weeks/TCS.NS").status_code == 200                    # but their share link still works, from stored prices
+    assert client.get("/m/2026-11-21/weeks/TCS.NS/story.png").status_code == 200
+    assert client.get("/m/2026-11-14/weeks/TCS.NS").status_code == 404                    # an old day nobody listed it on is not a page
 
 
 def test_stale_prices_are_refetched_when_the_page_opens_and_a_failure_does_not_break_it(client, monkeypatch):
@@ -873,3 +876,56 @@ def test_the_page_explains_how_to_read_it_and_a_new_list_gets_a_how_it_works_box
     uid = db.get_or_create_user("a@x.com")["id"]
     db.set_subscriptions(uid, {"TCS.NS": 3.0})
     assert "How buyDips works" not in client.get("/watchlist").get_data(as_text=True)         # once they have a list, the box is gone
+
+
+def test_one_persons_followed_stock_never_appears_in_another_persons_everything_else(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    seed_prices("TCS.NS", 4, 4, 4)
+    db.save_movers("2026-11-21", [result("INFY.NS", score=20.0)])
+    client.get("/movers")                                                                   # opening the page must not publish TCS to the shared list
+    assert {r["symbol"] for r in db.movers_on("2026-11-21")} == {"INFY.NS"}
+    other = client.application.test_client()
+    with other.session_transaction() as s:
+        s["uid"] = db.get_or_create_user("b@x.com")["id"]
+    page = other.get("/movers").get_data(as_text=True)
+    assert "Infosys" in page and "Tata Consultancy" not in page.split('id="mine"')[1]
+
+
+def test_old_lists_and_briefs_are_pruned_but_recent_ones_stay():
+    db.save_movers("2026-12-01", [result("INFY.NS")])
+    db.save_movers("2020-01-01", [result("INFY.NS")])                                        # saved after, so saving itself did not already drop it
+    db.save_brief("INFY.NS", "2020-01-01", False, 0, None, {})
+    db.save_brief("INFY.NS", "2026-12-01", False, 0, None, {})
+    out = db.prune_old(60)
+    assert out["movers"] >= 1 and out["briefs"] == 1 and db.get_brief("INFY.NS", "2026-12-01") is not None
+    assert db.movers_on("2020-01-01") == [] and len(db.movers_on("2026-12-01")) == 1
+
+
+def test_a_new_person_is_offered_the_weekly_email_once_and_can_say_yes_in_one_tap(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    offer = client.get("/movers?welcome=1").get_data(as_text=True)
+    assert "Want a weekly summary by email?" in offer and 'name="back" value="movers"' in offer
+    assert "Want a weekly summary" not in client.get("/movers").get_data(as_text=True)         # only on their first visit
+    r = client.post("/settings/brief", data={"csrf": csrf(client, "/movers?welcome=1"), "on": "1", "back": "movers"})
+    assert "/movers" in r.headers["Location"] and db.get_user(uid)["brief_email"] is True
+    assert "We'll email you a summary each Saturday" in client.get(r.headers["Location"]).get_data(as_text=True)
+    assert "Want a weekly summary" not in client.get("/movers?welcome=1").get_data(as_text=True)    # already said yes
+
+
+def test_simultaneous_ai_requests_cannot_overshoot_the_daily_limit():
+    import threading
+    if not db.engine().dialect.name == "postgresql":
+        pytest.skip("the lock that makes this exact is a Postgres feature (production runs Postgres)")
+    ids = [db.get_or_create_user(f"c{i}@x.com")["id"] for i in range(12)]
+    results = []
+    barrier = threading.Barrier(12)
+    def go(uid):
+        barrier.wait()
+        results.append(db.claim_read(uid, 5, 4, "why"))
+    ts = [threading.Thread(target=go, args=(i,)) for i in ids]
+    [t.start() for t in ts]; [t.join() for t in ts]
+    assert results.count("ok") == 4 and results.count("site") == 8                            # the site-wide limit of 4 held exactly

@@ -326,3 +326,34 @@ def test_the_alerts_tab_labels_a_follow_up(client):
     run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), Outbox(), now=IN_OPEN)
     run_check(FakeProvider({"^NSEI": q("^NSEI", -8)}), Outbox(), now=IN_OPEN)
     assert "(fell further)" in client.get("/alerts").get_data(as_text=True)
+
+
+# ---------------- efficiency and limits in the dip check ----------------
+
+def test_a_quiet_run_makes_no_per_person_history_queries():
+    from tests.test_buckets_usecases import count_queries
+    for i in range(30):
+        user(f"u{i}@x.com", {"^NSEI": 3.0})
+    with count_queries() as seen:
+        run_check(FakeProvider({"^NSEI": q("^NSEI", -1)}), Outbox(), now=IN_OPEN)           # nobody's stock has fallen past their level
+    assert not [s for s in seen if "alerts_sent.user_id IN" in s]
+    with count_queries() as seen:
+        out = Outbox()
+        run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), out, now=IN_OPEN)
+    assert len(out.sent) == 30
+    history = [s for s in seen if "alerts_sent.user_id IN" in s]
+    assert len(history) == 2, history                                                          # two lookups for all 30 people, not sixty
+
+
+def test_when_the_sending_time_runs_out_the_rest_wait_for_the_next_run_and_nothing_is_lost(monkeypatch):
+    from buydips import config
+    for i in range(3):
+        user(f"t{i}@x.com", {"^NSEI": 3.0})
+    monkeypatch.setattr(config, "ALERT_TIME_BUDGET_SECONDS", -1)
+    first = Outbox()
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), first, now=IN_OPEN)
+    assert first.sent == []                                                                    # out of time at once: nobody emailed, nothing recorded
+    monkeypatch.setattr(config, "ALERT_TIME_BUDGET_SECONDS", 420)
+    second = Outbox()
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), second, now=IN_OPEN)
+    assert len(second.sent) == 3

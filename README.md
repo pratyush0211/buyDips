@@ -20,7 +20,7 @@ and share images. The Movers page (the landing page after sign-in) lists what yo
 and has to be earned: a free headline check (Google News, Yahoo as fallback) decides whether there is anything to explain; followed stocks
 are explained automatically each week, only the top `MOVERS_AI_OTHERS_PER_KIND` movers and fallers nobody follows are, and anyone can press
 **Why?** (limited to `WHY_PER_USER_DAILY` a day). Every answer is saved per stock and reused for `MOVERS_ANSWER_DAYS` days, shared by everyone. A person's own stocks are recalculated from current prices each time the page opens (`MOVERS_FRESH_HOURS`), so their view is never stale; the Saturday run also sends the weekly email. The weekly email goes only to people
-who opted in to brief emails, and dip alerts mention when the stock was also flagged by the scan, so it is one email, not two.
+who opted in to brief emails, and dip alerts mention when the stock was also on this week's list of big fallers, so it is one email, not two.
 
 ## Run locally
 

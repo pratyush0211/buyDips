@@ -64,6 +64,9 @@ ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").strip()
 # Optional public contact address shown in the footer and privacy page.
 CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 
+ALERT_TIME_BUDGET_SECONDS = int(os.getenv("ALERT_TIME_BUDGET_SECONDS", "420"))   # stop sending dip emails after this long in one run; the rest go on the next run (the job has a 10 minute limit)
+TRUSTED_PROXY_HOPS = int(os.getenv("TRUSTED_PROXY_HOPS", "1"))                 # proxies between a visitor and the app that add their own entry to X-Forwarded-For (Render: 1; behind Cloudflare too: 2)
+SESSION_DAYS = int(os.getenv("SESSION_DAYS", "90"))                       # how long a sign-in lasts on a device
 LOGIN_LINK_MINUTES = 15
 LOGIN_LINK_COOLDOWN_SECONDS = 60
 LOGIN_PER_IP_HOURLY = int(os.getenv("LOGIN_PER_IP_HOURLY", "10"))    # sign-in emails one network may ask for per hour (a shared office or hostel is still fine)

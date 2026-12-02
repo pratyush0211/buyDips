@@ -27,6 +27,14 @@
   {% else %}
 
   {% if welcome %}<p class="mv-welcome">You're all set. Here is how your stocks are doing right now. We'll email you when one moves a lot.</p>{% endif %}
+  {% if emailed %}<p class="mv-welcome" role="status">Done. We'll email you a summary each Saturday, and on mornings when something important happens to a stock you follow. You can turn this off in Settings.</p>
+  {% elif welcome and not user.brief_email %}
+  <form method="post" action="/settings/brief" class="mv-optin">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="on" value="1"><input type="hidden" name="back" value="movers">
+    <p><b>Want a weekly summary by email?</b> Once a Saturday, and only if one of your stocks rose or fell a lot, plus a note on mornings when there is important news on your stocks. Quiet weeks send nothing.</p>
+    <button class="btn btn-primary btn-sm">Yes, email me</button>
+  </form>
+  {% endif %}
   {% if m.refreshing %}<p class="mv-calm" data-refreshing role="status">Updating your prices. This page will refresh by itself in a few seconds.</p>{% endif %}
   {% if m.loading %}<p class="mv-calm">We're still fetching prices for {{ m.loading }} of your stocks. Refresh in a minute.</p>{% endif %}
   <section class="mv-hero" aria-label="Your stocks this week">

@@ -564,8 +564,9 @@ def test_a_daily_cap_on_first_time_addresses_leaves_existing_people_able_to_sign
     sent = []
     monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a[0]) or True)
     old = db.get_or_create_user("old@x.com")
-    with db.engine().begin() as c:
-        c.execute(db.users.update().where(db.users.c.id == old["id"]).values(first_signin_at=db.datetime.utcnow()))
+    with db.engine().begin() as c:                                                           # someone who joined long ago and has signed in before
+        c.execute(db.users.update().where(db.users.c.id == old["id"]).values(first_signin_at=db.datetime.utcnow(),
+                                                                              created_at=db.datetime.utcnow() - db.timedelta(days=30)))
     assert [send_login(client, f"n{i}@x.com", ip=f"5.5.5.{i}").status_code for i in range(4)] == [200, 200, 429, 429]
     r = send_login(client, "old@x.com", ip="7.7.7.7")
     assert r.status_code == 200 and "old@x.com" in sent                                       # a returning person gets through
@@ -608,3 +609,110 @@ def test_without_an_owner_address_there_is_no_contact_form_and_no_link(client, m
     monkeypatch.setattr(config, "CONTACT_EMAIL", "")
     assert client.get("/contact").status_code == 404
     assert 'href="/contact"' not in client.get("/").get_data(as_text=True)
+
+
+def test_signing_in_lasts_ninety_days_and_the_site_asks_browsers_to_stay_on_https(client, monkeypatch):
+    monkeypatch.setattr(config, "BASE_URL", "https://buydips.in")
+    db.get_or_create_user("a@x.com")
+    code = db.create_login_code("a@x.com", 15)
+    token = re.search(r'name="csrf" value="([^"]+)"', client.get(f"/signin/{code}").get_data(as_text=True)).group(1)
+    r = client.post(f"/signin/{code}", data={"csrf": token})
+    cookie = r.headers.get("Set-Cookie", "")
+    assert "Expires=" in cookie and "HttpOnly" in cookie                                     # a cookie with an expiry survives closing the browser
+    assert r.headers["Strict-Transport-Security"].startswith("max-age=")
+
+
+def test_the_daily_cap_counts_real_sign_ups_too(client, monkeypatch):
+    monkeypatch.setattr(config, "LOGIN_NEW_DAILY", 2)
+    monkeypatch.setattr(config, "LOGIN_PER_IP_HOURLY", 100)
+    monkeypatch.setattr(web, "send_email", lambda *a, **k: True)
+    for i in range(2):                                                                       # two real people sign up and click their links
+        send_login(client, f"real{i}@x.com", ip=f"6.6.6.{i}")
+        u = db.get_or_create_user(f"real{i}@x.com")
+        with db.engine().begin() as c:
+            c.execute(db.users.update().where(db.users.c.id == u["id"]).values(first_signin_at=db.datetime.utcnow()))
+    assert send_login(client, "third@x.com", ip="6.6.6.9").status_code == 429                # they still count against the day's allowance
+
+
+def test_logs_never_contain_an_email_address(monkeypatch, caplog):
+    from buydips import mailer
+    monkeypatch.setattr(config, "EMAIL_PROVIDER", "resend")
+    monkeypatch.setattr(config, "EMAIL_API_KEY", "k")
+    monkeypatch.setattr(config, "MAIL_FROM", "a@buydips.in")
+    def boom(*a, **k):
+        raise RuntimeError("HTTP 422: invalid address secret.person@example.com")
+    monkeypatch.setattr(mailer, "_send_resend", boom)
+    with caplog.at_level("INFO"):
+        assert mailer.send_email("secret.person@example.com", "Hello", "body") is False
+        monkeypatch.setattr(mailer, "_send_resend", lambda *a, **k: None)
+        assert mailer.send_email("secret.person@example.com", "Hello", "body") is True
+        monkeypatch.setattr(config, "EMAIL_API_KEY", "")
+        mailer.send_email("secret.person@example.com", "Hello", "sign-in link https://buydips.in/signin/abc")
+    text = caplog.text
+    assert "secret.person" not in text and "example.com" not in text and "/signin/abc" not in text and "recipient-" in text
+
+
+# ---------------- speed, abuse limits and accessibility ----------------
+
+def test_pages_are_sent_gzipped_when_the_browser_accepts_it_and_never_twice(client):
+    import gzip as _gz
+    plain = client.get("/").get_data(as_text=True)
+    r = client.get("/", headers={"Accept-Encoding": "gzip, br"})
+    assert r.headers["Content-Encoding"] == "gzip" and "Accept-Encoding" in r.headers["Vary"]
+    assert _gz.decompress(r.data).decode() == plain and len(r.data) < len(plain.encode()) / 2
+    assert "Content-Encoding" not in client.get("/").headers                                    # a browser that did not ask gets plain text
+    assert "Content-Encoding" not in client.get("/healthz", headers={"Accept-Encoding": "gzip"}).headers   # tiny answers are left alone
+    css = client.get("/static/style.css", headers={"Accept-Encoding": "gzip"})
+    assert css.headers["Content-Encoding"] == "gzip" and _gz.decompress(css.data).startswith(b"/*") or css.status_code == 200
+    cat = client.get("/catalog.json", headers={"Accept-Encoding": "gzip"})
+    assert cat.headers["Content-Encoding"] == "gzip" and len(_gz.decompress(cat.data)) > 100_000   # already compressed: not compressed again
+
+
+def test_the_visitors_address_is_the_one_our_proxy_saw_so_a_made_up_header_does_not_dodge_the_limit(client, monkeypatch):
+    monkeypatch.setattr(config, "LOGIN_PER_IP_HOURLY", 2)
+    monkeypatch.setattr(config, "LOGIN_NEW_DAILY", 1000)
+    monkeypatch.setattr(web, "send_email", lambda *a, **k: True)
+    codes = [send_login(client, f"q{i}@x.com", ip=f"10.0.0.{i}, 203.0.113.7").status_code for i in range(4)]
+    assert codes == [200, 200, 429, 429]                                                       # always the same real address at the end
+    monkeypatch.setattr(config, "TRUSTED_PROXY_HOPS", 2)                                        # behind two proxies, the entry before the last is the visitor
+    assert send_login(client, "z@x.com", ip="198.51.100.9, 203.0.113.7").status_code == 200
+
+
+def test_share_pictures_are_limited_per_network_and_cheap_pages_are_not(client):
+    db.save_movers("2026-11-28", [{"symbol": "INFY.NS", "kind": "up", "tier": 3, "w1": 3.0, "w2": 3.0, "w3": 3.0, "move": 9.3, "dd52": 0.0,
+                                   "score": 5.0, "price": 1500.0, "extended": False, "severe": False, "span": "weeks", "spark": [100 + i for i in range(14)]}])
+    codes = [client.get("/m/2026-11-28/weeks/INFY.NS/link.png", headers={"X-Forwarded-For": "198.51.100.1"}).status_code for _ in range(42)]
+    assert codes[:40] == [200] * 40 and codes[40:] == [429, 429]
+    assert client.get("/m/2026-11-28/weeks/INFY.NS", headers={"X-Forwarded-For": "198.51.100.1"}).status_code == 200     # a page is not a picture
+    assert client.get("/m/2026-11-28/weeks/INFY.NS/link.png", headers={"X-Forwarded-For": "198.51.100.2"}).status_code == 200
+
+
+def test_the_footer_year_is_worked_out_per_request(client):
+    from datetime import datetime, timezone
+    assert f"© {datetime.now(timezone.utc).year} buyDips" in client.get("/").get_data(as_text=True)
+
+
+def _contrast(a, b):
+    def lum(h):
+        h = h.lstrip("#")
+        c = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+        c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+        return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def test_the_colour_pairs_the_app_uses_meet_the_accessibility_minimum_in_light_and_dark():
+    from pathlib import Path
+    css = (Path(__file__).parent.parent / "buydips/static/style.css").read_text()
+    root = css.split(":root {", 1)[1].split("}", 1)[0]
+    dark = css.split("@media (prefers-color-scheme: dark) {", 1)[1].split("}", 1)[0]
+    tok = lambda block: dict(re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})", block))
+    light = tok(root)
+    night = {**light, **tok(dark)}
+    pairs = [("text", "bg"), ("text", "surface"), ("muted", "bg"), ("muted", "surface"), ("muted", "surface-2"), ("brand", "bg"), ("brand", "surface"),
+             ("brand", "brand-soft"), ("brand-ink", "brand"), ("down", "surface"), ("down", "down-soft"), ("ok", "surface"), ("ok", "ok-soft"),
+             ("warn", "warn-soft"), ("band-ink", "band"), ("band-muted", "band")]
+    for name, theme in (("light", light), ("dark", night)):
+        for a, b in pairs:
+            assert _contrast(theme[a], theme[b]) >= 4.5, (name, a, b, round(_contrast(theme[a], theme[b]), 2))

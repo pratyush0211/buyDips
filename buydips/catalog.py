@@ -32,9 +32,15 @@ def currency_symbol(symbol: str) -> str:
 TRADED = ("stock", "etf")
 
 
+_SEARCH_TEXT: Dict[str, str] = {}
+
+
 def search_text(item: dict) -> str:
-    """Lower-case text the watchlist search box matches against."""
-    return " ".join([item["name"], item["symbol"], ALIASES.get(item["symbol"], "")]).strip().lower()
+    """Lower-case text the watchlist and bucket search boxes match against (worked out once per stock)."""
+    t = _SEARCH_TEXT.get(item["symbol"])
+    if t is None:
+        t = _SEARCH_TEXT[item["symbol"]] = " ".join([item["name"], item["symbol"], ALIASES.get(item["symbol"], "")]).strip().lower()
+    return t
 
 
 def is_listed(item: dict) -> bool:

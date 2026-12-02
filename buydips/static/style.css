@@ -745,3 +745,5 @@ html, body { overflow-x: clip; }
 .contactform .btn { margin-top: 16px; }
 .contactform .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
 .formerror { margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: #fdecec; color: #c62828; font-size: 15px; }
+.mv-optin { margin: 0 0 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.mv-optin p { margin: 0 0 10px; font-size: 15px; line-height: 1.5; }
