@@ -17,7 +17,6 @@
           {% if r.risk and r.risk.level != "steady" %}<span class="mv-tag mv-risk-{{ r.risk.level }}">{{ r.risk.label }}</span>{% endif %}
           {% if r.symbol in have %}<span class="mv-tag">Already on your watchlist</span>{% endif %}
         </span>
-        <a class="th-more" href="/s/{{ r.symbol|urlencode }}">Details</a>
       </li>
       {% endfor %}
     </ul>

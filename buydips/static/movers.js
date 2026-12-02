@@ -43,10 +43,3 @@
 })();
 
 
-// Tapping a stock's card (anywhere that is not a button or link) opens its details page.
-document.addEventListener("click", function (e) {
-  var card = e.target.closest(".mv-card[data-detail]");
-  if (!card || e.target.closest("a, button, summary, details, input, select, textarea, label")) return;
-  if (window.getSelection && String(window.getSelection())) return;
-  window.location.href = card.getAttribute("data-detail");
-});

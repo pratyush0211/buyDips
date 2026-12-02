@@ -217,31 +217,9 @@ def _num(v):
     return None if f != f or f in (float("inf"), float("-inf")) else f
 
 
-_STATEMENT_ROWS = {
-    "income": ("Total Revenue", "Operating Income", "Net Income", "Basic EPS"),
-    "balance": ("Total Assets", "Total Debt", "Cash And Cash Equivalents", "Stockholders Equity"),
-    "cash": ("Operating Cash Flow", "Capital Expenditure", "Free Cash Flow"),
-}
-
-
-def _statement(frame, wanted):
-    """{"years": [2025, 2024, ...], "rows": {label: [value or None, ...]}} from a Yahoo statement table (newest year first), or None."""
-    try:
-        if frame is None or frame.empty:
-            return None
-        cols = list(frame.columns)[:4]
-        rows = {}
-        for label in wanted:
-            if label in frame.index:
-                rows[label] = [_num(frame.loc[label, c]) for c in cols]
-        return {"years": [getattr(c, "year", None) for c in cols], "rows": rows} if rows else None
-    except Exception:  # noqa: BLE001
-        return None
-
-
 def stock_facts(symbols: Iterable[str], workers: int = 6, budget_seconds: float = 600) -> Dict[str, dict]:
     """Everything Yahoo says about each stock that the details page shows: profile, valuation, risk, health, income, analysts, the next
-    results date, ownership and the three financial statements. {symbol: {...}}. Symbols it cannot answer for, or that are left when the
+    results date and ownership. {symbol: {...}}. Symbols it cannot answer for, or that are left when the
     time budget ends, are simply absent. Pages never call this: a background job does, and pages read what it stored."""
     import yfinance as yf
     symbols = list(symbols)
@@ -282,15 +260,7 @@ def stock_facts(symbols: Iterable[str], workers: int = 6, budget_seconds: float 
             "holders": {"institutions": g("heldPercentInstitutions"), "insiders": g("heldPercentInsiders")},
             "earnings": {"next": nxt},
             "currency": info.get("financialCurrency") or info.get("currency"), "price_currency": info.get("currency"),
-            "statements": {},
         }
-        for name, attr in (("income", "income_stmt"), ("balance", "balance_sheet"), ("cash", "cashflow")):
-            try:
-                st = _statement(getattr(t, attr), _STATEMENT_ROWS[name])
-            except Exception:  # noqa: BLE001
-                st = None
-            if st:
-                out["statements"][name] = st
         return sym, out
 
     with ThreadPoolExecutor(workers) as pool:

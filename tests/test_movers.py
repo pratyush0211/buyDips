@@ -1198,63 +1198,33 @@ def test_results_date_wording_only_within_two_weeks():
     assert t("2026-12-17") is None and t("2026-11-30") is None and t(None) is None and t("soon") is None
 
 
-def test_stored_details_are_saved_requested_and_gathered_requested_first(monkeypatch):
-    assert db.facts_get("INFY.NS") is None
-    db.facts_request("ITC.NS"); db.facts_request("ITC.NS")                                        # asking twice is harmless
-    assert db.facts_todo(["TCS.NS", "INFY.NS"], 14, 10) == ["ITC.NS", "TCS.NS", "INFY.NS"]         # the one someone opened comes first
+def test_stored_details_are_saved_and_gathered_followed_stocks_first(monkeypatch):
+    assert db.facts_todo(["TCS.NS", "INFY.NS"], 14, 10) == ["TCS.NS", "INFY.NS"]
     got = []
     def fake(symbols, **k):
         got.append(list(symbols))
-        return {**_facts_for("INFY.NS"), **_facts_for("ITC.NS")}
+        return _facts_for("INFY.NS")
     out = movers.refresh_facts({"TCS.NS"}, {"INFY.NS"}, fetch=fake)
-    assert out == {"asked": 3, "got": 2} and got[0] == ["ITC.NS", "TCS.NS", "INFY.NS"]
+    assert out == {"asked": 2, "got": 1} and got[0] == ["TCS.NS", "INFY.NS"]
     light = db.facts_light()
     assert light["INFY.NS"]["sector"] == "Technology" and light["INFY.NS"]["beta"] == 0.9 and light["INFY.NS"]["next_earnings"]
-    assert db.facts_get("INFY.NS")["valuation"]["pe"] == 24.5
-    assert db.facts_todo(["INFY.NS", "ITC.NS"], 14, 10) == []                                       # fresh: nothing to do
+    assert db.facts_todo(["INFY.NS"], 14, 10) == []                                                 # fresh: nothing to do
     monkeypatch.setattr(config, "FACTS_PER_RUN", 1)
     assert len(db.facts_todo(["A.NS", "B.NS", "C.NS"], 14, config.FACTS_PER_RUN)) == 1
 
 
-def test_cards_show_sector_risk_and_results_date_and_open_the_stock_page(client):
+def test_cards_show_sector_risk_and_results_date(client):
     sign_in(client)
     _sized_market()
     db.facts_save(_facts_for("INFY.NS"))
     html = client.get("/movers").get_data(as_text=True)
     card = html.split('id="s-INFY-NS"')[1].split('<li class="mv-card')[0]
-    assert "Technology" in card and "Results in 3 days" in card and "mv-risk-" in card and 'href="/s/INFY.NS"' in card and 'data-detail="/s/INFY.NS"' in html
+    assert "Technology" in card and "Results in 3 days" in card and "mv-risk-" in card and "/s/" not in html
     assert "Results in" not in html.split('id="s-TCS-NS"')[1].split('<li class="mv-card')[0]                       # TCS has no stored details: no chip, no guess
 
 
-def test_the_stock_page_reads_only_stored_data_and_notes_a_request_when_there_is_none(client, monkeypatch):
-    from buydips import data
-    monkeypatch.setattr(data, "stock_facts", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a page must never call the provider")))
-    monkeypatch.setattr(data.YahooProvider, "fetch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("nor fetch prices")))
-    assert client.get("/s/INFY.NS").status_code == 302                                              # signed-in only
-    sign_in(client)
-    assert client.get("/s/NOPE.NS").status_code == 404 and client.get("/s/%5ENSEI").status_code == 404   # unknown, or an index
-    html = client.get("/s/INFY.NS").get_data(as_text=True)
-    assert 'id="st-live"' in html and "Getting the latest details" in html and "Infosys" in html          # the page loads first, then asks for the details
-    assert db.facts_todo([], 14, 5) == ["INFY.NS"]                                                  # noted for the next run
-    db.facts_save(_facts_for("INFY.NS"))
-    db.save_caps({"INFY.NS": 70e9})
-    db.save_brief("INFY.NS", date.today().isoformat(), True, 8, "Infosys wins a large deal", {"points": []})
-    html = client.get("/s/INFY.NS").get_data(as_text=True)
-    for text in ("Technology", "P/E ratio", "24.5", "Beta", "0.90", "Profit margin", "18.0%", "2.50%", "Average target price", "Held by big institutions", "55.0%",
-                 "Results in 3 days", "Large company", "Sales (revenue)", "1.60 lakh crore", "Profit per share", "72.50", "Infosys wins a large deal",
-                 "Makes software for banks", "Add to my watchlist", "not investment advice"):
-        assert text in html, text
-    assert 'id="st-live"' not in html                                                              # fresh details stored: nothing more to load
 
 
-def test_the_stock_page_can_add_the_stock_to_the_watchlist(client):
-    sign_in(client)
-    uid = db.get_or_create_user("a@x.com")["id"]
-    r = client.post("/s/INFY.NS/watch", data={"csrf": csrf(client, "/s/INFY.NS")})
-    assert r.status_code == 302 and "INFY.NS" in db.get_subscriptions(uid)
-    html = client.get("/s/INFY.NS").get_data(as_text=True)
-    assert "On your watchlist" in html and "Add to my watchlist" not in html
-    assert client.post("/s/INFY.NS/watch", data={}).status_code in (400, 403)                      # CSRF required
 
 
 def test_theme_lists_are_real_catalog_stocks_and_can_be_added_to_a_watchlist_or_made_into_a_bucket(client):
@@ -1288,94 +1258,14 @@ def test_watchlist_and_buckets_offer_theme_ideas(client):
     assert 'href="/themes/bluechip"' in client.get("/buckets").get_data(as_text=True)
 
 
-def _live(client, sym="INFY.NS"):
-    return client.post(f"/s/{sym}/details", data={"csrf": csrf(client, f"/s/{sym}")})
 
 
-def test_opening_a_stock_with_no_details_fetches_just_that_stock_once_and_saves_it_for_everyone(client, monkeypatch):
-    from buydips import data
-    asked = []
-    def fake(symbols, **k):
-        asked.append(list(symbols))
-        return _facts_for("INFY.NS")
-    monkeypatch.setattr(data, "stock_facts", fake)
-    assert client.post("/s/INFY.NS/details").status_code == 401                                    # signed-in only
-    sign_in(client)
-    assert client.post("/s/INFY.NS/details", data={}).status_code in (400, 403)                    # CSRF is required
-    assert client.post("/s/NOPE.NS/details", data={"csrf": csrf(client, "/movers")}).status_code == 404
-    r = _live(client).get_json()
-    assert r["ok"] is True and asked == [["INFY.NS"]]                                              # only this stock, not a batch
-    assert db.facts_get("INFY.NS")["valuation"]["pe"] == 24.5 and db.facts_light()["INFY.NS"]["sector"] == "Technology"
-    assert _live(client).get_json()["ok"] is True and len(asked) == 1                              # now stored: nobody asks Yahoo again
-    other = client.application.test_client()
-    with other.session_transaction() as s:
-        s["uid"] = db.get_or_create_user("b@x.com")["id"]
-    assert "P/E ratio" in other.get("/s/INFY.NS").get_data(as_text=True) and len(asked) == 1       # another person reads it straight from our database
 
 
-def test_a_failed_live_lookup_is_not_charged_pauses_that_stock_and_says_so(client, monkeypatch):
-    from buydips import data
-    sign_in(client)
-    uid = db.get_or_create_user("a@x.com")["id"]
-    calls = []
-    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: calls.append(1) or {})
-    r = [ _live(client).get_json() for _ in range(3) ]
-    assert all(x["ok"] is False for x in r) and "couldn't get the details" in r[0]["text"] and len(calls) == 1      # taps two and three never reached Yahoo
-    assert db.facts_get("INFY.NS") is None
-    assert db.claim_read(uid, 40, 500, "facts") == "ok"                                            # and none of it used up the allowance
 
 
-def test_live_lookups_are_limited_per_person_and_for_the_site(client, monkeypatch):
-    from buydips import data
-    sign_in(client)
-    monkeypatch.setattr(config, "FACTS_LIVE_PER_USER_DAILY", 2)
-    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: {s: _facts_for(s)[s] if s in _facts_for(s) else _facts_for("INFY.NS")["INFY.NS"] for s in symbols})
-    outs = [_live(client, s).get_json() for s in ("INFY.NS", "TCS.NS", "WIPRO.NS")]
-    assert [o["ok"] for o in outs] == [True, True, False] and "a lot of stocks today" in outs[2]["text"]
-    monkeypatch.setattr(config, "FACTS_LIVE_PER_USER_DAILY", 40)
-    monkeypatch.setattr(config, "FACTS_LIVE_DAILY_BUDGET", 2)
-    assert "very busy" in _live(client, "ITC.NS").get_json()["text"]
 
 
-def test_a_slow_provider_never_holds_a_database_connection_and_gives_up_cleanly(client, monkeypatch):
-    import threading, time as _t
-    from buydips import data
-    sign_in(client)
-    uid = db.get_or_create_user("a@x.com")["id"]
-    release = threading.Event()
-    seen = {}
-    def slow(symbols, **k):
-        seen["checked_out"] = db.engine().pool.checkedout() if hasattr(db.engine().pool, "checkedout") else 0
-        release.wait(5)
-        return {}
-    monkeypatch.setattr(data, "stock_facts", slow)
-    r = _live(client).get_json()
-    release.set()
-    assert r["ok"] is False and seen["checked_out"] == 0                                           # nothing was held on the database while Yahoo was awaited
-    assert db.claim_read(uid, 40, 500, "facts") == "ok"                                            # and the failure was not charged
 
 
-def test_an_unexpected_error_in_a_live_lookup_is_a_friendly_answer_not_a_server_error(client, monkeypatch):
-    from buydips import data
-    sign_in(client)
-    uid = db.get_or_create_user("a@x.com")["id"]
-    monkeypatch.setattr(db, "facts_save", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database trouble")))
-    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: _facts_for("INFY.NS"))
-    r = _live(client)
-    assert r.status_code == 200 and r.get_json()["ok"] is False and "couldn't get the details" in r.get_json()["text"]
-    assert db.claim_read(uid, 40, 500, "facts") == "ok"
 
-
-def test_old_details_are_fetched_again_when_the_stock_is_opened(client, monkeypatch):
-    from buydips import data
-    from sqlalchemy import update
-    sign_in(client)
-    db.facts_save(_facts_for("INFY.NS"))
-    assert 'id="st-live"' not in client.get("/s/INFY.NS").get_data(as_text=True)
-    with db.engine().begin() as c:
-        c.execute(update(db.facts).values(updated_at=db._now() - timedelta(days=40)))
-    html = client.get("/s/INFY.NS").get_data(as_text=True)
-    assert 'id="st-live"' in html and "Checking for newer details" in html and "P/E ratio" in html   # shows what it has while it checks
-    got = []
-    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: got.append(1) or _facts_for("INFY.NS"))
-    assert _live(client).get_json()["ok"] is True and got == [1]

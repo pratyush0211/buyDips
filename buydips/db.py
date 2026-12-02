@@ -964,25 +964,6 @@ def facts_light() -> Dict[str, dict]:
     return {r["symbol"]: dict(r) for r in rows}
 
 
-def facts_get(symbol: str) -> Optional[dict]:
-    """The stored details of one stock ({..., "updated_at": datetime}), or None if we have none yet."""
-    with _auto() as conn:
-        r = conn.execute(select(facts).where((facts.c.symbol == symbol) & facts.c.updated_at.is_not(None))).mappings().first()
-    if not r or not r["data"]:
-        return None
-    d = json.loads(r["data"])
-    d["updated_at"] = r["updated_at"]
-    return d
-
-
-def facts_request(symbol: str) -> None:
-    """Note that someone wanted this stock's details, so the next run gathers it first. Does nothing if it is already noted or stored."""
-    with engine().begin() as conn:
-        if conn.execute(select(facts.c.symbol).where(facts.c.symbol == symbol)).first() is None:
-            try:
-                conn.execute(facts.insert().values(symbol=symbol, requested_at=_now()))
-            except IntegrityError:
-                pass
 
 
 def facts_todo(symbols, max_age_days: int, limit: int) -> list:
@@ -1208,12 +1189,6 @@ def quotes_for_buckets(user_id: int, bucket_id: Optional[int] = None) -> Dict[st
         rows = conn.execute(select(quotes_cache).where(quotes_cache.c.symbol.in_(sym.scalar_subquery()))).mappings().all()
     return {r["symbol"]: dict(r) for r in rows}
 
-
-def mover_latest_any(symbol: str) -> Optional[dict]:
-    """The newest saved Movers row for one stock (either list), or None: its price, chart points and day for the stock page."""
-    with _auto() as conn:
-        r = conn.execute(select(movers).where(movers.c.symbol == symbol).order_by(movers.c.day.desc(), movers.c.span)).mappings().first()
-    return _mover(r) if r else None
 
 
 def movers_among(symbols, day: str, span: str = "weeks") -> Dict[str, dict]:
