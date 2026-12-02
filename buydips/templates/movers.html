@@ -7,7 +7,7 @@
 {%- if t == 1 %}{{ "Jumped" if k == "up" else "Dropped sharply" }} this {{ u }}
 {%- else %}{{ "Went up" if k == "up" else "Went down" }} {{ t }} {{ u }}s in a row{% endif -%}
 {%- endmacro %}
-{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% endmacro %}
+{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% endmacro %}
 <div class="container app-page mv">
   <header class="large-head tight">
     <h1>Movers</h1>
@@ -99,6 +99,11 @@
     {% if span == "weeks" %}{% if kind == "up" %}Stocks that rose, week after week.{% else %}Stocks that fell sharply, week after week.{% endif %}
     {% else %}{% if kind == "up" %}Stocks that climbed steadily for months, without big drops on the way.{% else %}Stocks that have fallen furthest over the last few months.{% endif %}{% endif %}
     Rarely traded stocks are left out.
+  </p>
+
+  {% if m.built and m.list_path %}<p class="mv-sharelist"><button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ m.list_url }}" data-title="{{ m.list_title }}" data-image="{{ m.list_path }}/story.png">Share the market's biggest risers and fallers</button></p>{% endif %}
+  <p class="mv-sort" aria-label="Order the lists">Order:
+    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
   </p>
 
   <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>

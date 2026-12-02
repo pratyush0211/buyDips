@@ -4,6 +4,8 @@ import base64
 import json
 import threading
 import time
+import zlib
+from contextlib import contextmanager
 import hashlib
 import secrets
 from concurrent.futures import ThreadPoolExecutor
@@ -218,6 +220,44 @@ def keep_warm(seconds: Optional[int] = None) -> None:
             time.sleep(seconds)
 
     threading.Thread(target=loop, name="db-keepalive", daemon=True).start()
+
+
+_stock_locks: Dict[str, threading.Lock] = {}
+_stock_locks_guard = threading.Lock()
+
+
+@contextmanager
+def stock_lock(symbol: str, wait: float = 15.0):
+    """Only one request at a time may research one stock, across every web worker (a database lock on Postgres, a thread lock
+    elsewhere). Yields True once it holds the lock, or False if it could not get it within `wait` seconds. A request that waited
+    should look again for the saved answer, because whoever held the lock has usually just saved one."""
+    deadline = time.monotonic() + wait
+    if engine().dialect.name == "postgresql":
+        key = 8_100_000_000 + zlib.crc32(symbol.encode())
+        conn = engine().connect().execution_options(isolation_level="AUTOCOMMIT")
+        got = False
+        try:
+            while True:
+                got = bool(conn.execute(text("SELECT pg_try_advisory_lock(:k)"), {"k": key}).scalar())
+                if got or time.monotonic() >= deadline:
+                    break
+                time.sleep(0.25)
+            yield got
+        finally:
+            try:
+                if got:
+                    conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+            finally:
+                conn.close()
+    else:
+        with _stock_locks_guard:
+            lock = _stock_locks.setdefault(symbol, threading.Lock())
+        got = lock.acquire(timeout=max(0.0, deadline - time.monotonic()))
+        try:
+            yield got
+        finally:
+            if got:
+                lock.release()
 
 
 def parallel(*fns):

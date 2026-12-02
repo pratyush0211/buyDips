@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}{{ v.title }} · buyDips{% endblock %}
+{% block description %}The market's biggest risers and fallers over {{ v.label }} on {{ v.day_label }}, with the 1 week, 1 month and 3 month move for each.{% endblock %}
+{% block ogtitle %}{{ v.title }}{% endblock %}
+{% block ogdesc %}Biggest risers and fallers of {{ v.total }} on the list. Not investment advice.{% endblock %}
+{% block ogextra %}<meta property="og:image" content="{{ base }}{{ v.path }}/link.png?by={{ v.by }}">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="robots" content="noindex">{% endblock %}
+{% macro table(rows, by) %}
+<div class="mv-tablewrap"><table class="mv-table">
+  <thead><tr><th scope="col">Stock</th>{% for k, w in (("1w", "1 week"), ("1m", "1 month"), ("3m", "3 months")) %}<th scope="col"{% if k == by %} class="by"{% endif %}>{{ w }}</th>{% endfor %}</tr></thead>
+  <tbody>{% for r in rows %}<tr>
+    <th scope="row"><a href="{{ r.path }}"><span class="mv-rank-n">{{ loop.index }}</span>{{ r.name }}</a>{% if r.news %}<small class="mv-tnews">News: {{ r.news }}</small>{% endif %}</th>
+    {% for k in ("1w", "1m", "3m") %}{% set x = r.p[k] %}<td{% if k == by %} class="by"{% endif %}>{% if x is none %}<span class="mv-na">n/a</span>{% else %}{% if x|abs < 0.05 %}<b>0.0%</b>{% else %}<b class="tone-{{ 'up' if x > 0 else 'down' }}">{{ "%+.1f"|format(x) }}%</b>{% endif %}{% endif %}</td>{% endfor %}
+  </tr>{% endfor %}</tbody></table></div>
+{% endmacro %}
+{% block body %}
+<div class="container app-page shared mv-public">
+  <header class="large-head"><div class="kicker">List of {{ v.day_label }}</div><h1>{{ v.title }}</h1>
+    <p>From {{ v.total }} stocks on today's list{% if v.as_of %}, prices as of {{ v.as_of }}{% endif %}. Each stock shows its move over 1 week, 1 month and 3 months.</p></header>
+  <p class="mv-sort" aria-label="Rank by">Rank by:
+    {% for k, w in (("1w", "1 week"), ("1m", "1 month"), ("3m", "3 months")) %}<a href="/l/{{ v.day }}?by={{ k }}"{% if v.by == k %} aria-current="true"{% endif %}>{{ w }}</a>{% endfor %}
+  </p>
+  <h2 class="mv-h">Rising <span>top {{ v.ups|length }}</span></h2>
+  {{ table(v.ups, v.by) }}
+  <h2 class="mv-h">Falling <span>top {{ v.downs|length }}</span></h2>
+  {{ table(v.downs, v.by) }}
+  <div class="sharebtns">
+    <button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ v.url }}" data-title="{{ v.title }}" data-image="{{ v.path }}/story.png?by={{ v.by }}">Share as a picture</button>
+    <a class="btn btn-ghost btn-sm" href="{{ v.path }}/story.png?by={{ v.by }}&amp;download=1">Save picture</a>
+  </div>
+  <p class="fine" data-share-status role="status"></p>
+  <div class="sharecta">
+    <h2>See what's moving in your own stocks</h2>
+    <p>Follow the stocks you care about and see every week which of them rose or fell most, with the news behind it. Free, no password.</p>
+    <a class="btn btn-primary" href="/">{% if user %}Back to my list{% else %}Try buyDips{% endif %}</a>
+  </div>
+  <p class="fine">Moves are worked out from closing prices. News lines were found by AI from linked sources and only appear when something important turned up. For information only. This is not investment advice and not a recommendation to buy or sell anything.</p>
+</div>
+{% endblock %}

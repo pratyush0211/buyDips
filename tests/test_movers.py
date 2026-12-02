@@ -942,3 +942,117 @@ def test_a_tiny_or_missing_market_scan_says_the_list_is_not_built_instead_of_not
     monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 1)
     html = client.get("/movers").get_data(as_text=True)
     assert "hasn't been built yet" not in html and "was updated 4 days ago" in html
+
+
+def test_a_failed_lookup_pauses_that_stock_and_costs_nobody_a_lookup(client, ai, monkeypatch):
+    sign_in(client)
+    db.save_movers("2026-11-28", [result("INFY.NS", score=20.0)])
+    calls = []
+    monkeypatch.setattr(movers, "explain", lambda *a, **k: calls.append(1) or {"state": "failed", "brief": None})
+    for _ in range(3):
+        r = post_why(client, "INFY.NS").get_json()["html"]
+    assert "few minutes" in r and len(calls) == 1                                              # taps two and three never reached the research service
+    assert db.claim_read(db.get_or_create_user("a@x.com")["id"], 5, 4, "why") == "ok"         # and none of it used up the allowance
+
+
+def test_a_request_that_cannot_get_the_stock_lock_is_told_to_wait_and_is_not_charged(client, ai, monkeypatch):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.save_movers("2026-11-28", [result("INFY.NS", score=20.0)])
+    asked = []
+    monkeypatch.setattr(movers, "explain", lambda *a, **k: asked.append(1) or {"state": "failed", "brief": None})
+    real = db.stock_lock
+    monkeypatch.setattr(db, "stock_lock", lambda sym, wait=15.0: real(sym, wait=0.05))
+    with real("INFY.NS") as held:                                                              # another request is researching this stock
+        assert held
+        text = post_why(client, "INFY.NS").get_json()["html"]
+    assert "Someone else is looking this one up" in text and asked == []
+    assert db.claim_read(uid, 5, 4, "why") == "ok"                                              # the allowance was given back
+
+
+def test_a_request_that_waited_finds_the_answer_the_first_one_saved_and_is_refunded(client, ai, monkeypatch):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.save_movers("2026-11-28", [result("INFY.NS", score=20.0)])
+    asked = []
+    monkeypatch.setattr(movers, "explain", lambda *a, **k: asked.append(1) or {"state": "failed", "brief": None})
+    real = db.stock_lock
+    def lock_then_saved(sym, wait=15.0):
+        cm = real(sym, wait=wait)
+        class Saves:
+            def __enter__(self_inner):
+                got = cm.__enter__()
+                db.save_brief(sym, "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "targets": [], "consensus": None, "signals": []})
+                return got                                                                      # the earlier request saves its answer while this one waited
+            def __exit__(self_inner, *exc):
+                return cm.__exit__(*exc)
+        return Saves()
+    monkeypatch.setattr(db, "stock_lock", lock_then_saved)
+    html = post_why(client, "INFY.NS").get_json()["html"]
+    assert "Infosys wins a large deal" in html and asked == []                                  # shown from the saved answer, no new research
+    assert db.claim_read(uid, 5, 4, "why") == "ok"
+
+
+def test_the_stock_lock_is_released_so_the_next_request_can_take_it():
+    with db.stock_lock("TCS.NS") as a:
+        assert a is True
+    with db.stock_lock("TCS.NS", wait=0.05) as b:
+        assert b is True
+
+
+def test_the_lists_can_be_ordered_best_first_by_biggest_move_or_a_to_z_and_the_choice_sticks(client):
+    sign_in(client)
+    db.save_movers("2026-11-28", [{**result("INFY.NS", score=20.0), "move": 9.0}, {**result("TCS.NS", score=5.0), "move": 14.0}, {**result("WIPRO.NS", score=12.0), "move": 11.0}])
+    names = lambda html: [n for n in ("Infosys", "Tata Consultancy", "Wipro") if n in html]
+    pos = lambda html: sorted(names(html), key=lambda n: html.index(f'class="lname">{n}'))
+    page = lambda q="": client.get("/movers" + q).get_data(as_text=True)
+    assert pos(page()) == ["Infosys", "Wipro", "Tata Consultancy"]                             # best first: the existing order
+    assert pos(page("?sort=move")) == ["Tata Consultancy", "Wipro", "Infosys"]                 # biggest move first
+    assert pos(page("?sort=az")) == ["Infosys", "Tata Consultancy", "Wipro"]
+    html = page("?sort=move")
+    assert 'href="/movers?dir=down&amp;span=weeks&amp;sort=move"' in html and 'aria-current="true">Biggest move' in html     # switching direction keeps the order
+    assert pos(page("?sort=nonsense")) == pos(page())                                           # an unknown order falls back to the default
+
+
+def _flagged(sym, kind, closes, **kw):
+    return {**result(sym, kind), "spark": closes, "price": closes[-1], **kw}
+
+
+def test_periods_are_worked_out_from_the_stored_closes_with_nothing_looked_up():
+    up = [100.0 + i for i in range(14)]                                                        # five trading days apart, latest last
+    p = movers.periods({"spark": up})
+    assert p == {"1w": round((113 / 112 - 1) * 100, 1), "1m": round((113 / 109 - 1) * 100, 1), "3m": round((113 / 100 - 1) * 100, 1)}
+    assert movers.periods({"spark": up[-5:]}) == {"1w": p["1w"], "1m": p["1m"], "3m": None}      # too little history for three months
+    assert movers.periods({}) == {"1w": None, "1m": None, "3m": None}
+
+
+def test_the_market_list_ranks_risers_and_fallers_over_the_chosen_period_with_saved_news_and_no_new_ai(client, ai):
+    syms = ["INFY.NS", "TCS.NS", "WIPRO.NS", "HCLTECH.NS", "RELIANCE.NS", "ITC.NS"]
+    rows = [_flagged(s, "up", [100.0] * 13 + [100.0 + 4 * (i + 1)]) for i, s in enumerate(syms[:3])]        # 1 week +4, +8, +12 and the same over 1 and 3 months
+    rows += [_flagged(s, "down", [200.0] + [100.0] * 12 + [100.0 - 3 * (i + 1)]) for i, s in enumerate(syms[3:])]
+    db.save_movers("2026-11-28", rows)
+    db.save_brief("WIPRO.NS", "2026-11-28", True, 8, "Wipro wins a large deal", {"points": []})
+    before = len(ai)
+    html = client.get("/l/2026-11-28?by=1w").get_data(as_text=True)
+    assert "Market movers over 1 week" in html and "News: Wipro wins a large deal" in html
+    ups = html.split("Falling")[0]
+    assert ups.index("Wipro") < ups.index("Tata Consultancy") < ups.index("Infosys")                # biggest 1 week rise first
+    downs = html.split("Falling <span>")[1]
+    assert downs.index("ITC") < downs.index("Reliance") < downs.index("HCL")                         # biggest 1 week fall first
+    assert "+12.0%" in html and "-9.0%" in html and 'class="by"' in html
+    month = client.get("/l/2026-11-28?by=3m").get_data(as_text=True)
+    assert "Market movers over 3 months" in month and "-51.5%" in month                              # the 3 month column tells a different story
+    assert len(ai) == before                                                                          # reading the list never asks AI
+    assert client.get("/l/2026-11-28?by=9y").status_code == 404 and client.get("/l/2020-01-01").status_code == 404
+    for fmt in ("story", "link"):
+        img = client.get(f"/l/2026-11-28/{fmt}.png?by=1m")
+        assert img.status_code == 200 and img.data[:4] == b"\x89PNG"
+    sign_in(client)
+    assert 'data-image="/l/2026-11-28/story.png"' in client.get("/movers").get_data(as_text=True)
+
+
+def test_a_tiny_scan_has_no_shareable_market_list(client, monkeypatch):
+    monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 40)
+    db.save_movers("2026-11-28", [_flagged("INFY.NS", "up", [100.0 + i for i in range(14)])])
+    assert client.get("/l/2026-11-28").status_code == 404
+

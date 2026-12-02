@@ -63,6 +63,19 @@ def _spark(closes: List[float]) -> List[float]:
     return [round(closes[-1 - 5 * k], 4) for k in range(min(13, (n - 1) // 5), -1, -1)]
 
 
+PERIODS = (("1w", "1 week", 1), ("1m", "1 month", 4), ("3m", "3 months", 13))     # key, words, steps of five trading days back
+
+
+def periods(r: dict) -> dict:
+    """The move over 1 week, 1 month and 3 months, worked out from the stored closes (five trading days apart, latest last), with
+    no price lookup. A period the stored history is too short for is None."""
+    sp = r.get("spark") or []
+    out = {}
+    for key, _words, steps in PERIODS:
+        out[key] = round((sp[-1] / sp[-1 - steps] - 1.0) * 100.0, 1) if len(sp) > steps and sp[-1 - steps] else None
+    return out
+
+
 def _pct(a: float, b: float) -> float:
     return (a / b - 1.0) * 100.0
 
@@ -460,13 +473,17 @@ def story(m: dict, currency: str) -> List[str]:
 TIERS = (3, 2, 1)
 
 
-def layout(rows: List[dict], followed: Set[str], kind: str, span: str = "weeks", shown: int = 15, more: int = 45) -> dict:
+SORTS = {"best": lambda r: -r["score"], "move": lambda r: -abs(r["move"]), "az": lambda r: r.get("name") or r["symbol"]}
+
+
+def layout(rows: List[dict], followed: Set[str], kind: str, span: str = "weeks", shown: int = 15, more: int = 45, sort: str = "best") -> dict:
     """{"mine": {tier: [rows]}, "others": {tier: (first rows, further rows, total)}} for one direction ("up" or "down") over
     weeks or months. Everything the person follows is listed in full, ahead of everything else; the rest is capped per group."""
     pick = [r for r in rows if r["kind"] == kind and r.get("span", "weeks") == span]
-    mine = {t: sorted((r for r in pick if r["tier"] == t and r["symbol"] in followed), key=lambda r: -r["score"]) for t in TIERS}
+    key = SORTS.get(sort, SORTS["best"])
+    mine = {t: sorted((r for r in pick if r["tier"] == t and r["symbol"] in followed), key=key) for t in TIERS}
     others = {}
     for t in TIERS:
-        rest = sorted((r for r in pick if r["tier"] == t and r["symbol"] not in followed), key=lambda r: -r["score"])
+        rest = sorted((r for r in pick if r["tier"] == t and r["symbol"] not in followed), key=key)
         others[t] = (rest[:shown], rest[shown:shown + more], len(rest))
     return {"mine": mine, "others": others, "n_mine": sum(len(v) for v in mine.values()), "n_others": sum(v[2] for v in others.values())}

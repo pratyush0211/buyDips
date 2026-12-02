@@ -404,6 +404,97 @@ def render_mover(model: dict, kind: str = "story") -> bytes:
     return data
 
 
+def _pct_text(v) -> str:
+    return "n/a" if v is None else "0.0%" if abs(v) < 0.05 else f"{v:+.1f}%"
+
+
+def _pct_color(v) -> str:
+    return MUTED if v is None or abs(v) < 0.05 else UP if v > 0 else DOWN
+
+
+def _table(d, label, tone, rows, x0, x1, y, row_h, size, by, head, cols):
+    """One block of a movers picture: a heading line with the period names, then a row per stock (rank, name, the moves)."""
+    words = {"1w": "1 WEEK", "1m": "1 MONTH", "3m": "3 MONTHS"}
+    _t(d, (x0, y + head / 2), label, font("Geist-Bold.ttf", 22), UP if tone == "up" else DOWN, anchor="lm", spacing=4)
+    for key, cx in cols:
+        _t(d, (cx, y + head / 2), words[key], font("Geist-Bold.ttf", 17), INK if key == by else MUTED, anchor="rm")
+    y += head
+    left = min(cx for _, cx in cols)
+    vf = font("Geist-Bold.ttf", size)
+    for i, st in enumerate(rows):
+        mid = y + row_h / 2
+        _t(d, (x0, mid), str(i + 1), font("Geist-Bold.ttf", size - 6), MUTED, anchor="lm")
+        for key, cx in cols:
+            v = st["p"][key]
+            _t(d, (cx, mid), _pct_text(v), vf, _pct_color(v), anchor="rm")
+        width = int(left - x0 - 58 - 90 - d.textlength(_pct_text(-88.8), font=vf) / S)
+        f, nm = _name_fit(d, st["name"], "Geist-Medium.ttf", size, max(120, width), size - 10)
+        _t(d, (x0 + 46, mid), nm, f, INK, anchor="lm")
+        if i < len(rows) - 1:
+            d.line([(x0 * S, (y + row_h) * S), (x1 * S, (y + row_h) * S)], fill=LINE, width=S)
+        y += row_h
+    return y
+
+
+def _list_story(m: dict) -> Image.Image:
+    W, H = SIZES["story"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 72, 60, 60)
+    _wordmark(d, 148, 108, 58)
+    end = _title(d, m["title"], 170, W - 144, 74, 290, 72)
+    _t(d, (72, end + 28), m["sub"], font("Geist-Medium.ttf", 28), MUTED)
+    top = end + 66
+    _box(d, 56, top, W - 56, H - 150, 30, WHITE, LINE)
+    x0, x1 = 96, W - 96
+    cols = [("1w", x1 - 300), ("1m", x1 - 150), ("3m", x1)]
+    ups, downs = m["ups"][:5], m["downs"][:5]
+    row_h = min(76, (H - 150 - top - 70 - 40 - 24) / max(1, len(ups) + len(downs)))
+    y = _table(d, "RISING", "up", ups, x0, x1, top + 24, row_h, 30, m["by"], 40, cols) + 22
+    _table(d, "FALLING", "down", downs, x0, x1, y, row_h, 30, m["by"], 40, cols)
+    _t(d, (72, H - 104), "Full list at buydips.in" + (f"  ·  prices as of {m['as_of']}" if m.get("as_of") else ""), font("Geist-Bold.ttf", 30), INK)
+    _t(d, (72, H - 58), "For information only, not investment advice.", font("Geist-Regular.ttf", 26), MUTED)
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def _list_link(m: dict) -> Image.Image:
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 44, 48)
+    _wordmark(d, 118, 84, 46)
+    _title(d, m["title"], 150, 430, 54, 440, 60)
+    _t(d, (60, H - 96), m["sub"], font("Geist-Medium.ttf", 22), MUTED)
+    _t(d, (60, H - 56), "Not investment advice", font("Geist-Medium.ttf", 22), MUTED)
+    _box(d, 520, 30, W - 30, H - 30, 28, WHITE, LINE)
+    x0, x1 = 556, W - 64
+    cols = [(m["by"], x1)]
+    y = _table(d, "RISING", "up", m["ups"][:3], x0, x1, 48, 56, 28, m["by"], 38, cols) + 14
+    _table(d, "FALLING", "down", m["downs"][:3], x0, x1, y, 56, 28, m["by"], 38, cols)
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_list(model: dict, kind: str = "story") -> bytes:
+    """PNG of the biggest risers and fallers. `model`: title, sub, by ("1w"/"1m"/"3m"), as_of (optional), ups and downs
+    [{name, p: {"1w": pct, "1m": pct, "3m": pct}}]."""
+    key = repr(("list", kind, model["title"], model["sub"], model["by"], model.get("as_of"),
+                tuple((r["name"], tuple(r["p"].items())) for r in model["ups"] + model["downs"])))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    clean = lambda rows: [{**r, "name": printable(r["name"], "Geist-Medium.ttf")} for r in rows]   # noqa: E731
+    model = {**model, "title": printable(model["title"]), "ups": clean(model["ups"]), "downs": clean(model["downs"])}
+    img = {"story": _list_story, "link": _list_link}[kind](model)
+    buf = io.BytesIO()
+    img.save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data
+
+
 def render_brief(model: dict, kind: str = "story") -> bytes:
     """PNG for a daily brief. `model`: name, market, headline, series (closes), tone, move, signals. kind: story, link, chart."""
     key = repr(("brief", kind, model["name"], model["headline"], model.get("move"), model["tone"], len(model["series"]),

@@ -109,6 +109,7 @@ MOVERS_TIME_BUDGET_SECONDS = int(os.getenv("MOVERS_TIME_BUDGET_SECONDS", "1500")
 MOVERS_ANSWER_DAYS = int(os.getenv("MOVERS_ANSWER_DAYS", "6"))                   # a saved answer about a stock is reused for this many days, so a stock is explained at most about once a week
 MOVERS_FRESH_HOURS = int(os.getenv("MOVERS_FRESH_HOURS", "6"))                 # a followed stock's prices are re-fetched when someone opens Movers and they are older than this
 MOVERS_FIRST_WAIT_SECONDS = float(os.getenv("MOVERS_FIRST_WAIT_SECONDS", "6"))      # a brand-new list waits this long for its first prices, no longer
+WHY_FAIL_PAUSE_SECONDS = int(os.getenv("WHY_FAIL_PAUSE_SECONDS", "300"))   # after a failed lookup, that stock is not retried for this long
 MOVERS_MIN_SCAN = int(os.getenv("MOVERS_MIN_SCAN", "40"))     # a saved list shorter than this is treated as "the market scan has not really run"
 MOVERS_LIVE_MAX = int(os.getenv("MOVERS_LIVE_MAX", "20"))                       # stocks re-fetched in one page open (the rest follow on the next)
 WHY_PER_USER_DAILY = int(os.getenv("WHY_PER_USER_DAILY", "3"))                  # "Why?" presses per person per day that may start new research

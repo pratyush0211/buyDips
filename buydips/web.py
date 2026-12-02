@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import threading
+import time
 import zlib
 from urllib.parse import quote
 from typing import List
@@ -243,7 +244,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -924,6 +925,7 @@ def create_app() -> Flask:
                                can_share=performance.share_model(model) is not None, token=token,
                                share_url=f"{config.BASE_URL}/p/{token}" if token else None, changed=request.args.get("changed"))
 
+    _why_failed: dict = {}                          # stock -> when it may be tried again after a failed lookup (per server process)
     _why_slot = threading.BoundedSemaphore(1)       # one new piece of research at a time per server process
 
     def _mover_view(r: dict, day: str, saved: dict, followed: set) -> dict:
@@ -1010,6 +1012,7 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         kind = "down" if request.args.get("dir") == "down" else "up"
         span = "months" if request.args.get("span") == "months" else "weeks"
+        sort = request.args.get("sort") if request.args.get("sort") in movers.SORTS else "best"
         # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
         user, (followed, perf, scan_rows, brief_rows) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
@@ -1020,7 +1023,9 @@ def create_app() -> Flask:
         scan_day = scan_rows[0]["day"] if scan_rows else None
         day = scan_day or datetime.now(timezone.utc).date().isoformat()
         rows = [r for r in scan_rows if r["symbol"] not in covered] + live                     # a followed stock we have prices for comes only from them
-        lay = movers.layout(rows, followed, kind, span)
+        for r in rows:
+            r.setdefault("name", catalog.name_of(r["symbol"]))                                  # for the A to Z order
+        lay = movers.layout(rows, followed, kind, span, sort=sort)
         saved = {}
         for b in brief_rows:                                                                   # answers still current for this list (oldest first: the newest wins)
             if b["day"] >= movers.since(day):
@@ -1038,8 +1043,10 @@ def create_app() -> Flask:
                  "updated": None if age is None or len(scan_rows) < config.MOVERS_MIN_SCAN else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
                  "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,
+                 "list_path": f"/l/{scan_day}" if scan_day else None,
+                 "list_url": f"{config.BASE_URL}/l/{scan_day}", "list_title": "The market's biggest risers and fallers on buyDips",
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
-        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, m=model, welcome=bool(request.args.get("welcome")),
+        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, sort=sort, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
 
@@ -1072,6 +1079,8 @@ def create_app() -> Flask:
             return reply("ready" if saved["worthy"] else "nothing", saved)
         if not config.ANTHROPIC_API_KEY:
             return reply("msg", text="News explanations aren't switched on right now.")
+        if time.monotonic() < _why_failed.get(sym, 0):                                      # it just failed: do not hammer the research service
+            return reply("msg", text="We couldn't reach the research service for this stock a moment ago. Try again in a few minutes.")
         claim = db.claim_read(user["id"], config.WHY_PER_USER_DAILY, config.WHY_DAILY_BUDGET, "why")
         if claim == "user":
             return reply("msg", text=f"You've used today's {config.WHY_PER_USER_DAILY} lookups. They reset at midnight UTC (5:30 AM IST).")
@@ -1081,12 +1090,21 @@ def create_app() -> Flask:
             db.refund_read(user["id"], "why")
             return reply("msg", text="Another lookup is running. Try again in a moment.")
         try:
-            res = movers.explain(YahooProvider(), sym, m, day)
+            with db.stock_lock(sym) as got:                                                  # one lookup per stock at a time, on every worker
+                if not got:
+                    db.refund_read(user["id"], "why")
+                    return reply("msg", text="Someone else is looking this one up. Try again in a moment.")
+                saved = db.recent_brief(sym, movers.since(day))                              # the lock holder has probably just saved it
+                if saved:
+                    db.refund_read(user["id"], "why")                                        # nothing new was asked, so it costs them nothing
+                    return reply("ready" if saved["worthy"] else "nothing", saved)
+                res = movers.explain(YahooProvider(), sym, m, day)
         finally:
             _why_slot.release()
         if res["state"] == "failed":
             db.refund_read(user["id"], "why")
-            return reply("msg", text="We couldn't reach the research service just now. Try again in a minute.")
+            _why_failed[sym] = time.monotonic() + config.WHY_FAIL_PAUSE_SECONDS
+            return reply("msg", text="We couldn't reach the research service just now. Try again in a few minutes.")
         log.info("movers why: state=%s", res["state"])
         return reply(res["state"], res["brief"])
 
@@ -1101,6 +1119,62 @@ def create_app() -> Flask:
         if not m:
             abort(404)
         return _mover_view(m, day, db.briefs_recent([symbol], movers.since(day)), set())
+
+    def _market_list(day: str, by: str, n: int = 25) -> dict:
+        """The market's biggest risers and fallers over one period (1 week, 1 month or 3 months), from the saved nightly list: every flagged
+        stock with its 1 week, 1 month and 3 month moves worked out from the stored closes, plus any news already saved for it. Nothing here
+        looks anything up or asks AI."""
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) or by not in ("1w", "1m", "3m"):
+            abort(404)
+        seen = {}
+        for span in ("weeks", "months"):                                                    # a stock on both lists counts once
+            for r in db.movers_on(day, span):
+                if r["symbol"] in catalog.BY_SYMBOL and r["symbol"] not in seen:
+                    seen[r["symbol"]] = r
+        if len(seen) < max(1, config.MOVERS_MIN_SCAN // 2):                                 # nothing real to share yet
+            abort(404)
+        news = db.briefs_recent(list(seen), movers.since(day))
+        rows = []
+        for sym, r in seen.items():
+            p = movers.periods(r)
+            if p[by] is None:
+                continue
+            b = news.get(sym)
+            rows.append({"symbol": sym, "name": catalog.name_of(sym), "p": p, "value": p[by], "path": f"/m/{day}/{r['span']}/{quote(sym, safe='')}",
+                         "news": b["headline"] if b and b.get("worthy") and b.get("headline") else None,
+                         "as_of": r.get("as_of")})
+        ups = sorted((r for r in rows if r["value"] > 0), key=lambda r: -r["value"])[:n]
+        downs = sorted((r for r in rows if r["value"] < 0), key=lambda r: r["value"])[:n]
+        dates = sorted(r["as_of"] for r in rows if r.get("as_of"))
+        label = {"1w": "1 week", "1m": "1 month", "3m": "3 months"}[by]
+        return {"ups": ups, "downs": downs, "by": by, "label": label, "total": len(rows), "day": day,
+                "title": f"Market movers over {label}", "path": f"/l/{day}", "url": f"{config.BASE_URL}/l/{day}?by={by}",
+                "as_of": datetime.fromisoformat(dates[-1]).strftime("%d %b") if dates else None,
+                "day_label": datetime.fromisoformat(day).strftime("%d %b %Y")}
+
+    @app.route("/l/<day>")
+    def list_page(day):
+        v = _market_list(day, request.args.get("by", "1w"))
+        resp = app.make_response(render_template("list.html", user=safe_user(), tab=None, v=v, base=config.BASE_URL))
+        resp.headers["X-Robots-Tag"] = "noindex"
+        return resp
+
+    @app.route("/l/<day>/<fmt>.png")
+    def list_image(day, fmt):
+        if fmt not in ("story", "link"):
+            abort(404)
+        v = _market_list(day, request.args.get("by", "1w"), 5)
+        shown = 5 if fmt == "story" else 3
+        png = card.render_list({"title": v["title"], "by": v["by"], "as_of": v["as_of"],
+                                "sub": f"Top {shown} risers and fallers of {v['total']} on today's list",
+                                "ups": [{"name": r["name"], "p": r["p"]} for r in v["ups"]],
+                                "downs": [{"name": r["name"], "p": r["p"]} for r in v["downs"]]}, fmt)
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=1800"
+        resp.headers["X-Robots-Tag"] = "noindex"
+        if request.args.get("download"):
+            resp.headers["Content-Disposition"] = f'attachment; filename="buydips-movers-{v["by"]}.png"'
+        return resp
 
     @app.route("/m/<day>/<span>/<symbol>")
     def mover_page(day, span, symbol):
