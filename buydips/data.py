@@ -207,3 +207,85 @@ def market_caps(symbols: Iterable[str], workers: int = 8, budget_seconds: float 
 
     with ThreadPoolExecutor(workers) as pool:
         return {s: c for s, c in pool.map(one, symbols) if c}
+
+
+def _num(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return None if f != f or f in (float("inf"), float("-inf")) else f
+
+
+_STATEMENT_ROWS = {
+    "income": ("Total Revenue", "Operating Income", "Net Income", "Basic EPS"),
+    "balance": ("Total Assets", "Total Debt", "Cash And Cash Equivalents", "Stockholders Equity"),
+    "cash": ("Operating Cash Flow", "Capital Expenditure", "Free Cash Flow"),
+}
+
+
+def _statement(frame, wanted):
+    """{"years": [2025, 2024, ...], "rows": {label: [value or None, ...]}} from a Yahoo statement table (newest year first), or None."""
+    try:
+        if frame is None or frame.empty:
+            return None
+        cols = list(frame.columns)[:4]
+        rows = {}
+        for label in wanted:
+            if label in frame.index:
+                rows[label] = [_num(frame.loc[label, c]) for c in cols]
+        return {"years": [getattr(c, "year", None) for c in cols], "rows": rows} if rows else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def stock_facts(symbols: Iterable[str], workers: int = 6, budget_seconds: float = 600) -> Dict[str, dict]:
+    """Everything Yahoo says about each stock that the details page shows: profile, valuation, risk, health, income, analysts, the next
+    results date, ownership and the three financial statements. {symbol: {...}}. Symbols it cannot answer for, or that are left when the
+    time budget ends, are simply absent. Pages never call this: a background job does, and pages read what it stored."""
+    import yfinance as yf
+    symbols = list(symbols)
+    started = time.monotonic()
+
+    def one(sym):
+        if time.monotonic() - started > budget_seconds:
+            return sym, None
+        try:
+            t = yf.Ticker(sym)
+            info = t.info or {}
+        except Exception:  # noqa: BLE001
+            return sym, None
+        if not info or not (info.get("sector") or info.get("marketCap") or info.get("trailingPE") or info.get("averageVolume")):
+            return sym, None
+        nxt = None
+        try:
+            ed = (t.calendar or {}).get("Earnings Date") or []
+            nxt = str(ed[0])[:10] if ed else None
+        except Exception:  # noqa: BLE001
+            pass
+        g = lambda k: _num(info.get(k))  # noqa: E731
+        out = {
+            "profile": {"sector": info.get("sector"), "industry": info.get("industry"), "summary": (info.get("longBusinessSummary") or "")[:900],
+                        "employees": g("fullTimeEmployees"), "country": info.get("country"), "website": info.get("website")},
+            "valuation": {"pe": g("trailingPE"), "forward_pe": g("forwardPE"), "pb": g("priceToBook"), "eps": g("trailingEps"), "market_cap": g("marketCap")},
+            "risk": {"beta": g("beta"), "avg_volume": g("averageVolume"), "high52": g("fiftyTwoWeekHigh"), "low52": g("fiftyTwoWeekLow")},
+            "health": {"profit_margin": g("profitMargins"), "roe": g("returnOnEquity"), "debt_to_equity": g("debtToEquity"), "current_ratio": g("currentRatio")},
+            "income": {"dividend_yield": g("dividendYield"), "payout": g("payoutRatio")},
+            "analysts": {"target": g("targetMeanPrice"), "n": g("numberOfAnalystOpinions"),
+                         "rating": info.get("recommendationKey") if info.get("recommendationKey") not in (None, "none") else None},
+            "holders": {"institutions": g("heldPercentInstitutions"), "insiders": g("heldPercentInsiders")},
+            "earnings": {"next": nxt},
+            "currency": info.get("financialCurrency") or info.get("currency"), "price_currency": info.get("currency"),
+            "statements": {},
+        }
+        for name, attr in (("income", "income_stmt"), ("balance", "balance_sheet"), ("cash", "cashflow")):
+            try:
+                st = _statement(getattr(t, attr), _STATEMENT_ROWS[name])
+            except Exception:  # noqa: BLE001
+                st = None
+            if st:
+                out["statements"][name] = st
+        return sym, out
+
+    with ThreadPoolExecutor(workers) as pool:
+        return {s: f for s, f in pool.map(one, symbols) if f}

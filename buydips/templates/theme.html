@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}{{ t.title }} · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page">
+  <p class="st-back"><a href="/themes">&larr; All ideas</a></p>
+  <header class="large-head tight"><h1>{{ t.title }}</h1><p>{{ t.blurb }} This is a starting list, not advice. Look at each stock's details before you decide.</p></header>
+  <form method="post" id="themeform">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <ul class="th-list">
+      {% for r in rows %}
+      <li>
+        <label class="th-pick"><input type="checkbox" name="symbol" value="{{ r.symbol }}"{% if r.symbol in have %} disabled{% endif %}>
+          <span class="th-name"><b>{{ r.name }}</b>
+            <small>{{ r.symbol }} &middot; {{ r.market }}{% if r.sector %} &middot; {{ r.sector }}{% endif %}</small></span></label>
+        <span class="mv-tags th-tags">
+          {% if r.size == "small" %}<span class="mv-tag mv-tag-warn">Small company</span>{% elif r.size %}<span class="mv-tag">{{ r.size_label }}</span>{% endif %}
+          {% if r.risk and r.risk.level != "steady" %}<span class="mv-tag mv-risk-{{ r.risk.level }}">{{ r.risk.label }}</span>{% endif %}
+          {% if r.symbol in have %}<span class="mv-tag">Already on your watchlist</span>{% endif %}
+        </span>
+        <a class="th-more" href="/s/{{ r.symbol|urlencode }}">Details</a>
+      </li>
+      {% endfor %}
+    </ul>
+    <div class="th-actions">
+      <button class="btn btn-primary" formaction="/themes/{{ t.slug }}/watch">Add ticked to my watchlist</button>
+      <button class="btn btn-ghost" formaction="/themes/{{ t.slug }}/bucket">Make a bucket from the ticked</button>
+    </div>
+    <p class="fine">A watchlist holds up to {{ limit }} stocks and a bucket up to {{ bucket_limit }}. Small companies can swing a lot and be hard to sell.</p>
+  </form>
+</div>
+{% endblock %}

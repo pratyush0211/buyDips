@@ -30,6 +30,7 @@
     <button class="bigchoice" name="start" value="india"><span class="bc-t">Indian stocks</span><span class="bc-s">Every company on the NSE or BSE, from Reliance to small caps</span></button>
     <button class="bigchoice" name="start" value="us"><span class="bc-t">US stocks</span><span class="bc-s">Nasdaq-100 companies, like Apple or Nvidia</span></button>
     <button class="bigchoice" name="start" value="metals"><span class="bc-t">Gold &amp; silver</span><span class="bc-s">Two funds listed on the NSE</span></button>
+    <a class="bigchoice bc-import" href="/themes"><span class="bc-t">Start from an idea</span><span class="bc-s">Blue-chip, defence, pharma, AI chips and more: tick the ones you like</span></a>
     <a class="bigchoice bc-import" href="/import"><span class="bc-t">Import my holdings</span><span class="bc-s">Upload your broker's file and we'll switch on the stocks you own</span></a>
     <p class="fine tight"><a href="/watchlist?start=indexes&amp;lvl=3">Prefer indexes like the Nifty 50?</a></p>
   </form>
@@ -60,6 +61,7 @@
       <label class="sr-only" for="filter">Search</label>
       <input type="search" id="filter" placeholder="Search any stock, e.g. Reliance or Gold" autocomplete="off">
     </div>
+    <p class="th-chips" aria-label="Ideas to start from"><span>Or start from:</span>{% for slug, label in (("bluechip", "Blue-chip"), ("ai", "AI & chips"), ("defence", "Defence"), ("pharma", "Pharma"), ("banks", "Banks"), ("green", "Green energy")) %}<a href="/themes/{{ slug }}">{{ label }}</a>{% endfor %}<a href="/themes">More ideas</a></p>
 
     <div class="navbar">
     <div class="tabs" role="tablist" aria-label="What to browse">

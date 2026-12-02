@@ -1154,3 +1154,127 @@ def test_hundreds_of_sizes_save_and_check_in_one_go():
     assert len(db.all_caps()) == 1500 and db.caps_missing(list(found), 30) == []
     db.save_caps({"S0.NS": 7e9})
     assert db.all_caps()["S0.NS"] == 7e9 and len(db.all_caps()) == 1500
+
+
+# ---------------- stock details, risk, sector, results date, themes ----------------
+
+def _facts_for(sym="INFY.NS", **over):
+    d = {"profile": {"sector": "Technology", "industry": "IT Services", "summary": "Makes software for banks.", "employees": 300000},
+         "valuation": {"pe": 24.5, "forward_pe": 21.0, "pb": 7.0, "eps": 60.0, "market_cap": 6.0e12},
+         "risk": {"beta": 0.9, "avg_volume": 8_000_000.0, "high52": 1900.0, "low52": 1300.0},
+         "health": {"profit_margin": 0.18, "roe": 0.3, "debt_to_equity": 8.0, "current_ratio": 2.3},
+         "income": {"dividend_yield": 2.5, "payout": 0.6}, "analysts": {"target": 1800.0, "n": 40, "rating": "buy"},
+         "holders": {"institutions": 0.55, "insiders": 0.15}, "earnings": {"next": (date.today() + timedelta(days=3)).isoformat()},
+         "currency": "INR", "price_currency": "INR",
+         "statements": {"income": {"years": [2025, 2024], "rows": {"Total Revenue": [1.6e12, 1.5e12], "Net Income": [3e11, 2.8e11], "Basic EPS": [72.5, 66.0]}}}}
+    d.update(over)
+    return {sym: d}
+
+
+def test_risk_label_comes_from_size_trading_volume_swings_and_beta_with_reasons():
+    calm = movers.risk("large", 2.0, 50e6, 0.9)
+    assert calm["level"] == "steady" and calm["label"] == "Steadier"
+    wild = movers.risk("small", 12.0, 0.2e6, 1.8)
+    assert wild["level"] == "risky" and len(wild["reasons"]) == 4 and any("thinly traded" in w for w in wild["reasons"])
+    mid = movers.risk("mid", 5.0, 1e6, None)
+    assert mid["level"] == "swingy"
+    assert movers.risk(None, None, None, None)["level"] == "steady"                              # nothing known adds nothing
+    assert movers.swing_pct([100, 110, 100, 110, 100, 110]) > 9 and movers.swing_pct([100, 101]) is None
+    assert movers.traded_usd("RELIANCE.NS", 1400.0, 1_000_000) == 1400.0 * 1_000_000 / config.USD_INR and movers.traded_usd("AAPL", 200.0, None) is None
+
+
+def test_results_date_wording_only_within_two_weeks():
+    today = date(2026, 12, 2)
+    t = lambda d: movers.results_text(d, today)
+    assert (t("2026-12-02"), t("2026-12-03"), t("2026-12-07"), t("2026-12-16")) == ("Results today", "Results tomorrow", "Results in 5 days", "Results in 14 days")
+    assert t("2026-12-17") is None and t("2026-11-30") is None and t(None) is None and t("soon") is None
+
+
+def test_stored_details_are_saved_requested_and_gathered_requested_first(monkeypatch):
+    assert db.facts_get("INFY.NS") is None
+    db.facts_request("ITC.NS"); db.facts_request("ITC.NS")                                        # asking twice is harmless
+    assert db.facts_todo(["TCS.NS", "INFY.NS"], 14, 10) == ["ITC.NS", "TCS.NS", "INFY.NS"]         # the one someone opened comes first
+    got = []
+    def fake(symbols, **k):
+        got.append(list(symbols))
+        return {**_facts_for("INFY.NS"), **_facts_for("ITC.NS")}
+    out = movers.refresh_facts({"TCS.NS"}, {"INFY.NS"}, fetch=fake)
+    assert out == {"asked": 3, "got": 2} and got[0] == ["ITC.NS", "TCS.NS", "INFY.NS"]
+    light = db.facts_light()
+    assert light["INFY.NS"]["sector"] == "Technology" and light["INFY.NS"]["beta"] == 0.9 and light["INFY.NS"]["next_earnings"]
+    assert db.facts_get("INFY.NS")["valuation"]["pe"] == 24.5
+    assert db.facts_todo(["INFY.NS", "ITC.NS"], 14, 10) == []                                       # fresh: nothing to do
+    monkeypatch.setattr(config, "FACTS_PER_RUN", 1)
+    assert len(db.facts_todo(["A.NS", "B.NS", "C.NS"], 14, config.FACTS_PER_RUN)) == 1
+
+
+def test_cards_show_sector_risk_and_results_date_and_open_the_stock_page(client):
+    sign_in(client)
+    _sized_market()
+    db.facts_save(_facts_for("INFY.NS"))
+    html = client.get("/movers").get_data(as_text=True)
+    card = html.split('id="s-INFY-NS"')[1].split('<li class="mv-card')[0]
+    assert "Technology" in card and "Results in 3 days" in card and "mv-risk-" in card and 'href="/s/INFY.NS"' in card and 'data-detail="/s/INFY.NS"' in html
+    assert "Results in" not in html.split('id="s-TCS-NS"')[1].split('<li class="mv-card')[0]                       # TCS has no stored details: no chip, no guess
+
+
+def test_the_stock_page_reads_only_stored_data_and_notes_a_request_when_there_is_none(client, monkeypatch):
+    from buydips import data
+    monkeypatch.setattr(data, "stock_facts", lambda *a, **k: (_ for _ in ()).throw(AssertionError("a page must never call the provider")))
+    monkeypatch.setattr(data.YahooProvider, "fetch", lambda *a, **k: (_ for _ in ()).throw(AssertionError("nor fetch prices")))
+    assert client.get("/s/INFY.NS").status_code == 302                                              # signed-in only
+    sign_in(client)
+    assert client.get("/s/NOPE.NS").status_code == 404 and client.get("/s/%5ENSEI").status_code == 404   # unknown, or an index
+    html = client.get("/s/INFY.NS").get_data(as_text=True)
+    assert "haven't gathered the full details" in html and "Infosys" in html
+    assert db.facts_todo([], 14, 5) == ["INFY.NS"]                                                  # noted for the next run
+    db.facts_save(_facts_for("INFY.NS"))
+    db.save_caps({"INFY.NS": 70e9})
+    db.save_brief("INFY.NS", date.today().isoformat(), True, 8, "Infosys wins a large deal", {"points": []})
+    html = client.get("/s/INFY.NS").get_data(as_text=True)
+    for text in ("Technology", "P/E ratio", "24.5", "Beta", "0.90", "Profit margin", "18.0%", "2.50%", "Average target price", "Held by big institutions", "55.0%",
+                 "Results in 3 days", "Large company", "Sales (revenue)", "1.60 lakh crore", "Profit per share", "72.50", "Infosys wins a large deal",
+                 "Makes software for banks", "Add to my watchlist", "not investment advice"):
+        assert text in html, text
+    assert "haven't gathered" not in html
+
+
+def test_the_stock_page_can_add_the_stock_to_the_watchlist(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    r = client.post("/s/INFY.NS/watch", data={"csrf": csrf(client, "/s/INFY.NS")})
+    assert r.status_code == 302 and "INFY.NS" in db.get_subscriptions(uid)
+    html = client.get("/s/INFY.NS").get_data(as_text=True)
+    assert "On your watchlist" in html and "Add to my watchlist" not in html
+    assert client.post("/s/INFY.NS/watch", data={}).status_code in (400, 403)                      # CSRF required
+
+
+def test_theme_lists_are_real_catalog_stocks_and_can_be_added_to_a_watchlist_or_made_into_a_bucket(client):
+    from buydips import themes, catalog
+    assert len(themes.THEMES) >= 12 and all(len(t["symbols"]) >= 6 and all(s in catalog.BY_SYMBOL for s in t["symbols"]) for t in themes.THEMES)
+    assert len(themes.BY_SLUG["bluechip"]["symbols"]) == 50
+    assert client.get("/themes").status_code == 302
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    assert "Defence" in client.get("/themes").get_data(as_text=True)
+    page = client.get("/themes/defence").get_data(as_text=True)
+    assert "Hindustan Aeronautics" in page and 'name="symbol"' in page and "not advice" in page
+    assert client.get("/themes/nope").status_code == 404
+    tok = csrf(client, "/themes/defence")
+    r = client.post("/themes/defence/watch", data={"csrf": tok, "symbol": ["HAL.NS", "BEL.NS", "TCS.NS", "FAKE.NS"]})     # TCS is not in the theme: ignored
+    assert r.status_code == 302 and set(db.get_subscriptions(uid)) == {"HAL.NS", "BEL.NS"}
+    assert "Already on your watchlist" in client.get("/themes/defence").get_data(as_text=True)
+    r = client.post("/themes/pharma/bucket", data={"csrf": tok, "symbol": ["SUNPHARMA.NS", "CIPLA.NS"]})
+    bid = db.list_buckets(uid)[0]["id"]
+    assert r.status_code == 302 and f"/buckets/{bid}" in r.headers["Location"]
+    assert {i["symbol"] for i in db.bucket_items_for([bid])[bid]} == {"SUNPHARMA.NS", "CIPLA.NS"} and db.list_buckets(uid)[0]["name"] == "Pharma & healthcare"
+    assert client.post("/themes/defence/watch", data={"csrf": tok}).status_code == 400            # nothing ticked
+    assert client.post("/themes/defence/watch", data={"symbol": "HAL.NS"}).status_code in (400, 403)
+
+
+def test_watchlist_and_buckets_offer_theme_ideas(client):
+    sign_in(client)
+    assert 'href="/themes"' in client.get("/watchlist").get_data(as_text=True)                       # the first-run page offers ideas too
+    db.set_subscriptions(db.get_or_create_user("a@x.com")["id"], {"TCS.NS": 3.0})
+    assert 'href="/themes/defence"' in client.get("/watchlist").get_data(as_text=True)
+    assert 'href="/themes/bluechip"' in client.get("/buckets").get_data(as_text=True)

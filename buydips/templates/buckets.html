@@ -13,6 +13,7 @@
     <input id="bname" name="name" maxlength="40" placeholder="New bucket, e.g. Banks or US tech" autocomplete="off" required>
     <button class="btn btn-primary">Create</button>
   </form>
+  {% if cards %}<p class="th-chips" aria-label="Ideas to start from"><span>Or start from an idea:</span><a href="/themes/bluechip">Blue-chip</a><a href="/themes/ai">AI &amp; chips</a><a href="/themes/defence">Defence</a><a href="/themes/pharma">Pharma</a><a href="/themes">More ideas</a></p>{% endif %}
 
   {% if cards %}
   <div class="bcards">
@@ -33,6 +34,7 @@
     <div class="empty-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 2.5 7.5 12 12.5l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16.5 9.5 5 9.5-5"/></svg></div>
     <h2>No buckets yet</h2>
     <p>Name one above, add a few stocks, and you'll see how the group is doing since the day you added them.</p>
+    <p class="th-chips" aria-label="Ideas to start from"><span>Or start from an idea:</span><a href="/themes/bluechip">Blue-chip</a><a href="/themes/ai">AI &amp; chips</a><a href="/themes/defence">Defence</a><a href="/themes/pharma">Pharma</a><a href="/themes">More ideas</a></p>
   </div>
   {% endif %}
 </div>

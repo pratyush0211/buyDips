@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes
 from .data import YahooProvider
 from .mailer import send_email
 
@@ -928,7 +928,7 @@ def create_app() -> Flask:
     _why_failed: dict = {}                          # stock -> when it may be tried again after a failed lookup (per server process)
     _why_slot = threading.BoundedSemaphore(1)       # one new piece of research at a time per server process
 
-    def _mover_view(r: dict, day: str, saved: dict, followed: set, sizes: Optional[dict] = None) -> dict:
+    def _mover_view(r: dict, day: str, saved: dict, followed: set, sizes: Optional[dict] = None, facts: Optional[dict] = None) -> dict:
         """Everything a Movers card, a share page or a share image needs about one flagged stock."""
         item = catalog.BY_SYMBOL[r["symbol"]]
         b = saved.get(r["symbol"])
@@ -941,7 +941,12 @@ def create_app() -> Flask:
         if bounce:
             chips.append("Bouncing back after a big fall")
         as_of = datetime.fromisoformat(r["as_of"]).strftime("%d %b") if r.get("as_of") else None
-        return {**r, "name": item["name"], "market": "BSE" if r["symbol"].endswith(".BO") else "India" if item["group"] == "India" else "US",
+        f = (facts or {}).get(r["symbol"]) or {}
+        size = (sizes or {}).get(r["symbol"])
+        traded = movers.traded_usd(r["symbol"], r.get("price"), f.get("avg_volume"))
+        rk = movers.risk(size, movers.swing_pct(r.get("spark")), traded, f.get("beta")) if (size or traded or f.get("beta")) else None   # no label without a size or a volume
+        return {**r, "risk": rk, "sector": f.get("sector"), "earn_text": movers.results_text(f.get("next_earnings")),
+                "detail": f"/s/{quote(r['symbol'], safe='')}", "name": item["name"], "market": "BSE" if r["symbol"].endswith(".BO") else "India" if item["group"] == "India" else "US",
                 "title": movers.title(r), "over": f"over {r['tier']} {u}{'' if r['tier'] == 1 else 's'}", "tone": "up" if up else "down",
                 "move_text": f"{r['move']:+.1f}%", "parts": parts, "chips": chips, "mine": r["symbol"] in followed, "bounce": bounce,
                 "story": movers.story(r, catalog.currency_symbol(r["symbol"])), "as_of_text": as_of,
@@ -1004,6 +1009,159 @@ def create_app() -> Flask:
                           "path": f"/brief/{b['day']}/{quote(sym, safe='')}", "url": briefs.url(sym, b["day"])})
         return sorted(cards, key=lambda c: (-c["material"], -int(c["day"].replace("-", ""))))[:6]
 
+    # ---------- stock details: read from what the nightly job stored, never from Yahoo ----------
+
+    def _money(v, symbol: str = "") -> str:
+        if v is None:
+            return "n/a"
+        cur = catalog.currency_symbol(symbol) if symbol else "$"
+        a = abs(v)
+        if cur == "\u20b9":
+            body = f"{a / 1e12:.2f} lakh crore" if a >= 1e12 else f"{a / 1e7:,.0f} crore" if a >= 1e7 else f"{a:,.0f}"
+        else:
+            body = f"{a / 1e12:.2f} trillion" if a >= 1e12 else f"{a / 1e9:.1f} billion" if a >= 1e9 else f"{a / 1e6:.0f} million" if a >= 1e6 else f"{a:,.0f}"
+        return ("-" if v < 0 else "") + cur + body
+
+    def _ratio(v, pct: bool = False, places: int = 1) -> str:
+        if v is None:
+            return "n/a"
+        return f"{v * 100:.1f}%" if pct else f"{v:.{places}f}"
+
+    def _nicedate(v) -> str:
+        try:
+            return datetime.fromisoformat(str(v)[:10]).strftime("%a %d %b %Y")
+        except ValueError:
+            return str(v)
+
+    app.jinja_env.filters["money"] = _money
+    app.jinja_env.filters["ratio"] = _ratio
+    app.jinja_env.filters["nicedate"] = _nicedate
+
+    @app.route("/s/<symbol>")
+    def stock_page(symbol):
+        """Everything we hold about one stock, in plain words. All of it comes from our own database (the nightly job fills it), so opening this
+        page never waits on a data provider; a stock we have no details for yet is noted and gathered on the next run."""
+        uid = session.get("uid")
+        if not uid:
+            return redirect(url_for("index"))
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item.get("type") not in catalog.TRADED:
+            abort(404)
+        user, (f, perf, mrow, news, cap_by, subs) = _load(
+            lambda: db.facts_get(symbol), lambda: db.perf_for([symbol]), lambda: db.mover_latest_any(symbol),
+            lambda: db.briefs_recent([symbol], (datetime.now(timezone.utc).date() - timedelta(days=14)).isoformat()), db.all_caps,
+            lambda: db.get_subscriptions(uid))
+        if not user:
+            return redirect(url_for("index"))
+        if f is None:
+            db.facts_request(symbol)
+        p = perf.get(symbol) or {}
+        series = []
+        if p.get("series"):
+            try:
+                series = [x[1] for x in json.loads(p["series"])]
+            except (ValueError, IndexError, TypeError):
+                series = []
+        spark = movers._spark(series) if len(series) >= 6 else ((mrow or {}).get("spark") or [])
+        price = p.get("last_price") or (mrow or {}).get("price")
+        periods = {"1w": p.get("r1w"), "1m": p.get("r1m"), "3m": p.get("r3m")} if p else movers.periods({"spark": spark})
+        if p and all(v is None for v in periods.values()):
+            periods = movers.periods({"spark": spark})
+        size = movers.size_of(cap_by[symbol]) if symbol in cap_by else None
+        r = (f or {}).get("risk") or {}
+        traded = movers.traded_usd(symbol, price, r.get("avg_volume"))
+        rk = movers.risk(size, movers.swing_pct(spark), traded, r.get("beta")) if (size or traded or r.get("beta") or spark) else None
+        b = news.get(symbol)
+        return render_template(
+            "stock.html", user=user, tab=None, s=item, symbol=symbol, f=f, price=price, periods=periods, risk=rk, size=size,
+            size_label=movers.SIZE_LABELS.get(size, ""), chart=charts.geometry(spark, 320, 110, 7) if len(spark) >= 5 else None,
+            earn=movers.results_text(((f or {}).get("earnings") or {}).get("next")), earn_date=((f or {}).get("earnings") or {}).get("next"),
+            news=b if b and b.get("worthy") else None, watching=symbol in subs, cur=catalog.currency_symbol(symbol),
+            got=f["updated_at"].strftime("%d %b %Y") if f else None, saved=bool(request.args.get("saved")), full=bool(request.args.get("full")))
+
+    @app.route("/s/<symbol>/watch", methods=["POST"])
+    def stock_watch(symbol):
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item.get("type") not in catalog.TRADED:
+            abort(404)
+        out = db.watch_missing(user["id"], [symbol], catalog.default_threshold, config.MAX_WATCHLIST_ITEMS)
+        return redirect(url_for("stock_page", symbol=symbol, **({"full": 1} if out["full"] else {"saved": 1})))
+
+    # ---------- starter lists ("themes") ----------
+
+    def _theme_rows(theme: dict) -> list:
+        caps_by, facts = db.all_caps(), db.facts_light()
+        quotes = db.quotes_for(theme["symbols"])
+        rows = []
+        for sym in theme["symbols"]:
+            size = movers.size_of(caps_by[sym]) if sym in caps_by else None
+            f = facts.get(sym) or {}
+            traded = movers.traded_usd(sym, (quotes.get(sym) or {}).get("price"), f.get("avg_volume"))
+            rk = movers.risk(size, None, traded, f.get("beta")) if (size or traded or f.get("beta")) else None
+            rows.append({"symbol": sym, "name": catalog.name_of(sym), "market": "US" if catalog.BY_SYMBOL[sym]["group"] == "US" else "India",
+                         "size": size, "size_label": movers.SIZE_LABELS.get(size, ""), "sector": f.get("sector"), "risk": rk})
+        return rows
+
+    @app.route("/themes")
+    def themes_page():
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        return render_template("themes.html", user=user, tab=None, themes=themes.THEMES)
+
+    @app.route("/themes/<slug>")
+    def theme_page(slug):
+        user = current_user()
+        theme = themes.BY_SLUG.get(slug)
+        if not user:
+            return redirect(url_for("index"))
+        if not theme:
+            abort(404)
+        have = set(db.get_subscriptions(user["id"]))
+        return render_template("theme.html", user=user, tab=None, t=theme, rows=_theme_rows(theme), have=have,
+                               limit=config.MAX_WATCHLIST_ITEMS, bucket_limit=config.MAX_BUCKET_ITEMS, themes=themes.THEMES)
+
+    def _theme_picks(theme: dict) -> list:
+        return [s for s in dict.fromkeys(request.form.getlist("symbol")) if s in theme["symbols"]]
+
+    @app.route("/themes/<slug>/watch", methods=["POST"])
+    def theme_watch(slug):
+        user = current_user()
+        theme = themes.BY_SLUG.get(slug)
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        if not theme:
+            abort(404)
+        picks = _theme_picks(theme)
+        if not picks:
+            return page("Pick some stocks", "Tick the stocks you want, then press the button.", 400)
+        out = db.watch_missing(user["id"], picks, catalog.default_threshold, config.MAX_WATCHLIST_ITEMS)
+        return redirect(url_for("watchlist", saved=1) if out["added"] else url_for("theme_page", slug=slug))
+
+    @app.route("/themes/<slug>/bucket", methods=["POST"])
+    def theme_bucket(slug):
+        user = current_user()
+        theme = themes.BY_SLUG.get(slug)
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        if not theme:
+            abort(404)
+        picks = _theme_picks(theme)[:config.MAX_BUCKET_ITEMS]
+        if not picks:
+            return page("Pick some stocks", "Tick the stocks you want, then press the button.", 400)
+        new_id = db.create_bucket(user["id"], theme["title"][:60], limit=config.MAX_BUCKETS)
+        if new_id is None:
+            return page("Too many buckets", f"You can have up to {config.MAX_BUCKETS} buckets.", 400)
+        prices = _starting_prices(picks)
+        db.add_bucket_items(new_id, [(s, prices[s]) for s in picks], limit=config.MAX_BUCKET_ITEMS)
+        return redirect(url_for("bucket_page", bucket_id=new_id, n=len(picks) if len(picks) > 1 else None, changed="added"))
+
     @app.route("/movers")
     def movers_page():
         """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from
@@ -1015,10 +1173,10 @@ def create_app() -> Flask:
         span = "months" if request.args.get("span") == "months" else "weeks"
         sort = request.args.get("sort") if request.args.get("sort") in movers.SORTS else "best"
         # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
-        user, (followed, perf, scan_rows, brief_rows, cap_by) = _load(
+        user, (followed, perf, scan_rows, brief_rows, cap_by, facts) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
             lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()),
-            db.all_caps)
+            db.all_caps, db.facts_light)
         if not user:
             return redirect(url_for("index"))
         live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
@@ -1038,7 +1196,7 @@ def create_app() -> Flask:
         for b in brief_rows:                                                                   # answers still current for this list (oldest first: the newest wins)
             if b["day"] >= movers.since(day):
                 saved[b["symbol"]] = b
-        view = lambda rs: [_mover_view(r, day, saved, followed, sizes) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
+        view = lambda rs: [_mover_view(r, day, saved, followed, sizes, facts) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
         mine_week = [r for r in rows if r["symbol"] in followed and r["span"] == "weeks"]
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
         model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},

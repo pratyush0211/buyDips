@@ -91,6 +91,69 @@ def sized_enough(rows, cap_by_symbol: dict) -> bool:
     return bool(rows) and sum(r["symbol"] in cap_by_symbol for r in rows) * 2 >= len(rows)
 
 
+# How risky a stock looks, in three plain levels, from facts that are cheap to hold: its size group, how much money trades in it a day, how far
+# it swings week to week (from the stored closes), and its beta. Each reason counts for a point or two; the reasons are shown to the person.
+RISK_LABELS = {"steady": "Steadier", "swingy": "Swings a fair bit", "risky": "High risk"}
+
+
+def swing_pct(spark) -> Optional[float]:
+    """The typical size of a week's move over the stored closes (five trading days apart), as a percentage, or None if too short."""
+    sp = [x for x in (spark or []) if x]
+    if len(sp) < 5:
+        return None
+    moves = [abs(sp[i] / sp[i - 1] - 1.0) * 100.0 for i in range(1, len(sp))]
+    return sum(moves) / len(moves)
+
+
+def traded_usd(symbol: str, price: Optional[float], avg_volume: Optional[float]) -> Optional[float]:
+    """Roughly how many US dollars of the stock change hands on an average day, or None if we lack the price or the volume."""
+    if not price or not avg_volume:
+        return None
+    return price * avg_volume / (config.USD_INR if symbol.endswith((".NS", ".BO")) else 1.0)
+
+
+def risk(size: Optional[str], swing: Optional[float], traded: Optional[float], beta: Optional[float]) -> dict:
+    """{"level": "steady"|"swingy"|"risky", "label": ..., "reasons": [plain sentences]}. Unknown facts add nothing."""
+    pts, why = 0, []
+    if size == "small":
+        pts += 2
+        why.append("It is a small company, and those can swing a lot.")
+    elif size == "mid":
+        pts += 1
+    if traded is not None and traded < 0.5e6:
+        pts += 2
+        why.append(f"It is thinly traded (about ${traded / 1e6:.1f} million a day), so it can be hard to sell quickly.")
+    elif traded is not None and traded < 2e6:
+        pts += 1
+        why.append("It is not traded very much, so it may take a while to sell.")
+    if swing is not None and swing >= 8:
+        pts += 2
+        why.append(f"Its price has been moving about {swing:.0f}% a week.")
+    elif swing is not None and swing >= 4:
+        pts += 1
+        why.append(f"Its price has been moving about {swing:.0f}% a week.")
+    if beta is not None and beta >= 1.5:
+        pts += 1
+        why.append(f"It tends to move more than the market (beta {beta:.1f}).")
+    level = "steady" if pts <= 1 else "swingy" if pts <= 3 else "risky"
+    if not why:
+        why.append("Nothing in the numbers we hold suggests unusual swings or trouble selling." if level == "steady" else "")
+    return {"level": level, "label": RISK_LABELS[level], "reasons": [w for w in why if w]}
+
+
+def results_text(next_date: Optional[str], today: Optional[date] = None) -> Optional[str]:
+    """"Results today" / "Results tomorrow" / "Results in 5 days" when the next results date is within two weeks, else None."""
+    if not next_date:
+        return None
+    try:
+        days = (date.fromisoformat(next_date[:10]) - (today or datetime.now(timezone.utc).date())).days
+    except ValueError:
+        return None
+    if days < 0 or days > 14:
+        return None
+    return "Results today" if days == 0 else "Results tomorrow" if days == 1 else f"Results in {days} days"
+
+
 PERIODS = (("1w", "1 week", 1), ("1m", "1 month", 4), ("3m", "3 months", 13))     # key, words, steps of five trading days back
 
 
@@ -443,6 +506,18 @@ def refresh_sizes(symbols, fetch=None) -> dict:
     return {"asked": len(need), "got": len(got)}
 
 
+def refresh_facts(followed, flagged, fetch=None) -> dict:
+    """Gather the stored details (sector, risk facts, results date, the details page) for a share of the stocks that matter: ones someone opened
+    first, then ones people follow, then the flagged ones, within a per-run limit and a time budget. Pages never wait on this."""
+    from . import data
+    fetch = fetch or data.stock_facts
+    order = sorted(followed) + sorted(flagged)
+    todo = db.facts_todo(order, config.FACTS_MAX_AGE_DAYS, config.FACTS_PER_RUN)
+    got = fetch(todo, budget_seconds=config.FACTS_TIME_BUDGET_SECONDS) if todo else {}
+    db.facts_save(got)
+    return {"asked": len(todo), "got": len(got)}
+
+
 def run_update(provider, send, today: Optional[date] = None, download=_download, sleep=time.sleep, send_emails: bool = False) -> dict:
     """The daily update: look at every stock, save the result, explain what earns an explanation, and (on the weekly
     day) send the weekly emails."""
@@ -457,6 +532,11 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     except Exception as exc_:  # noqa: BLE001  (sizes are an extra: the update goes on without them)
         log.warning("company sizes could not be refreshed: %s", exc_)
         out["sizes"] = "failed"
+    try:
+        out["facts"] = refresh_facts(followed, {r["symbol"] for r in results} - followed)
+    except Exception as exc_:  # noqa: BLE001  (details are an extra: the update goes on without them)
+        log.warning("stock details could not be refreshed: %s", exc_)
+        out["facts"] = "failed"
     if config.ANTHROPIC_API_KEY:
         out["research"] = research_update(provider, results, followed, day)
     else:

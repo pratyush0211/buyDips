@@ -32,3 +32,4 @@ def no_live_prices(monkeypatch):
     monkeypatch.setattr(YahooProvider, "history", lambda self, symbols, *a, **k: {})
     from buydips import data
     monkeypatch.setattr(data, "market_caps", lambda symbols, **k: {})                # nor are company sizes looked up
+    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: {})                # nor stock details

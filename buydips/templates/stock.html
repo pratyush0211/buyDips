@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
+{% macro row(label, value, help) %}<div class="st-row"><dt>{{ label }}</dt><dd><b>{{ value }}</b><small>{{ help }}</small></dd></div>{% endmacro %}
+{% set STATEMENT_NAMES = {"Total Revenue": "Sales (revenue)", "Operating Income": "Operating profit", "Net Income": "Profit after tax", "Basic EPS": "Profit per share",
+  "Total Assets": "Everything it owns", "Total Debt": "Total debt", "Cash And Cash Equivalents": "Cash", "Stockholders Equity": "Owners' money",
+  "Operating Cash Flow": "Cash from the business", "Capital Expenditure": "Spent on equipment and growth", "Free Cash Flow": "Cash left over"} %}
+{% block title %}{{ s.name }} · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page st">
+  <p class="st-back"><a href="/movers">&larr; Movers</a></p>
+  <header class="large-head tight">
+    <h1>{{ s.name }}</h1>
+    <p>{{ symbol }} &middot; {{ "US" if s.group == "US" else "BSE" if symbol.endswith(".BO") else "India" }}{% if f and f.profile.industry %} &middot; {{ f.profile.industry }}{% endif %}</p>
+  </header>
+  <p class="mv-tags st-tags">
+    {% if size == "small" %}<span class="mv-tag mv-tag-warn">Small company</span>{% elif size %}<span class="mv-tag">{{ size_label }} company</span>{% endif %}
+    {% if risk %}<span class="mv-tag mv-risk-{{ risk.level }}">{{ risk.label }}</span>{% endif %}
+    {% if f and f.profile.sector %}<span class="mv-tag">{{ f.profile.sector }}</span>{% endif %}
+    {% if earn %}<span class="mv-tag mv-tag-warn">{{ earn }}</span>{% endif %}
+  </p>
+  {% if saved %}<p class="mv-welcome" role="status">Added to your watchlist. We'll email you if it falls past your alert level.</p>{% endif %}
+  {% if full %}<p class="mv-calm" role="status">Your watchlist is full. Remove a stock first to add this one.</p>{% endif %}
+  {% if not f %}<p class="mv-calm">We haven't gathered the full details for this stock yet. We collect them in the background, so check back tomorrow. What we already know is below.</p>{% endif %}
+
+  <section class="st-card" aria-label="Price">
+    {% if price %}<p class="st-price">{{ cur }}{{ "{:,.2f}".format(price) }}</p>{% else %}<p class="st-price">No price yet</p>{% endif %}
+    <ul class="mv-parts">{% for k, w in (("1w", "1 week"), ("1m", "1 month"), ("3m", "3 months")) %}{% set x = periods[k] %}<li><span>{{ w }}</span>{% if x is none %}<b>n/a</b>{% else %}<b class="tone-{{ 'up' if x >= 0 else 'down' }}">{{ "%+.1f"|format(x) }}%</b>{% endif %}</li>{% endfor %}</ul>
+    {% if chart %}<svg class="mv-spark mv-spark-big" viewBox="0 0 {{ chart.w }} {{ chart.h }}" preserveAspectRatio="none" role="img" aria-label="Price over the last few months"><path class="mv-area" d="{{ chart.area }}"/><path class="mv-line" d="{{ chart.line }}" fill="none"/><circle class="mv-dot" cx="{{ chart.dot_x }}" cy="{{ chart.dot_y }}" r="4"/></svg><p class="mv-cap">Last 3 months</p>{% endif %}
+    <div class="sharebtns">
+      {% if watching %}<span class="st-on">On your watchlist</span>{% else %}
+      <form method="post" action="/s/{{ symbol|urlencode }}/watch"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="btn btn-primary btn-sm">Add to my watchlist</button></form>{% endif %}
+    </div>
+  </section>
+
+  {% if risk %}
+  <section class="st-card st-risk-{{ risk.level }}" aria-label="How risky">
+    <h2>{{ risk.label }}</h2>
+    <ul>{% for w in risk.reasons %}<li>{{ w }}</li>{% endfor %}</ul>
+    <p class="fine">This label is a rough guide from size, trading volume, recent swings and beta. It is not a prediction.</p>
+  </section>
+  {% endif %}
+
+  {% if earn_date %}<section class="st-card"><h2>Next results</h2><p><b>{{ earn_date|nicedate }}</b>{% if earn %} ({{ earn|lower }}){% endif %}</p>
+    <p class="fine">Every three months a company reports how much it earned. A stock often jumps or drops sharply on that day.</p></section>{% endif %}
+
+  {% if news %}<section class="st-card"><h2>Recent news</h2><p><b>{{ news.headline }}</b></p>
+    {% if news.body and news.body.points %}<ul>{% for pt in news.body.points[:3] %}<li>{{ pt.t }}{% if pt.d %} <a href="{{ pt.u }}" target="_blank" rel="noopener nofollow">{{ pt.d }} &#8599;</a>{% endif %}</li>{% endfor %}</ul>{% endif %}
+    <p class="fine">Found and summarised by AI from the linked sources.</p></section>{% endif %}
+
+  {% if f %}
+  <section class="st-card"><h2>What the company does</h2>
+    <p>{{ f.profile.summary or "No description available." }}{% if f.profile.summary and f.profile.summary|length >= 899 %}&hellip;{% endif %}</p>
+    {% if f.profile.employees %}<p class="fine">About {{ "{:,.0f}".format(f.profile.employees) }} employees.</p>{% endif %}</section>
+
+  <section class="st-card"><h2>Is it expensive?</h2><dl>
+    {{ row("Market value", f.valuation.market_cap|money(symbol), "What all the company's shares are worth together.") }}
+    {{ row("P/E ratio", f.valuation.pe|ratio, "Price divided by a year's profit per share. 20 means you pay 20 for each 1 of yearly profit. Higher means pricier.") }}
+    {{ row("P/E expected next year", f.valuation.forward_pe|ratio, "The same, using the profit analysts expect next year.") }}
+    {{ row("Price to book", f.valuation.pb|ratio, "Price compared with what the company owns after paying its debts.") }}
+    {{ row("Profit per share", (cur ~ "{:,.2f}".format(f.valuation.eps)) if f.valuation.eps is not none else "n/a", "Last year's profit divided by the number of shares.") }}
+  </dl></section>
+
+  <section class="st-card"><h2>How steady is it?</h2><dl>
+    {{ row("Beta", f.risk.beta|ratio(false, 2), "How much it moves compared with the whole market. 1 is the same, above 1 swings more, below 1 swings less.") }}
+    {{ row("Shares traded on a normal day", ("{:,.0f}".format(f.risk.avg_volume)) if f.risk.avg_volume is not none else "n/a", "If very few change hands, it can be hard to sell quickly.") }}
+    {{ row("Highest price in a year", (cur ~ "{:,.2f}".format(f.risk.high52)) if f.risk.high52 is not none else "n/a", "The most it has traded for in the last 52 weeks.") }}
+    {{ row("Lowest price in a year", (cur ~ "{:,.2f}".format(f.risk.low52)) if f.risk.low52 is not none else "n/a", "The least it has traded for in the last 52 weeks.") }}
+  </dl></section>
+
+  <section class="st-card"><h2>Is the company healthy?</h2><dl>
+    {{ row("Profit margin", f.health.profit_margin|ratio(true), "Out of every 100 it earns from sales, this much is profit.") }}
+    {{ row("Return on equity", f.health.roe|ratio(true), "Profit made for each 100 that owners have put in. Higher is better.") }}
+    {{ row("Debt compared with owners' money", ((f.health.debt_to_equity / 100)|ratio(false, 2) ~ " times") if f.health.debt_to_equity is not none else "n/a", "1 means as much debt as owners' money. Much higher can be risky when times are hard.") }}
+    {{ row("Current ratio", f.health.current_ratio|ratio, "Cash and things soon turned into cash, compared with bills due soon. Below 1 can mean a squeeze.") }}
+  </dl></section>
+
+  <section class="st-card"><h2>Does it pay you?</h2><dl>
+    {{ row("Dividend yield", (("%.2f"|format(f.income.dividend_yield)) ~ "%") if f.income.dividend_yield is not none else "n/a", "Yearly cash paid to shareholders as a share of the price. 0% means it pays nothing.") }}
+    {{ row("Share of profit paid out", f.income.payout|ratio(true), "How much of the profit goes to shareholders instead of being kept in the business.") }}
+  </dl></section>
+
+  <section class="st-card"><h2>What analysts think</h2><dl>
+    {{ row("Average target price", (cur ~ "{:,.2f}".format(f.analysts.target)) if f.analysts.target is not none else "n/a", "Where professional analysts think the price may be in about a year. They are often wrong.") }}
+    {{ row("Number of analysts", ("{:,.0f}".format(f.analysts.n)) if f.analysts.n is not none else "n/a", "More analysts means a more reliable average.") }}
+    {{ row("Their overall view", (f.analysts.rating|replace("_", " ")|capitalize) if f.analysts.rating else "n/a", "Other people's opinion. buyDips does not tell you to buy or sell.") }}
+  </dl></section>
+
+  <section class="st-card"><h2>Who owns it?</h2><dl>
+    {{ row("Held by big institutions", f.holders.institutions|ratio(true), "Mutual funds, insurers and similar big investors.") }}
+    {{ row("Held by insiders", f.holders.insiders|ratio(true), "Directors, managers and promoters.") }}
+  </dl></section>
+
+  {% if f.statements %}
+  <section class="st-card"><h2>The company's accounts</h2>
+    <p class="fine">Yearly figures, newest first. Amounts are in {{ f.currency or "the company's currency" }}.</p>
+    {% for key, title in (("income", "Earnings"), ("balance", "What it owns and owes"), ("cash", "Cash")) %}{% set st = f.statements.get(key) %}{% if st %}
+    <div class="mv-tablewrap"><table class="mv-table st-table">
+      <caption>{{ title }}</caption>
+      <thead><tr><th scope="col"></th>{% for y in st.years %}<th scope="col">{{ y }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for label, vals in st.rows.items() %}<tr><th scope="row">{{ STATEMENT_NAMES.get(label, label) }}</th>{% for v in vals %}<td>{% if v is none %}<span class="mv-na">n/a</span>{% elif label == "Basic EPS" %}{{ "{:,.2f}".format(v) }}{% else %}{{ v|money(symbol) }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}{% endfor %}
+  </section>
+  {% endif %}
+  {% endif %}
+
+  <p class="fine">Details from Yahoo Finance{% if got %}, gathered on {{ got }}{% endif %}. They can be delayed or wrong, and some companies have gaps. For information only. This is not investment advice and not a recommendation to buy or sell anything.</p>
+</div>
+{% endblock %}

@@ -107,6 +107,18 @@ caps = Table(
     Column("updated_at", DateTime, nullable=False),
 )
 
+# What the stock details page shows, gathered by the nightly job and read from here, so no page ever waits on Yahoo. The columns are the few
+# facts cards need (sector, how thinly traded, results date); `data` is the full detail as JSON. A row with no `updated_at` is a request:
+# someone opened the stock before we had its details, so the next run gathers it first.
+facts = Table(
+    "facts", metadata,
+    Column("symbol", String(40), primary_key=True),
+    Column("sector", String(60)), Column("industry", String(90)),
+    Column("beta", Float), Column("avg_volume", Float), Column("next_earnings", String(10)),
+    Column("data", Text),
+    Column("updated_at", DateTime), Column("requested_at", DateTime),
+)
+
 # One researched brief per stock per day, shared by everyone who follows that stock. A row with worthy = false records
 # "looked, nothing notable" so the stock is not researched again that day. symbol "_run" marks the day's run complete.
 briefs = Table(
@@ -944,6 +956,66 @@ def save_caps(found: Dict[str, float]) -> None:
         conn.execute(caps.insert(), [dict(symbol=s, cap_usd=float(c), updated_at=now) for s, c in found.items()])
 
 
+def facts_light() -> Dict[str, dict]:
+    """{symbol: {sector, industry, beta, avg_volume, next_earnings}} for every stock whose details are stored: what cards use."""
+    with _auto() as conn:
+        rows = conn.execute(select(facts.c.symbol, facts.c.sector, facts.c.industry, facts.c.beta, facts.c.avg_volume, facts.c.next_earnings)
+                            .where(facts.c.updated_at.is_not(None))).mappings().all()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
+def facts_get(symbol: str) -> Optional[dict]:
+    """The stored details of one stock ({..., "updated_at": datetime}), or None if we have none yet."""
+    with _auto() as conn:
+        r = conn.execute(select(facts).where((facts.c.symbol == symbol) & facts.c.updated_at.is_not(None))).mappings().first()
+    if not r or not r["data"]:
+        return None
+    d = json.loads(r["data"])
+    d["updated_at"] = r["updated_at"]
+    return d
+
+
+def facts_request(symbol: str) -> None:
+    """Note that someone wanted this stock's details, so the next run gathers it first. Does nothing if it is already noted or stored."""
+    with engine().begin() as conn:
+        if conn.execute(select(facts.c.symbol).where(facts.c.symbol == symbol)).first() is None:
+            try:
+                conn.execute(facts.insert().values(symbol=symbol, requested_at=_now()))
+            except IntegrityError:
+                pass
+
+
+def facts_todo(symbols, max_age_days: int, limit: int) -> list:
+    """Which stocks to gather details for in this run, at most `limit`: requested ones first, then `symbols` (in the order given) that have
+    no details or details older than `max_age_days`."""
+    symbols = list(dict.fromkeys(symbols))
+    fresh_after = _now() - timedelta(days=max_age_days)
+    with _auto() as conn:
+        requested = [r[0] for r in conn.execute(select(facts.c.symbol).where(facts.c.updated_at.is_(None)).order_by(facts.c.requested_at))]
+        fresh = set()
+        for i in range(0, len(symbols), 400):
+            fresh |= {r[0] for r in conn.execute(select(facts.c.symbol).where(facts.c.symbol.in_(symbols[i:i + 400]) & (facts.c.updated_at >= fresh_after)))}
+    return list(dict.fromkeys(requested + [s for s in symbols if s not in fresh]))[:limit]
+
+
+def facts_save(found: Dict[str, dict]) -> None:
+    """Store gathered details (replacing older ones for the same stocks), splitting out the few columns that cards read."""
+    if not found:
+        return
+    now = _now()
+    rows = []
+    for sym, d in found.items():
+        p, r = d.get("profile") or {}, d.get("risk") or {}
+        rows.append(dict(symbol=sym, sector=(p.get("sector") or None) and p["sector"][:60], industry=(p.get("industry") or None) and p["industry"][:90],
+                         beta=r.get("beta"), avg_volume=r.get("avg_volume"), next_earnings=(d.get("earnings") or {}).get("next"),
+                         data=json.dumps(d), updated_at=now, requested_at=None))
+    with engine().begin() as conn:
+        names = list(found)
+        for i in range(0, len(names), 400):
+            conn.execute(delete(facts).where(facts.c.symbol.in_(names[i:i + 400])))
+        conn.execute(facts.insert(), rows)
+
+
 def perf_stale(symbols, max_age_hours: int = 20) -> list:
     """Which of `symbols` have no figures yet, or figures older than `max_age_hours`."""
     symbols = list(symbols)
@@ -1135,6 +1207,13 @@ def quotes_for_buckets(user_id: int, bucket_id: Optional[int] = None) -> Dict[st
     with _auto() as conn:
         rows = conn.execute(select(quotes_cache).where(quotes_cache.c.symbol.in_(sym.scalar_subquery()))).mappings().all()
     return {r["symbol"]: dict(r) for r in rows}
+
+
+def mover_latest_any(symbol: str) -> Optional[dict]:
+    """The newest saved Movers row for one stock (either list), or None: its price, chart points and day for the stock page."""
+    with _auto() as conn:
+        r = conn.execute(select(movers).where(movers.c.symbol == symbol).order_by(movers.c.day.desc(), movers.c.span)).mappings().first()
+    return _mover(r) if r else None
 
 
 def movers_among(symbols, day: str, span: str = "weeks") -> Dict[str, dict]:

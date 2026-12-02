@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}Ideas to start from · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page">
+  <header class="large-head tight"><h1>Ideas to start from</h1>
+    <p>Not sure what to follow? Pick a topic, tick the stocks you like and add them. These are starting lists, not advice to buy anything.</p></header>
+  <ul class="th-grid">
+    {% for t in themes %}<li><a class="th-card" href="/themes/{{ t.slug }}"><b>{{ t.title }}</b><span>{{ t.blurb }}</span><small>{{ t.symbols|length }} stocks</small></a></li>{% endfor %}
+  </ul>
+</div>
+{% endblock %}

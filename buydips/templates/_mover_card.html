@@ -3,7 +3,7 @@
 {% macro sparkle_icon() %}<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2z"/><path d="M19 13l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></svg>{% endmacro %}
 
 {% macro mover_card(r, ai_on) %}
-<li class="mv-card tone-{{ r.tone }}" id="s-{{ r.symbol|replace('.', '-') }}">
+<li class="mv-card tone-{{ r.tone }}" id="s-{{ r.symbol|replace('.', '-') }}" data-detail="{{ r.detail }}">
   <div class="mv-top">
     <div class="lident">{{ icon(r.symbol) }}<div class="lmain"><span class="lname">{{ r.name }}</span><span class="lsub">{{ r.symbol }} &middot; {{ r.market }}{% if r.mine %} <b class="mv-yours">Yours</b>{% endif %}</span></div></div>
     <div class="mv-fig"><span class="mv-big">{{ r.move_text }}</span><span class="mv-over">{{ r.over }}</span></div>
@@ -18,8 +18,11 @@
   <ul class="mv-parts">
     {% for label, v in r.parts|reverse %}<li><span>{{ label }}</span><b class="tone-{{ 'up' if v >= 0 else 'down' }}">{{ "%+.1f"|format(v) }}%</b></li>{% endfor %}
   </ul>
-  {% if r.severe or r.stretched or r.bounce or r.dd52 <= -15 or r.size %}
+  {% if r.severe or r.stretched or r.bounce or r.dd52 <= -15 or r.size or r.risk or r.sector or r.earn_text %}
   <p class="mv-tags">
+    {% if r.risk %}<span class="mv-tag mv-risk-{{ r.risk.level }}">{{ r.risk.label }}</span>{% endif %}
+    {% if r.earn_text %}<span class="mv-tag mv-tag-warn">{{ r.earn_text }}</span>{% endif %}
+    {% if r.sector %}<span class="mv-tag">{{ r.sector }}</span>{% endif %}
     {% if r.size == "small" %}<span class="mv-tag mv-tag-warn">Small company: can swing a lot and be hard to sell</span>{% elif r.size %}<span class="mv-tag">{{ r.size_label }} company</span>{% endif %}
     {% if r.bounce %}<span class="mv-tag mv-tag-warn">Bouncing back after a big fall</span>{% endif %}
     {% if r.severe %}<span class="mv-tag mv-tag-down">Has fallen a long way</span>{% endif %}
@@ -30,6 +33,7 @@
   {% if r.as_of_text %}<p class="mv-cap">Prices as of {{ r.as_of_text }}</p>{% endif %}
   <div class="mv-ai" data-slot>{{ ai(r.state, r.brief, r.symbol) }}</div>
   <div class="mv-foot">
+    <a class="mv-detail" href="{{ r.detail }}">Details</a>
     <button type="button" class="mv-act" data-share data-image="{{ r.path }}/story.png" data-url="{{ r.url }}" data-title="{{ r.share_title }}" aria-label="Share {{ r.name }}">{{ share_icon() }}</button>
     {% if ai_on and r.state == "none" %}<button type="button" class="mv-why" data-why="{{ r.symbol }}" data-span="{{ r.span }}" aria-label="Find the news behind {{ r.name }}'s move">{{ sparkle_icon() }} Why?</button>{% endif %}
   </div>
