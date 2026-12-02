@@ -250,12 +250,18 @@ def stock_facts(symbols: Iterable[str], workers: int = 6, budget_seconds: float 
     def one(sym):
         if time.monotonic() - started > budget_seconds:
             return sym, None
-        try:
-            t = yf.Ticker(sym)
-            info = t.info or {}
-        except Exception:  # noqa: BLE001
-            return sym, None
+        t, info = None, {}
+        for attempt in (1, 2):                                                      # one retry: Yahoo's first answer to a cold request is often a refusal
+            try:
+                t = yf.Ticker(sym)
+                info = t.info or {}
+                break
+            except Exception as e:  # noqa: BLE001
+                log.warning("details lookup failed (try %d) %s: %s %s", attempt, sym, type(e).__name__, str(e)[:160])
+                if attempt == 1:
+                    time.sleep(1.5)
         if not info or not (info.get("sector") or info.get("marketCap") or info.get("trailingPE") or info.get("averageVolume")):
+            log.warning("details lookup returned nothing usable for %s (%d fields)", sym, len(info))
             return sym, None
         nxt = None
         try:
