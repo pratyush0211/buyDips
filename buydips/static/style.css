@@ -806,3 +806,6 @@ html, body { overflow-x: clip; }
 .th-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 12px 2px 0; color: var(--muted); font-size: 15px; }
 .th-chips a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border-radius: 99px; background: var(--surface-2); color: var(--text); text-decoration: none; font-weight: 550; }
 .th-chips a:hover { background: var(--brand-soft); color: var(--brand); }
+
+.st-live { margin: 12px 0 0; padding: 12px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface-2); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.st-live p { margin: 0; color: var(--muted); } .st-live.is-failed { border-color: var(--warn, #7a5300); }

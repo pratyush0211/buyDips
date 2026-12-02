@@ -5,6 +5,7 @@
   "Total Assets": "Everything it owns", "Total Debt": "Total debt", "Cash And Cash Equivalents": "Cash", "Stockholders Equity": "Owners' money",
   "Operating Cash Flow": "Cash from the business", "Capital Expenditure": "Spent on equipment and growth", "Free Cash Flow": "Cash left over"} %}
 {% block title %}{{ s.name }} · buyDips{% endblock %}
+{% block scripts %}<script src="{{ static('stock.js') }}" defer></script>{% endblock %}
 {% block body %}
 <div class="container app-page st">
   <p class="st-back"><a href="/movers">&larr; Movers</a></p>
@@ -20,7 +21,13 @@
   </p>
   {% if saved %}<p class="mv-welcome" role="status">Added to your watchlist. We'll email you if it falls past your alert level.</p>{% endif %}
   {% if full %}<p class="mv-calm" role="status">Your watchlist is full. Remove a stock first to add this one.</p>{% endif %}
-  {% if not f %}<p class="mv-calm">We haven't gathered the full details for this stock yet. We collect them in the background, so check back tomorrow. What we already know is below.</p>{% endif %}
+  {% if live %}
+  <div class="st-live" id="st-live" data-url="/s/{{ symbol|urlencode }}/details" data-csrf="{{ csrf_token() }}" data-symbol="{{ symbol }}" role="status">
+    <p data-msg>{% if f %}Checking for newer details&hellip;{% else %}Getting the latest details for this stock. This takes a few seconds&hellip;{% endif %}</p>
+    <button type="button" class="btn btn-ghost btn-sm" data-retry hidden>Try again</button>
+  </div>
+  <noscript><p class="mv-calm">The full details load with JavaScript turned on. What we already know is below.</p></noscript>
+  {% endif %}
 
   <section class="st-card" aria-label="Price">
     {% if price %}<p class="st-price">{{ cur }}{{ "{:,.2f}".format(price) }}</p>{% else %}<p class="st-price">No price yet</p>{% endif %}

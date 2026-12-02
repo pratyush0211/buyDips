@@ -115,8 +115,10 @@
   <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>
   {% if not m.followed %}
     <p class="mv-calm">Nothing yet, because you aren't following any stocks. <a href="/watchlist">Choose some</a>.</p>
+  {% elif sized and not m.followed_in %}
+    <p class="mv-calm">You don't follow any {{ {"bigger": "mega, large or mid-size", "mega": "mega", "large": "large", "mid": "mid-size", "small": "small", "all": ""}[size] }} stocks. <a href="{{ '/themes/bluechip' if size in ('mega', 'large', 'bigger') else '/themes' }}">Follow some?</a></p>
   {% elif not m.n_mine %}
-    <p class="mv-calm">None of your {{ m.followed }} {{ "stock" if m.followed == 1 else "stocks" }} {{ "rose" if kind == "up" else "fell" }} enough over {{ "weeks" if span == "weeks" else "months" }} to make this list.</p>
+    <p class="mv-calm">None of your {{ m.followed_in if sized else m.followed }} {{ "stock" if (m.followed_in if sized else m.followed) == 1 else "stocks" }} {{ "rose" if kind == "up" else "fell" }} enough over {{ "weeks" if span == "weeks" else "months" }} to make this list.</p>
   {% else %}
     {% for t in (3, 2, 1) %}{% if m.mine[t] %}
     <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ m.mine[t]|length }}</span></h3>

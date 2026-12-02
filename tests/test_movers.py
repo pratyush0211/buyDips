@@ -1107,15 +1107,23 @@ def test_the_market_list_shows_mega_large_and_mid_by_default_and_small_only_when
     assert "Mega, large &amp; mid" in html and page("?size=junk") == html                          # an unknown size falls back to the default
 
 
-def test_a_small_company_the_person_follows_always_shows_with_its_warning(client):
+def test_the_size_choice_applies_to_the_persons_own_stocks_too_and_says_when_they_follow_none(client):
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
-    db.set_subscriptions(uid, {"ITC.NS": 3.0})
+    db.set_subscriptions(uid, {"ITC.NS": 3.0, "INFY.NS": 3.0})                                     # a small company and a large one
     _sized_market()
-    html = client.get("/movers").get_data(as_text=True)
-    mine = html.split('id="mine"')[1].split("Other stocks in the market")[0]
-    assert "ITC" in mine and "Small company: can swing a lot and be hard to sell" in mine
-    assert "ITC" not in html.split("Other stocks in the market")[1]
+    mine = lambda html: html.split('id="mine"')[1].split("Other stocks in the market")[0]
+    page = lambda q="": client.get("/movers" + q).get_data(as_text=True)
+    default = mine(page())
+    assert "Infosys" in default and "ITC" not in default                                           # mega, large and mid: the small one is not listed
+    small = mine(page("?size=small"))
+    assert "ITC" in small and "Infosys" not in small and "Small company: can swing a lot and be hard to sell" in small
+    assert "ITC" in mine(page("?size=all")) and "Infosys" in mine(page("?size=all"))
+    none = mine(page("?size=mega"))                                                                 # INFY is large (90 billion), ITC small: no mega at all
+    assert "You don't follow any mega stocks" in none and 'href="/themes/bluechip"' in none and "Infosys" not in none
+    assert "You don't follow any mid-size stocks" in mine(page("?size=mid"))
+    hero = page("?size=mega").split('id="mine"')[0]
+    assert "All 2 of your stocks moved a lot this week" in hero                                    # the summary still describes the whole list
 
 
 def test_before_any_sizes_are_known_the_page_shows_everything_and_no_size_row(client):
@@ -1226,7 +1234,7 @@ def test_the_stock_page_reads_only_stored_data_and_notes_a_request_when_there_is
     sign_in(client)
     assert client.get("/s/NOPE.NS").status_code == 404 and client.get("/s/%5ENSEI").status_code == 404   # unknown, or an index
     html = client.get("/s/INFY.NS").get_data(as_text=True)
-    assert "haven't gathered the full details" in html and "Infosys" in html
+    assert 'id="st-live"' in html and "Getting the latest details" in html and "Infosys" in html          # the page loads first, then asks for the details
     assert db.facts_todo([], 14, 5) == ["INFY.NS"]                                                  # noted for the next run
     db.facts_save(_facts_for("INFY.NS"))
     db.save_caps({"INFY.NS": 70e9})
@@ -1236,7 +1244,7 @@ def test_the_stock_page_reads_only_stored_data_and_notes_a_request_when_there_is
                  "Results in 3 days", "Large company", "Sales (revenue)", "1.60 lakh crore", "Profit per share", "72.50", "Infosys wins a large deal",
                  "Makes software for banks", "Add to my watchlist", "not investment advice"):
         assert text in html, text
-    assert "haven't gathered" not in html
+    assert 'id="st-live"' not in html                                                              # fresh details stored: nothing more to load
 
 
 def test_the_stock_page_can_add_the_stock_to_the_watchlist(client):
@@ -1278,3 +1286,93 @@ def test_watchlist_and_buckets_offer_theme_ideas(client):
     db.set_subscriptions(db.get_or_create_user("a@x.com")["id"], {"TCS.NS": 3.0})
     assert 'href="/themes/defence"' in client.get("/watchlist").get_data(as_text=True)
     assert 'href="/themes/bluechip"' in client.get("/buckets").get_data(as_text=True)
+
+
+def _live(client, sym="INFY.NS"):
+    return client.post(f"/s/{sym}/details", data={"csrf": csrf(client, f"/s/{sym}")})
+
+
+def test_opening_a_stock_with_no_details_fetches_just_that_stock_once_and_saves_it_for_everyone(client, monkeypatch):
+    from buydips import data
+    asked = []
+    def fake(symbols, **k):
+        asked.append(list(symbols))
+        return _facts_for("INFY.NS")
+    monkeypatch.setattr(data, "stock_facts", fake)
+    assert client.post("/s/INFY.NS/details").status_code == 401                                    # signed-in only
+    sign_in(client)
+    assert client.post("/s/INFY.NS/details", data={}).status_code in (400, 403)                    # CSRF is required
+    assert client.post("/s/NOPE.NS/details", data={"csrf": csrf(client, "/movers")}).status_code == 404
+    r = _live(client).get_json()
+    assert r["ok"] is True and asked == [["INFY.NS"]]                                              # only this stock, not a batch
+    assert db.facts_get("INFY.NS")["valuation"]["pe"] == 24.5 and db.facts_light()["INFY.NS"]["sector"] == "Technology"
+    assert _live(client).get_json()["ok"] is True and len(asked) == 1                              # now stored: nobody asks Yahoo again
+    other = client.application.test_client()
+    with other.session_transaction() as s:
+        s["uid"] = db.get_or_create_user("b@x.com")["id"]
+    assert "P/E ratio" in other.get("/s/INFY.NS").get_data(as_text=True) and len(asked) == 1       # another person reads it straight from our database
+
+
+def test_a_failed_live_lookup_is_not_charged_pauses_that_stock_and_says_so(client, monkeypatch):
+    from buydips import data
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    calls = []
+    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: calls.append(1) or {})
+    r = [ _live(client).get_json() for _ in range(3) ]
+    assert all(x["ok"] is False for x in r) and "couldn't get the details" in r[0]["text"] and len(calls) == 1      # taps two and three never reached Yahoo
+    assert db.facts_get("INFY.NS") is None
+    assert db.claim_read(uid, 40, 500, "facts") == "ok"                                            # and none of it used up the allowance
+
+
+def test_live_lookups_are_limited_per_person_and_for_the_site(client, monkeypatch):
+    from buydips import data
+    sign_in(client)
+    monkeypatch.setattr(config, "FACTS_LIVE_PER_USER_DAILY", 2)
+    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: {s: _facts_for(s)[s] if s in _facts_for(s) else _facts_for("INFY.NS")["INFY.NS"] for s in symbols})
+    outs = [_live(client, s).get_json() for s in ("INFY.NS", "TCS.NS", "WIPRO.NS")]
+    assert [o["ok"] for o in outs] == [True, True, False] and "a lot of stocks today" in outs[2]["text"]
+    monkeypatch.setattr(config, "FACTS_LIVE_PER_USER_DAILY", 40)
+    monkeypatch.setattr(config, "FACTS_LIVE_DAILY_BUDGET", 2)
+    assert "very busy" in _live(client, "ITC.NS").get_json()["text"]
+
+
+def test_a_request_that_waited_on_the_stock_lock_uses_the_saved_details_and_is_refunded(client, monkeypatch):
+    from buydips import data
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    monkeypatch.setattr(data, "stock_facts", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not fetch: it was saved while waiting")))
+    real = db.stock_lock
+    def lock_then_saved(name, wait=15.0):
+        cm = real(name, wait=wait)
+        class Saves:
+            def __enter__(self_inner):
+                got = cm.__enter__()
+                db.facts_save(_facts_for("INFY.NS"))                                              # the earlier request saved it while this one waited
+                return got
+            def __exit__(self_inner, *exc):
+                return cm.__exit__(*exc)
+        return Saves()
+    monkeypatch.setattr(db, "stock_lock", lock_then_saved)
+    assert _live(client).get_json()["ok"] is True
+    assert db.claim_read(uid, 40, 500, "facts") == "ok"
+    monkeypatch.setattr(db, "stock_lock", lambda name, wait=15.0: real(name, wait=0.05))
+    with real("facts:TCS.NS") as held:
+        assert held
+        r = _live(client, "TCS.NS").get_json()
+    assert r["ok"] is False and "Someone else is loading" in r["text"]
+
+
+def test_old_details_are_fetched_again_when_the_stock_is_opened(client, monkeypatch):
+    from buydips import data
+    from sqlalchemy import update
+    sign_in(client)
+    db.facts_save(_facts_for("INFY.NS"))
+    assert 'id="st-live"' not in client.get("/s/INFY.NS").get_data(as_text=True)
+    with db.engine().begin() as c:
+        c.execute(update(db.facts).values(updated_at=db._now() - timedelta(days=40)))
+    html = client.get("/s/INFY.NS").get_data(as_text=True)
+    assert 'id="st-live"' in html and "Checking for newer details" in html and "P/E ratio" in html   # shows what it has while it checks
+    got = []
+    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: got.append(1) or _facts_for("INFY.NS"))
+    assert _live(client).get_json()["ok"] is True and got == [1]

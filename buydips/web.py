@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
 from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes
+from . import data
 from .data import YahooProvider
 from .mailer import send_email
 
@@ -1054,7 +1055,8 @@ def create_app() -> Flask:
         if not user:
             return redirect(url_for("index"))
         if f is None:
-            db.facts_request(symbol)
+            db.facts_request(symbol)                                                       # also noted for the nightly job, in case the live lookup fails
+        stale = f is None or (datetime.utcnow() - f["updated_at"]).days > config.FACTS_LIVE_STALE_DAYS
         p = perf.get(symbol) or {}
         series = []
         if p.get("series"):
@@ -1077,7 +1079,62 @@ def create_app() -> Flask:
             size_label=movers.SIZE_LABELS.get(size, ""), chart=charts.geometry(spark, 320, 110, 7) if len(spark) >= 5 else None,
             earn=movers.results_text(((f or {}).get("earnings") or {}).get("next")), earn_date=((f or {}).get("earnings") or {}).get("next"),
             news=b if b and b.get("worthy") else None, watching=symbol in subs, cur=catalog.currency_symbol(symbol),
-            got=f["updated_at"].strftime("%d %b %Y") if f else None, saved=bool(request.args.get("saved")), full=bool(request.args.get("full")))
+            got=f["updated_at"].strftime("%d %b %Y") if f else None, live=stale, saved=bool(request.args.get("saved")), full=bool(request.args.get("full")))
+
+    _facts_failed: dict = {}                        # stock -> when it may be tried again after a failed live lookup (per server process)
+    _facts_slot = threading.BoundedSemaphore(2)     # at most two live lookups at once per server process
+
+    @app.route("/s/<symbol>/details", methods=["POST"])
+    def stock_details_live(symbol):
+        """Fetch one stock's details from Yahoo right now (the person just opened it and we have none, or only old ones), save them for everyone,
+        and say whether it worked. The page loads first and calls this afterwards, so opening a stock is never slow. JSON: {ok, text}."""
+        user = current_user()
+        if not user:
+            return Response("{}", status=401, mimetype="application/json")
+        check_csrf()
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item.get("type") not in catalog.TRADED:
+            abort(404)
+
+        def reply(ok: bool, text: str = "") -> Response:
+            r = Response(json.dumps({"ok": ok, "text": text}), mimetype="application/json")
+            r.headers["Cache-Control"] = "no-store"
+            return r
+
+        def fresh() -> bool:
+            f = db.facts_get(symbol)
+            return bool(f and (datetime.utcnow() - f["updated_at"]).days <= config.FACTS_LIVE_STALE_DAYS)
+
+        if fresh():                                                                         # someone else already got it: nothing to fetch
+            return reply(True)
+        if time.monotonic() < _facts_failed.get(symbol, 0):
+            return reply(False, "We couldn't get the details for this stock a moment ago. Try again in a few minutes.")
+        claim = db.claim_read(user["id"], config.FACTS_LIVE_PER_USER_DAILY, config.FACTS_LIVE_DAILY_BUDGET, "facts")
+        if claim == "user":
+            return reply(False, "You've looked up a lot of stocks today. More details will load tomorrow.")
+        if claim == "site":
+            return reply(False, "Lookups are very busy today. Try again tomorrow.")
+        if not _facts_slot.acquire(blocking=False):
+            db.refund_read(user["id"], "facts")
+            return reply(False, "Other lookups are running. Try again in a moment.")
+        try:
+            with db.stock_lock("facts:" + symbol) as got:                                   # one lookup per stock at a time, on every worker
+                if not got:
+                    db.refund_read(user["id"], "facts")
+                    return reply(False, "Someone else is loading this one. Try again in a moment.")
+                if fresh():                                                                 # the lock holder has just saved it
+                    db.refund_read(user["id"], "facts")
+                    return reply(True)
+                found = data.stock_facts([symbol], workers=1, budget_seconds=25)
+        finally:
+            _facts_slot.release()
+        if symbol not in found:
+            db.refund_read(user["id"], "facts")
+            _facts_failed[symbol] = time.monotonic() + config.FACTS_LIVE_PAUSE_SECONDS
+            return reply(False, "We couldn't get the details just now. The data provider may be busy. Try again in a few minutes.")
+        db.facts_save({symbol: found[symbol]})
+        log.info("stock details fetched live")
+        return reply(True)
 
     @app.route("/s/<symbol>/watch", methods=["POST"])
     def stock_watch(symbol):
@@ -1186,9 +1243,12 @@ def create_app() -> Flask:
         sized = movers.sized_enough(scan_rows, cap_by)                                         # no sizes yet (first run): show everything, no size row
         size = request.args.get("size") if request.args.get("size") in movers.SIZE_VIEWS else "bigger"
         sizes = movers.sizes_of(rows, cap_by) if sized else {}
-        if sized:                                                                              # the market list shows the chosen sizes; the person's own stocks always show
+        all_rows = rows                                                                        # the summary box describes the whole list, whatever size is chosen
+        followed_in = len(followed)
+        if sized:                                                                              # the chosen sizes apply to the person's own stocks and to the rest alike
             allowed = movers.SIZE_VIEWS[size]
-            rows = [r for r in rows if r["symbol"] in followed or sizes[r["symbol"]] in allowed]
+            rows = [r for r in rows if sizes[r["symbol"]] in allowed]
+            followed_in = sum(movers.size_of(cap_by.get(s)) in allowed for s in followed)
         for r in rows:
             r.setdefault("name", catalog.name_of(r["symbol"]))                                  # for the A to Z order
         lay = movers.layout(rows, followed, kind, span, sort=sort)
@@ -1197,11 +1257,11 @@ def create_app() -> Flask:
             if b["day"] >= movers.since(day):
                 saved[b["symbol"]] = b
         view = lambda rs: [_mover_view(r, day, saved, followed, sizes, facts) for r in rs if r["symbol"] in catalog.BY_SYMBOL]
-        mine_week = [r for r in rows if r["symbol"] in followed and r["span"] == "weeks"]
+        mine_week = [r for r in all_rows if r["symbol"] in followed and r["span"] == "weeks"]
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
         model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},
                  "others": {t: (view(lay["others"][t][0]), view(lay["others"][t][1]), lay["others"][t][2]) for t in movers.TIERS},
-                 "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading, "refreshing": refreshing,
+                 "followed_in": followed_in, "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading, "refreshing": refreshing,
                  "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
