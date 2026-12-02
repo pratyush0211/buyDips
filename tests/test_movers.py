@@ -1337,30 +1337,33 @@ def test_live_lookups_are_limited_per_person_and_for_the_site(client, monkeypatc
     assert "very busy" in _live(client, "ITC.NS").get_json()["text"]
 
 
-def test_a_request_that_waited_on_the_stock_lock_uses_the_saved_details_and_is_refunded(client, monkeypatch):
+def test_a_slow_provider_never_holds_a_database_connection_and_gives_up_cleanly(client, monkeypatch):
+    import threading, time as _t
     from buydips import data
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
-    monkeypatch.setattr(data, "stock_facts", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not fetch: it was saved while waiting")))
-    real = db.stock_lock
-    def lock_then_saved(name, wait=15.0):
-        cm = real(name, wait=wait)
-        class Saves:
-            def __enter__(self_inner):
-                got = cm.__enter__()
-                db.facts_save(_facts_for("INFY.NS"))                                              # the earlier request saved it while this one waited
-                return got
-            def __exit__(self_inner, *exc):
-                return cm.__exit__(*exc)
-        return Saves()
-    monkeypatch.setattr(db, "stock_lock", lock_then_saved)
-    assert _live(client).get_json()["ok"] is True
+    release = threading.Event()
+    seen = {}
+    def slow(symbols, **k):
+        seen["checked_out"] = db.engine().pool.checkedout() if hasattr(db.engine().pool, "checkedout") else 0
+        release.wait(5)
+        return {}
+    monkeypatch.setattr(data, "stock_facts", slow)
+    r = _live(client).get_json()
+    release.set()
+    assert r["ok"] is False and seen["checked_out"] == 0                                           # nothing was held on the database while Yahoo was awaited
+    assert db.claim_read(uid, 40, 500, "facts") == "ok"                                            # and the failure was not charged
+
+
+def test_an_unexpected_error_in_a_live_lookup_is_a_friendly_answer_not_a_server_error(client, monkeypatch):
+    from buydips import data
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    monkeypatch.setattr(db, "facts_save", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("database trouble")))
+    monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: _facts_for("INFY.NS"))
+    r = _live(client)
+    assert r.status_code == 200 and r.get_json()["ok"] is False and "couldn't get the details" in r.get_json()["text"]
     assert db.claim_read(uid, 40, 500, "facts") == "ok"
-    monkeypatch.setattr(db, "stock_lock", lambda name, wait=15.0: real(name, wait=0.05))
-    with real("facts:TCS.NS") as held:
-        assert held
-        r = _live(client, "TCS.NS").get_json()
-    assert r["ok"] is False and "Someone else is loading" in r["text"]
 
 
 def test_old_details_are_fetched_again_when_the_stock_is_opened(client, monkeypatch):

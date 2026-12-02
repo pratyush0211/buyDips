@@ -1083,11 +1083,15 @@ def create_app() -> Flask:
 
     _facts_failed: dict = {}                        # stock -> when it may be tried again after a failed live lookup (per server process)
     _facts_slot = threading.BoundedSemaphore(2)     # at most two live lookups at once per server process
+    _facts_pool = ThreadPoolExecutor(2, thread_name_prefix="facts-live")
+    _facts_locks: dict = {}                         # one lookup per stock at a time in this process; held in memory, never with a database connection
+    _facts_locks_guard = threading.Lock()
 
     @app.route("/s/<symbol>/details", methods=["POST"])
     def stock_details_live(symbol):
         """Fetch one stock's details from Yahoo right now (the person just opened it and we have none, or only old ones), save them for everyone,
-        and say whether it worked. The page loads first and calls this afterwards, so opening a stock is never slow. JSON: {ok, text}."""
+        and say whether it worked. The page loads first and calls this afterwards, so opening a stock is never slow. JSON: {ok, text}.
+        No database connection is held while waiting on Yahoo: a slow or blocked provider must never starve the pool the whole site shares."""
         user = current_user()
         if not user:
             return Response("{}", status=401, mimetype="application/json")
@@ -1105,36 +1109,59 @@ def create_app() -> Flask:
             f = db.facts_get(symbol)
             return bool(f and (datetime.utcnow() - f["updated_at"]).days <= config.FACTS_LIVE_STALE_DAYS)
 
-        if fresh():                                                                         # someone else already got it: nothing to fetch
-            return reply(True)
-        if time.monotonic() < _facts_failed.get(symbol, 0):
-            return reply(False, "We couldn't get the details for this stock a moment ago. Try again in a few minutes.")
-        claim = db.claim_read(user["id"], config.FACTS_LIVE_PER_USER_DAILY, config.FACTS_LIVE_DAILY_BUDGET, "facts")
-        if claim == "user":
-            return reply(False, "You've looked up a lot of stocks today. More details will load tomorrow.")
-        if claim == "site":
-            return reply(False, "Lookups are very busy today. Try again tomorrow.")
-        if not _facts_slot.acquire(blocking=False):
-            db.refund_read(user["id"], "facts")
-            return reply(False, "Other lookups are running. Try again in a moment.")
+        claimed = False
         try:
-            with db.stock_lock("facts:" + symbol) as got:                                   # one lookup per stock at a time, on every worker
-                if not got:
-                    db.refund_read(user["id"], "facts")
-                    return reply(False, "Someone else is loading this one. Try again in a moment.")
+            if fresh():                                                                     # someone else already got it: nothing to fetch
+                return reply(True)
+            if time.monotonic() < _facts_failed.get(symbol, 0):
+                return reply(False, "We couldn't get the details for this stock a moment ago. Try again in a few minutes.")
+            claim = db.claim_read(user["id"], config.FACTS_LIVE_PER_USER_DAILY, config.FACTS_LIVE_DAILY_BUDGET, "facts")
+            if claim == "user":
+                return reply(False, "You've looked up a lot of stocks today. More details will load tomorrow.")
+            if claim == "site":
+                return reply(False, "Lookups are very busy today. Try again tomorrow.")
+            claimed = True
+            with _facts_locks_guard:
+                lock = _facts_locks.setdefault(symbol, threading.Lock())
+            if not lock.acquire(timeout=15):
+                db.refund_read(user["id"], "facts"); claimed = False
+                return reply(False, "Someone else is loading this one. Try again in a moment.")
+            try:
                 if fresh():                                                                 # the lock holder has just saved it
-                    db.refund_read(user["id"], "facts")
+                    db.refund_read(user["id"], "facts"); claimed = False
                     return reply(True)
-                found = data.stock_facts([symbol], workers=1, budget_seconds=25)
-        finally:
-            _facts_slot.release()
-        if symbol not in found:
-            db.refund_read(user["id"], "facts")
-            _facts_failed[symbol] = time.monotonic() + config.FACTS_LIVE_PAUSE_SECONDS
-            return reply(False, "We couldn't get the details just now. The data provider may be busy. Try again in a few minutes.")
-        db.facts_save({symbol: found[symbol]})
-        log.info("stock details fetched live")
-        return reply(True)
+                if not _facts_slot.acquire(blocking=False):
+                    db.refund_read(user["id"], "facts"); claimed = False
+                    return reply(False, "Other lookups are running. Try again in a moment.")
+                try:
+                    fut = _facts_pool.submit(data.stock_facts, [symbol], workers=1, budget_seconds=20)
+                except Exception:
+                    _facts_slot.release()
+                    raise
+                fut.add_done_callback(lambda _f: _facts_slot.release())                    # the slot frees when the lookup really ends, not when we stop waiting
+                try:
+                    found = fut.result(timeout=25)
+                except Exception as e:  # noqa: BLE001  (slow, blocked or broken provider)
+                    log.warning("details lookup gave up for %s: %s %s", symbol, type(e).__name__, str(e)[:120])
+                    found = {}
+            finally:
+                lock.release()
+            if symbol not in found:
+                db.refund_read(user["id"], "facts"); claimed = False
+                _facts_failed[symbol] = time.monotonic() + config.FACTS_LIVE_PAUSE_SECONDS
+                return reply(False, "We couldn't get the details just now. The data provider may be busy. Try again in a few minutes.")
+            db.facts_save({symbol: found[symbol]})
+            claimed = False
+            log.info("stock details fetched live")
+            return reply(True)
+        except Exception as e:  # noqa: BLE001  (never a bare server error for a page that loads this in the background)
+            log.warning("details lookup error for %s: %s %s", symbol, type(e).__name__, str(e)[:160])
+            if claimed:
+                try:
+                    db.refund_read(user["id"], "facts")
+                except Exception:  # noqa: BLE001
+                    pass
+            return reply(False, "We couldn't get the details just now. Try again in a few minutes.")
 
     @app.route("/s/<symbol>/watch", methods=["POST"])
     def stock_watch(symbol):
