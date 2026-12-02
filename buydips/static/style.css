@@ -738,3 +738,10 @@ html { scroll-behavior: smooth; } .mv-card:target { outline: 2px solid var(--bra
    browser zoom or pan, and a fixed bar then jumps), and the bar gets its own layer so it is not repainted with the page. */
 html, body { overflow-x: clip; }
 .tabbar { transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.contactcard { text-align: left; }
+.contactform label { display: block; margin: 14px 0 6px; font-size: 15px; font-weight: 600; }
+.contactform input[type=email], .contactform textarea { width: 100%; box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; font-size: 16px; }
+.contactform textarea { min-height: 150px; resize: vertical; }
+.contactform .btn { margin-top: 16px; }
+.contactform .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.formerror { margin: 10px 0; padding: 10px 14px; border-radius: 12px; background: #fdecec; color: #c62828; font-size: 15px; }

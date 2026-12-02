@@ -197,6 +197,10 @@ def create_app() -> Flask:
         except Exception:  # noqa: BLE001  (error pages must render even if the database is down)
             return None
 
+    @app.context_processor
+    def _contact_flag():
+        return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL)}
+
     app.jinja_env.globals.update(
         csrf_token=csrf_token, year=datetime.utcnow().year, contact_email=config.CONTACT_EMAIL,
         base_url=config.BASE_URL, icon=icons.badge
@@ -251,6 +255,56 @@ def create_app() -> Flask:
         return render_template(
             "index.html", user=safe_user(), examples=examples,
         )
+
+    _msg_hits: dict = {}
+    _msg_lock = threading.Lock()
+
+    def _too_many_messages(ip: str) -> bool:
+        """At most 5 messages an hour from one network, and 60 a day for the whole site, so the form can't flood the inbox."""
+        now = datetime.now(timezone.utc).timestamp()
+        with _msg_lock:
+            mine = [t for t in _msg_hits.get(ip, []) if now - t < 3600]
+            everyone = [t for v in _msg_hits.values() for t in v if now - t < 86400]
+            if len(mine) >= 5 or len(everyone) >= 60:
+                return True
+            _msg_hits[ip] = mine + [now]
+            if len(_msg_hits) > 2000:
+                for k in [k for k, v in _msg_hits.items() if not v or now - v[-1] > 86400]:
+                    del _msg_hits[k]
+        return False
+
+    @app.route("/contact", methods=["GET", "POST"])
+    def contact():
+        """Write to the owner. The visitor's address becomes the reply address, so the owner's own address is never shown."""
+        owner = config.ADMIN_EMAIL or config.CONTACT_EMAIL
+        if not owner:
+            abort(404)
+        user = safe_user()
+        email = (user or {}).get("email", "")
+        if request.method == "GET":
+            return render_template("contact.html", user=user, email=email, message="", error=None)
+        check_csrf()
+        email = db.normalize_email(request.form.get("email", ""))
+        text = request.form.get("message", "").strip()
+        if request.form.get("website"):                                   # a hidden box only a robot fills in: pretend it worked
+            return page("Thank you", "Your message is on its way. We'll reply by email.")
+        error = None
+        if not EMAIL_RE.match(email) or len(email) > 254:
+            error = "Please enter an email address we can reply to."
+        elif len(text) < 10:
+            error = "Please write a little more, so we can help."
+        elif len(text) > 2000:
+            error = "That's a bit long. Please keep it under 2,000 characters."
+        if error:
+            return render_template("contact.html", user=user, email=email, message=text, error=error), 400
+        if _too_many_messages(_client_ip()):
+            return page("Too many messages", "Several messages have been sent from your network. Please try again later.", 429)
+        ok = send_email(owner, f"buyDips message from {email}",
+                        f"From: {email}\nSigned in: {'yes' if user else 'no'}\n\n{text}\n\n(Reply to this email to answer them.)", reply_to=email)
+        if not ok:
+            return render_template("contact.html", user=user, email=email, message=text,
+                                   error="We couldn't send that just now. Please try again in a few minutes."), 503
+        return page("Thank you", "Your message is on its way. We'll reply by email.")
 
     @app.route("/privacy")
     def privacy():

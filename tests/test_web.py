@@ -574,3 +574,37 @@ def test_a_daily_cap_on_first_time_addresses_leaves_existing_people_able_to_sign
 
 def test_the_ai_and_photo_budgets_are_small_by_default():
     assert config.WHY_DAILY_BUDGET <= 20 and config.READ_DAILY_BUDGET <= 40
+
+
+# ---------------- writing to the owner ----------------
+
+def test_the_contact_form_emails_the_owner_with_the_visitors_address_as_the_reply_address(client, monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "owner@example.com")
+    sent = []
+    monkeypatch.setattr(web, "send_email", lambda to, subject, body, **k: sent.append((to, subject, body, k)) or True)
+    page = client.get("/contact").get_data(as_text=True)
+    assert "Write to us" in page and "owner@example.com" not in page                        # the owner's address is never shown
+    r = client.post("/contact", data={"csrf": csrf(client, "/contact"), "email": "Fan@x.com", "message": "Love the app, one idea for you."})
+    assert r.status_code == 200 and "on its way" in r.get_data(as_text=True)
+    to, subject, body, kw = sent[0]
+    assert to == "owner@example.com" and "fan@x.com" in subject and "Love the app" in body and kw["reply_to"] == "fan@x.com"
+    assert "Contact" in client.get("/").get_data(as_text=True)                               # the footer link appears once an owner address exists
+
+
+def test_the_contact_form_checks_input_blocks_robots_and_limits_floods(client, monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "owner@example.com")
+    sent = []
+    monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a) or True)
+    def post(**data):
+        return client.post("/contact", data={"csrf": csrf(client, "/contact"), "email": "a@x.com", "message": "A real message here.", **data})
+    assert post(email="nope").status_code == 400 and post(message="hi").status_code == 400 and post(message="x" * 2001).status_code == 400
+    assert post(website="http://spam").status_code == 200 and sent == []                      # a robot's message is quietly dropped
+    codes = [post().status_code for _ in range(7)]
+    assert codes == [200] * 5 + [429] * 2 and len(sent) == 5
+
+
+def test_without_an_owner_address_there_is_no_contact_form_and_no_link(client, monkeypatch):
+    monkeypatch.setattr(config, "ADMIN_EMAIL", "")
+    monkeypatch.setattr(config, "CONTACT_EMAIL", "")
+    assert client.get("/contact").status_code == 404
+    assert 'href="/contact"' not in client.get("/").get_data(as_text=True)

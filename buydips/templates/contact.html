@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Contact us · buyDips{% endblock %}
+{% block body %}
+<div class="container">
+  <div class="card center-card contactcard">
+    <h1>Write to us</h1>
+    <p>Questions, ideas, something not working? Send a message and we'll reply by email.</p>
+    {% if error %}<p class="formerror" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" action="/contact" class="contactform" data-busy="Sending&hellip;">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <div class="hp" aria-hidden="true"><label>Leave this empty <input name="website" tabindex="-1" autocomplete="off"></label></div>
+      <label for="cemail">Your email, so we can reply</label>
+      <input id="cemail" type="email" name="email" value="{{ email }}" required autocomplete="email" inputmode="email" autocapitalize="off">
+      <label for="cmsg">Your message</label>
+      <textarea id="cmsg" name="message" rows="6" maxlength="2000" required placeholder="How can we help?">{{ message }}</textarea>
+      <button class="btn btn-primary btn-block">Send message</button>
+    </form>
+    <p class="fine">We use your email only to reply. Please don't send passwords or bank details.</p>
+  </div>
+</div>
+{% endblock %}
