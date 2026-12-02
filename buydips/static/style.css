@@ -30,7 +30,7 @@
 html { scroll-behavior: smooth; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 16px/1.6 var(--sans); font-feature-settings: "ss01", "cv11";
-  -webkit-font-smoothing: antialiased; min-height: 100vh; display: flex; flex-direction: column; }
+  -webkit-font-smoothing: antialiased; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; }
 main { flex: 1; }
 a { color: var(--brand); text-underline-offset: 3px; }
 a:hover { color: var(--brand-hover); }
@@ -733,3 +733,8 @@ html { scroll-behavior: smooth; } .mv-card:target { outline: 2px solid var(--bra
 .mv-help { margin: 0 0 14px; border: 1px solid var(--line, #e3e0d6); border-radius: 14px; background: var(--card, #fff); }
 .mv-help summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; padding: 0 16px; font-size: 15px; font-weight: 600; }
 .mv-help ul { margin: 0; padding: 0 18px 14px 36px; font-size: 15px; line-height: 1.55; }
+
+/* Keep the phone's bottom tab bar still while scrolling: nothing may make the page wider than the screen (a wider page lets the
+   browser zoom or pan, and a fixed bar then jumps), and the bar gets its own layer so it is not repainted with the page. */
+html, body { overflow-x: clip; }
+.tabbar { transform: translate3d(0, 0, 0); will-change: transform; backface-visibility: hidden; -webkit-backface-visibility: hidden; }

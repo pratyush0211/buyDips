@@ -12,13 +12,13 @@
       {% if user %}
         <a class="btn btn-primary btn-lg" href="/watchlist">Open my watchlist</a>
       {% else %}
-        <form class="signup" id="signup" method="post" action="/login" data-busy="Sending your link&hellip;">
+        <form class="signup" id="signup" method="post" action="/login" data-busy="Sending your link&hellip;" data-autoemail>
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">
           <label class="sr-only" for="email">Email address</label>
-          <input id="email" type="email" name="email" placeholder="you@example.com" required autocomplete="email">
+          <input id="email" type="email" name="email" placeholder="you@example.com" required autocomplete="email" inputmode="email" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go">
           <button class="btn btn-primary btn-lg">Get alerts <span class="arrow" aria-hidden="true">&rarr;</span></button>
         </form>
-        <p class="fineprint">No password. We email you a sign-in link and a 6-digit code, good for 15 minutes. Unsubscribe any time.</p>
+        <p class="fineprint">No password. As soon as you've entered your email, we send you a sign-in link and a 6-digit code, good for 15 minutes. Unsubscribe any time.</p>
       {% endif %}
       </div>
     </div>

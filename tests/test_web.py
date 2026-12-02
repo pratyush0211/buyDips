@@ -2,7 +2,7 @@ import re
 
 import pytest
 
-from buydips import db, links, web
+from buydips import config, db, links, web
 
 
 @pytest.fixture()
@@ -531,3 +531,46 @@ def test_watchlist_header_has_an_ai_icon_and_import_and_no_clutter(client):
     assert 'class="pill" href="/import"' in html
     assert "Import from your broker" not in html and "Indian indexes" not in html and "US indexes" not in html
     assert 'id="clearall"' in html and html.count("Clear all") == 1
+
+
+def test_the_sign_up_box_sends_itself_once_the_email_is_complete(client):
+    from pathlib import Path
+    html = client.get("/").get_data(as_text=True)
+    assert "data-autoemail" in html and 'inputmode="email"' in html and 'type="email"' in html
+    js = (Path(__file__).parent.parent / "buydips/static/site.js").read_text()
+    assert "form[data-autoemail] input[type=email]" in js and "requestSubmit" in js
+    assert "[A-Za-z]{2,}$/" in js and '"paste"' in js and '"change"' in js                  # only a complete address is ever sent
+
+
+# ---------------- the sign-in box can't be used to burn the email allowance ----------------
+
+def send_login(client, email, ip="1.2.3.4"):
+    return client.post("/login", data={"csrf": csrf(client, "/"), "email": email}, headers={"X-Forwarded-For": ip})
+
+
+def test_one_network_can_only_ask_for_so_many_sign_in_emails_an_hour(client, monkeypatch):
+    monkeypatch.setattr(config, "LOGIN_PER_IP_HOURLY", 3)
+    sent = []
+    monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a[0]) or True)
+    codes = [send_login(client, f"p{i}@x.com").status_code for i in range(5)]
+    assert codes == [200, 200, 200, 429, 429] and len(sent) == 3
+    assert send_login(client, "other@x.com", ip="9.9.9.9").status_code == 200                # someone elsewhere is unaffected
+    assert send_login(client, "p0@x.com").status_code == 200                                 # the one-a-minute rule still answers quietly
+
+
+def test_a_daily_cap_on_first_time_addresses_leaves_existing_people_able_to_sign_in(client, monkeypatch):
+    monkeypatch.setattr(config, "LOGIN_NEW_DAILY", 2)
+    monkeypatch.setattr(config, "LOGIN_PER_IP_HOURLY", 100)
+    sent = []
+    monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a[0]) or True)
+    old = db.get_or_create_user("old@x.com")
+    with db.engine().begin() as c:
+        c.execute(db.users.update().where(db.users.c.id == old["id"]).values(first_signin_at=db.datetime.utcnow()))
+    assert [send_login(client, f"n{i}@x.com", ip=f"5.5.5.{i}").status_code for i in range(4)] == [200, 200, 429, 429]
+    r = send_login(client, "old@x.com", ip="7.7.7.7")
+    assert r.status_code == 200 and "old@x.com" in sent                                       # a returning person gets through
+    assert "very busy" in send_login(client, "n9@x.com", ip="8.8.8.8").get_data(as_text=True)
+
+
+def test_the_ai_and_photo_budgets_are_small_by_default():
+    assert config.WHY_DAILY_BUDGET <= 20 and config.READ_DAILY_BUDGET <= 40

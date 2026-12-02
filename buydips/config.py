@@ -66,6 +66,8 @@ CONTACT_EMAIL = os.getenv("CONTACT_EMAIL", "").strip()
 
 LOGIN_LINK_MINUTES = 15
 LOGIN_LINK_COOLDOWN_SECONDS = 60
+LOGIN_PER_IP_HOURLY = int(os.getenv("LOGIN_PER_IP_HOURLY", "10"))    # sign-in emails one network may ask for per hour (a shared office or hostel is still fine)
+LOGIN_NEW_DAILY = int(os.getenv("LOGIN_NEW_DAILY", "150"))          # first-time addresses emailed per 24 hours, whole site: set this under your email plan's daily limit, leaving room for alerts
 LOGIN_PIN_TRIES = 5   # wrong guesses allowed on one emailed 6-digit code before it is thrown away
 MAX_WATCHLIST_ITEMS = 25
 # If more than this share of symbols fail to load in one run, the run is marked failed.
@@ -92,7 +94,7 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
 READER_MODEL = os.getenv("READER_MODEL", "claude-haiku-5-5").strip()
 READ_MAX_BYTES = int(os.getenv("READ_MAX_BYTES", str(8_000_000)))
 READ_PER_USER_DAILY = int(os.getenv("READ_PER_USER_DAILY", "10"))
-READ_DAILY_BUDGET = int(os.getenv("READ_DAILY_BUDGET", "300"))
+READ_DAILY_BUDGET = int(os.getenv("READ_DAILY_BUDGET", "40"))
 MOVERS_AI_FOLLOWED_MAX = int(os.getenv("MOVERS_AI_FOLLOWED_MAX", "15"))         # flagged stocks people follow that are explained automatically per daily update
 MOVERS_AI_OTHERS_PER_KIND = int(os.getenv("MOVERS_AI_OTHERS_PER_KIND", "5"))    # plus this many of the biggest movers, and this many of the biggest fallers, nobody follows
 MOVERS_BIG_MOVE_PCT = float(os.getenv("MOVERS_BIG_MOVE_PCT", "25"))             # a move this big is looked into even when Yahoo lists no headline
@@ -102,7 +104,7 @@ MOVERS_FRESH_HOURS = int(os.getenv("MOVERS_FRESH_HOURS", "6"))                 #
 MOVERS_FIRST_WAIT_SECONDS = float(os.getenv("MOVERS_FIRST_WAIT_SECONDS", "6"))      # a brand-new list waits this long for its first prices, no longer
 MOVERS_LIVE_MAX = int(os.getenv("MOVERS_LIVE_MAX", "20"))                       # stocks re-fetched in one page open (the rest follow on the next)
 WHY_PER_USER_DAILY = int(os.getenv("WHY_PER_USER_DAILY", "3"))                  # "Why?" presses per person per day that may start new research
-WHY_DAILY_BUDGET = int(os.getenv("WHY_DAILY_BUDGET", "100"))                    # and for the whole site
+WHY_DAILY_BUDGET = int(os.getenv("WHY_DAILY_BUDGET", "20"))                    # and for the whole site
 BRIEF_MODEL = os.getenv("BRIEF_MODEL", "claude-haiku-5-5").strip()   # the cheapest model; set claude-sonnet-5-5 for sharper judgement at ~20x the token price
 BRIEF_MAX_PER_DAY = int(os.getenv("BRIEF_MAX_PER_DAY", "10"))   # hard ceiling on stocks researched per day (the cost cap)
 BRIEF_MAX_SEARCHES = int(os.getenv("BRIEF_MAX_SEARCHES", "1"))             # web pages read are most of the cost: one search is usually enough

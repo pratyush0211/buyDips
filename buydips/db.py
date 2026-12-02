@@ -323,6 +323,20 @@ def seconds_since_login_link(email: str) -> Optional[float]:
     return (_now() - row[0]).total_seconds()
 
 
+def is_returning_user(email: str) -> bool:
+    """True if this address has signed in before (so it is a real person, not a made-up address typed into the box)."""
+    with _auto() as conn:
+        row = conn.execute(select(users.c.first_signin_at).where(users.c.email == normalize_email(email))).first()
+    return bool(row and row[0])
+
+
+def new_login_emails_since(hours: int = 24) -> int:
+    """How many addresses that have never signed in were sent a sign-in email in the last `hours` hours."""
+    with _auto() as conn:
+        return conn.execute(select(func.count()).select_from(users).where(
+            (users.c.last_login_sent_at > _now() - timedelta(hours=hours)) & users.c.first_signin_at.is_(None))).scalar() or 0
+
+
 def mark_login_link_sent(email: str) -> None:
     with engine().begin() as conn:
         conn.execute(

@@ -256,6 +256,29 @@ def create_app() -> Flask:
     def privacy():
         return render_template("privacy.html", user=safe_user())
 
+    _login_hits: dict = {}
+    _login_lock = threading.Lock()
+
+    def _client_ip() -> str:
+        """The visitor's address: the first one the host's proxy reports (this is only used to slow abuse down; the site-wide daily cap
+        is the real limit)."""
+        fwd = request.headers.get("X-Forwarded-For", "")
+        return (fwd.split(",")[0].strip() or request.remote_addr or "?")[:64]
+
+    def _login_rate_limited(ip: str) -> bool:
+        """True when `ip` has already asked for LOGIN_PER_IP_HOURLY sign-in emails in the last hour; otherwise counts this one."""
+        now = datetime.now(timezone.utc).timestamp()
+        with _login_lock:
+            hits = [t for t in _login_hits.get(ip, []) if now - t < 3600]
+            if len(hits) >= config.LOGIN_PER_IP_HOURLY:
+                _login_hits[ip] = hits
+                return True
+            _login_hits[ip] = hits + [now]
+            if len(_login_hits) > 5000:                       # keep the table small: drop addresses with nothing recent
+                for k in [k for k, v in _login_hits.items() if not v or now - v[-1] > 3600]:
+                    del _login_hits[k]
+        return False
+
     @app.route("/login", methods=["POST"])
     def login():
         check_csrf()
@@ -266,6 +289,13 @@ def create_app() -> Flask:
         # Same response whether or not the address is known, and at most one link per minute.
         wait = db.seconds_since_login_link(email)
         if wait is None or wait >= config.LOGIN_LINK_COOLDOWN_SECONDS:
+            # Two guards so the sign-in box can't be used to burn the email allowance or to mail strangers: one network can ask
+            # for only so many emails an hour, and only so many never-seen addresses are emailed per day for the whole site.
+            if _login_rate_limited(_client_ip()):
+                return page("Too many tries", "Several sign-in emails have been requested from your network. Please try again in an hour.", 429)
+            if not db.is_returning_user(email) and db.new_login_emails_since(24) >= config.LOGIN_NEW_DAILY:
+                return page("We're very busy", "A lot of people are signing up today. Please try again in a few hours. People who already have "
+                            "an account can still sign in.", 429)
             db.get_or_create_user(email)
             code = db.create_login_code(email, config.LOGIN_LINK_MINUTES)
             pin = db.create_login_pin(email, config.LOGIN_LINK_MINUTES)

@@ -29,6 +29,30 @@ window.addEventListener("pageshow", function (e) {
   });
 });
 
+// A sign-up form marked data-autoemail sends itself as soon as the email is complete, the way the 6-digit code box does:
+// right after an email is pasted or picked by the browser, when the person leaves the box or presses Go, or a moment after
+// they finish typing one of the big mail domains. A half-typed address is never sent: it must look complete (name@site.tld).
+(function () {
+  var COMPLETE = /^[^\s@]+@[^\s@]+\.[A-Za-z]{2,}$/;
+  var COMMON = /@(gmail\.com|yahoo\.com|yahoo\.co\.in|outlook\.com|hotmail\.com|icloud\.com|rediffmail\.com|live\.com|proton\.me|protonmail\.com)$/i;
+  function send(input) {
+    var f = input.form;
+    if (!f || f.dataset.sent || !COMPLETE.test(input.value.trim())) return;
+    input.value = input.value.trim();
+    if (f.requestSubmit) f.requestSubmit(); else f.submit();
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("form[data-autoemail] input[type=email]"), function (input) {
+    var timer = null;
+    input.addEventListener("paste", function () { setTimeout(function () { send(input); }, 0); });
+    input.addEventListener("change", function () { send(input); });                      // leaving the box, or the browser filled it in
+    input.addEventListener("input", function () {
+      clearTimeout(timer);
+      var v = input.value.trim();
+      if (COMMON.test(v) && COMPLETE.test(v)) timer = setTimeout(function () { send(input); }, 700);
+    });
+  });
+})();
+
 // Scroll reveals and count-up numbers. Only things below the fold are hidden (so nothing flashes),
 // and people who prefer reduced motion, or browsers without IntersectionObserver, just see the finished page.
 (function () {
