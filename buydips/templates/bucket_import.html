@@ -1,29 +1,44 @@
 {% extends "base.html" %}
 {% block title %}Add from your {{ "photo" if via == "ai" else "file" }} · {{ b.name }} · buyDips{% endblock %}
 {% block body %}
+{% macro stockrow(it, id, on) %}
+      <li class="lrow">
+        <label class="lident impchk" for="{{ id }}">{{ icon(it.symbol) }}<div class="lmain"><span class="lname">{{ it.name }}</span><span class="lsub">{{ it.symbol }} &middot; {{ "BSE" if it.symbol.endswith(".BO") else "India" if it.group == "India" else "US" }}</span></div></label>
+        <input type="checkbox" class="switch" id="{{ id }}" name="symbol" value="{{ it.symbol }}" {% if on %}checked{% endif %}>
+      </li>
+{% endmacro %}
 <div class="container app-page">
   <a class="backlink" href="/buckets/{{ b.id }}">{{ b.name }}</a>
   <header class="large-head tight">
     <h1>Found in your {{ "photo" if via == "ai" else "file" }}</h1>
   </header>
 
-  {% if found == 0 %}
-    <div class="warnbox">We couldn't find any stocks we cover. We cover every company listed on the NSE, the Nasdaq-100 and two gold and silver funds. A clearer or closer picture often helps, or you can search for the stock by name.</div>
+  {% if found == 0 and not suggestions %}
+    <div class="warnbox">We couldn't find any stocks we cover. We cover every company listed on the NSE or BSE that has a market price, the Nasdaq-100 and two gold and silver funds. A clearer or closer picture often helps, or you can search for the stock by name.</div>
     <p><a class="btn btn-primary" href="/buckets/{{ b.id }}">Back to {{ b.name }}</a></p>
   {% else %}
-  <p class="lead small">We found <b>{{ found }}</b> {{ "stock" if found == 1 else "stocks" }} we cover. Untick any you don't want in this bucket.</p>
-  {% if new %}
+  {% if found %}<p class="lead small">We found <b>{{ found }}</b> {{ "stock" if found == 1 else "stocks" }} we cover. Untick any you don't want in this bucket.</p>
+  {% else %}<p class="lead small">We couldn't match anything exactly, but some of these may be what you meant.</p>{% endif %}
+  {% if new or suggestions %}
   <form method="post" action="/buckets/{{ b.id }}/add" data-busy="Adding&hellip;">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    {% if new %}
     {% if new|length > room %}<p class="fine">A bucket holds up to {{ max_items }}. We ticked the first {{ room }}; tick others only if you remove something first.</p>{% endif %}
     <ul class="lrows">
-      {% for it in new %}
-      <li class="lrow">
-        <label class="lident impchk" for="s{{ loop.index }}">{{ icon(it.symbol) }}<div class="lmain"><span class="lname">{{ it.name }}</span><span class="lsub">{{ it.symbol }} &middot; {{ "India" if it.group == "India" else "US" }}</span></div></label>
-        <input type="checkbox" class="switch" id="s{{ loop.index }}" name="symbol" value="{{ it.symbol }}" {% if it.symbol in checked %}checked{% endif %}>
-      </li>
-      {% endfor %}
+      {% for it in new %}{{ stockrow(it, "s" ~ loop.index, it.symbol in checked) }}{% endfor %}
     </ul>
+    {% endif %}
+    {% if suggestions %}
+    <h2 class="lgroup-title">Did you mean&hellip;?</h2>
+    <p class="fine">We couldn't match these exactly, so nothing here is ticked. Tick the right one if you see it.</p>
+    {% for label, options in suggestions.items() %}
+    {% set outer = loop.index %}
+    <p class="fine sug-label">You had &ldquo;{{ label }}&rdquo;</p>
+    <ul class="lrows">
+      {% for it in options %}{{ stockrow(it, "g" ~ outer ~ "_" ~ loop.index, false) }}{% endfor %}
+    </ul>
+    {% endfor %}
+    {% endif %}
     <button class="btn btn-primary btn-block">Add to {{ b.name }}</button>
     <p class="fine tight">They're measured from today's price once added.</p>
   </form>
@@ -37,7 +52,7 @@
   {% endif %}
   {% if unknown %}
   <details class="pastebox"><summary>{{ unknown|length }} we read but don't cover</summary>
-    <p class="fine">{{ unknown|join(", ") }}. We cover every company listed on the NSE, the Nasdaq-100 and two gold and silver funds, so mutual funds, stocks listed only on the BSE and other items aren't listed.</p>
+    <p class="fine">{{ unknown|join(", ") }}. We cover every company listed on the NSE or BSE that has a market price, the Nasdaq-100 and two gold and silver funds, so mutual funds, companies Yahoo has no price for and other items aren't listed. You can search for any of them by name above.</p>
   </details>
   {% endif %}
   <p class="fine tight">{% if via == "ai" %}Your picture was read once by Claude (Anthropic) to find the names, and it wasn't saved by us.{% else %}Your file was read here and wasn't saved.{% endif %} Only the stocks you add are kept.</p>

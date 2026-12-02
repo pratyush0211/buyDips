@@ -1,6 +1,6 @@
 # buyDips 📉
 
-Pick the indexes, stocks and gold and silver ETFs you follow (every NSE-listed company, the Nasdaq-100, Gold BeES and Silver ETF), set how far they must fall, and get an email when they do.
+Pick the indexes, stocks and gold and silver ETFs you follow (every company listed on the NSE or BSE, the Nasdaq-100, Gold BeES and Silver ETF), set how far they must fall, and get an email when they do.
 
 ## How it works
 

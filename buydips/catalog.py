@@ -73,7 +73,7 @@ def grouped(keep=()) -> List[dict]:
         elif item["type"] == "etf":
             title = "Gold & silver ETFs (NSE)"
         else:
-            title = "Indian stocks (NSE)" if item["group"] == "India" else "US stocks (Nasdaq-100)"
+            title = "Indian stocks (NSE & BSE)" if item["group"] == "India" else "US stocks (Nasdaq-100)"
         totals[title] = totals.get(title, 0) + 1
         if is_listed(item) or item["symbol"] in keep:
             sections.setdefault(title, []).append(item)

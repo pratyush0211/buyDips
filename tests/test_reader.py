@@ -252,7 +252,7 @@ def test_a_thinking_setting_the_model_refuses_is_retried_once_but_other_errors_a
             raise BadRequestError("To turn thinking off on this model, send between_tools instead")
         return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=stocks_json(("Infosys", None)))], usage=None)
     monkeypatch.setattr(reader, "_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=create)))
-    assert reader._ask([{"type": "text", "text": "x"}]) == [{"name": "Infosys", "symbol": None}] and seen == ["disabled", "between_tools"]
+    assert reader._ask([{"type": "text", "text": "x"}]) == [{"name": "Infosys", "symbol": None, "full": None}] and seen == ["disabled", "between_tools"]
     seen.clear()
     def other(**kw):
         seen.append(1)

@@ -237,12 +237,9 @@ def create_app() -> Flask:
     def index():
         if safe_user():  # signed in: open straight on the app, like an iPhone app would
             return redirect(url_for("watchlist"))
-        indexes = [i for i in catalog.ITEMS if i["type"] == "index" and catalog.offered(i)]
         examples = ["Nifty 50", "Nifty Bank", "Nasdaq-100", "Reliance", "TCS", "HDFC Bank", "Infosys", "Apple", "NVIDIA", "Microsoft", "Gold BeES"]
         return render_template(
-            "index.html", user=safe_user(), n_indexes=len(indexes),
-            n_india=sum(i["type"] == "stock" and i["group"] == "India" for i in catalog.ITEMS),
-            n_us=sum(i["type"] == "stock" and i["group"] == "US" for i in catalog.ITEMS), examples=examples,
+            "index.html", user=safe_user(), examples=examples,
         )
 
     @app.route("/privacy")
@@ -495,12 +492,13 @@ def create_app() -> Flask:
             result = reader.read_upload(upload.filename, data, claim=claim, refund=lambda: db.refund_read(user["id"]))
         except reader.ReadError as exc:
             return page("We couldn't read that", str(exc), 400)
-        log.info("bucket import: via=%s found=%d unknown=%d", result.via, len(result.found), len(result.unknown))
+        log.info("bucket import: via=%s found=%d unknown=%d", result.via, len(result.found),
+                 len(result.unknown) + len(result.suggestions))
         have = {i["symbol"] for i in db.bucket_items_for([b["id"]])[b["id"]]}
         new = [i for i in result.found if i["symbol"] not in have]
         room = max(0, config.MAX_BUCKET_ITEMS - len(have))
         return render_template("bucket_import.html", user=user, tab="buckets", b=b, new=new, already=[i for i in result.found if i["symbol"] in have],
-                               unknown=result.unknown, room=room, checked={i["symbol"] for i in new[:room]}, via=result.via,
+                               unknown=result.unknown, suggestions=result.suggestions, room=room, checked={i["symbol"] for i in new[:room]}, via=result.via,
                                max_items=config.MAX_BUCKET_ITEMS, found=len(result.found))
 
     @app.route("/buckets/<int:bucket_id>/remove", methods=["POST"])

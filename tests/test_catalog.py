@@ -9,7 +9,7 @@ def test_catalog_is_well_formed():
         if i["type"] == "index":
             assert i["symbol"].startswith("^")
         elif i["group"] == "India":
-            assert i["symbol"].endswith(".NS")
+            assert i["symbol"].endswith((".NS", ".BO"))      # NSE, or BSE for companies that are listed only there
         else:
             assert i["group"] == "US" and i["symbol"].isalpha() and i["symbol"].isupper()
 
@@ -30,7 +30,7 @@ def test_stocks_are_listed_alphabetically_within_each_market():
 
 def test_watchlist_sections_put_indian_stocks_before_us_stocks():
     titles = [s["title"] for s in catalog.grouped()]
-    assert titles[-3:] == ["Indian stocks (NSE)", "US stocks (Nasdaq-100)", "Gold & silver ETFs (NSE)"]
+    assert titles[-3:] == ["Indian stocks (NSE & BSE)", "US stocks (Nasdaq-100)", "Gold & silver ETFs (NSE)"]
     assert titles[0] == "Indexes: India"
 
 

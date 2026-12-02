@@ -52,7 +52,7 @@
     <h2 class="reveal">How it works</h2>
     <p class="section-lead reveal">Three steps, about a minute. No app to install and no password to remember.</p>
     <ol class="process">
-      <li class="reveal"><span class="idx">01</span><h3>Pick what to follow</h3><p>Choose from indexes, every company listed on the NSE, the Nasdaq-100 and gold and silver ETFs. Search, or upload your broker's holdings file and we'll switch on the stocks you own.</p></li>
+      <li class="reveal"><span class="idx">01</span><h3>Pick what to follow</h3><p>Choose from indexes, every company listed on the NSE or BSE, the Nasdaq-100 and gold and silver ETFs. Search, or upload your broker's holdings file and we'll switch on the stocks you own.</p></li>
       <li class="reveal"><span class="idx">02</span><h3>Set your alert level</h3><p>Decide how far each one must fall from its previous close, like 1% for an index or 3% for a stock.</p></li>
       <li class="reveal"><span class="idx">03</span><h3>Get one email when it happens</h3><p>Prices are checked about once an hour on weekdays, while the market is open. Each item alerts at most once per trading day.</p></li>
     </ol>
@@ -64,9 +64,9 @@
     <h2 class="reveal">What you can follow</h2>
     <p class="section-lead reveal">Every symbol returned real prices when the list was built.</p>
     <div class="ledger">
-      <div class="reveal"><b data-count="{{ n_indexes }}">{{ n_indexes }}</b><span>Indexes &middot; Nifty and Nasdaq</span></div>
-      <div class="reveal"><b data-count="{{ n_india }}">{{ n_india }}</b><span>Indian stocks &middot; every NSE listing</span></div>
-      <div class="reveal"><b data-count="{{ n_us }}">{{ n_us }}</b><span>US stocks &middot; Nasdaq-100</span></div>
+      <div class="reveal"><b>Indexes</b><span>Nifty and Nasdaq</span></div>
+      <div class="reveal"><b>Indian stocks</b><span>Every NSE and BSE listing</span></div>
+      <div class="reveal"><b>US stocks</b><span>The Nasdaq-100</span></div>
     </div>
     <p class="also reveal">Including {{ examples|join(" · ") }} and more.</p>
   </div>

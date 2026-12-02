@@ -926,7 +926,7 @@ def test_only_nifty_and_nasdaq_indexes_are_offered_and_the_landing_count_says_so
     assert all(catalog.BY_SYMBOL[s].get("retired") for s in RETIRED)
     anon = client.application.test_client()
     home = anon.get("/").get_data(as_text=True)
-    assert 'data-count="5"' in home and "Major indexes" not in home and "Sensex" not in home and "S&amp;P 500" not in home
+    assert "data-count" not in home and "Major indexes" not in home and "Sensex" not in home and "S&amp;P 500" not in home
     sign_in(client)
     page = client.get("/watchlist?start=india").get_data(as_text=True)
     assert "Nasdaq-100" in page and "^NDX" in page

@@ -1,7 +1,8 @@
 """Rebuild the stock parts of buydips/catalog.json: every company listed on the NSE (NSE's official equity list,
-regular and trade-for-trade series), with the Nifty 500 marked "core" (they start at a 3% alert) and the Nifty 50
-marked "n50" (the only Indian stocks the watchlist page lists up front), plus the Nasdaq-100 (from Nasdaq's).
-Only symbols that currently return prices on Yahoo are kept. Indexes are never touched.
+regular and trade-for-trade series, plus its SME board), every company listed only on the BSE (BSE's daily price
+file, matched by ISIN so no company appears twice), with the Nifty 500 marked "core" (they start at a 3% alert) and
+the Nifty 50 marked "n50" (the only Indian stocks the watchlist page lists up front), plus the Nasdaq-100 (from
+Nasdaq's). Only symbols that currently return prices on Yahoo are kept. Indexes are never touched.
 
     .venv/bin/python tools/refresh_catalog.py            # preview what would change
     .venv/bin/python tools/refresh_catalog.py --write    # update catalog.json
@@ -27,7 +28,15 @@ logging.disable(logging.CRITICAL)
 LIST_URL = "https://archives.nseindia.com/content/indices/ind_nifty500list.csv"
 TOP_URL = "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"
 ALL_URL = "https://archives.nseindia.com/content/equities/EQUITY_L.csv"
+SME_URL = "https://archives.nseindia.com/emerge/corporates/content/SME_EQUITY_L.csv"
+BSE_URL = "https://www.bseindia.com/download/BhavCopy/Equity/BhavCopy_BSE_CM_0_0_0_{day}_F_0000.CSV"
 ALL_SERIES = ("EQ", "BE")        # BZ (suspended or not complying with listing rules) is left out
+SME_SERIES = ("SM", "ST")        # SZ (suspended) is left out
+# BSE series that are not ordinary tradeable shares: Z suspended or not complying, P partly paid, F bonds and debentures,
+# IF infrastructure and real-estate trusts, G government securities, R rights entitlements, and so on.
+BSE_SERIES = ("A", "B", "T", "X", "XT", "M", "MT", "MS", "TS")
+UA = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Chrome/124 Safari/537.36",
+      "Referer": "https://www.bseindia.com/"}
 NASDAQ_URL = "https://api.nasdaq.com/api/quote/list-type/nasdaq100"
 CATALOG = Path(__file__).resolve().parent.parent / "buydips" / "catalog.json"
 SUFFIX = re.compile(r"\s+(Ltd\.?|Limited)$", re.I)
@@ -54,17 +63,70 @@ def nifty500(url: str = LIST_URL) -> dict:
     return out
 
 
-def nse_all() -> dict:
-    """Every NSE company in a regular (EQ) or trade-for-trade (BE) series: {SYMBOL.NS: name}."""
-    resp = requests.get(ALL_URL, headers={"User-Agent": "Mozilla/5.0"}, timeout=30)
+def _rows(url: str, headers: dict) -> list:
+    resp = requests.get(url, headers=headers, timeout=60)
     resp.raise_for_status()
+    return [{k.strip(): (v or "").strip() for k, v in r.items() if k}      # NSE's SME file ends every line with a comma: a nameless column
+            for r in csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig")))]
+
+
+def nse_all(isins: set = None) -> dict:
+    """Every NSE company in a regular (EQ) or trade-for-trade (BE) series: {SYMBOL.NS: name}. Their ISINs are added to
+    `isins` when one is given."""
     out = {}
-    for r in csv.DictReader(io.StringIO(resp.content.decode("utf-8-sig"))):
-        r = {k.strip(): (v or "").strip() for k, v in r.items()}
+    for r in _rows(ALL_URL, {"User-Agent": "Mozilla/5.0"}):
         sym = r.get("SYMBOL", "")
+        if isins is not None:
+            isins.add(r.get("ISIN NUMBER", ""))
         if r.get("SERIES") not in ALL_SERIES or not re.fullmatch(r"[A-Z0-9&\-]{1,20}", sym) or sym.upper().startswith("DUMMY"):
             continue
         out[f"{sym}.NS"] = SUFFIX.sub("", r["NAME OF COMPANY"])
+    return out
+
+
+def nse_sme(isins: set = None) -> dict:
+    """The NSE SME board: {SYMBOL.NS: name}. Rights entitlements (symbols ending -RE, -RE1...) are not shares."""
+    out = {}
+    for r in _rows(SME_URL, {"User-Agent": "Mozilla/5.0"}):
+        sym = r.get("SYMBOL", "")
+        if isins is not None:
+            isins.add(r.get("ISIN_NUMBER", ""))
+        if r.get("SERIES") not in SME_SERIES or not re.fullmatch(r"[A-Z0-9&]{1,20}", sym):
+            continue
+        out[f"{sym}.NS"] = SUFFIX.sub("", r["NAME_OF_COMPANY"])
+    return out
+
+
+def bse_name(raw: str) -> str:
+    name = SUFFIX.sub("", raw.strip().rstrip(".").strip())
+    name = SUFFIX.sub("", name)
+    return name.title() if name.isupper() else name
+
+
+def bse_only(isins: set) -> dict:
+    """Companies listed on the BSE and not on the NSE (by ISIN): {TICKER.BO: name}. Ordinary equity shares only: the
+    ISIN's security-type digits must say equity, and bonds, trusts, rights and suspended shares are skipped."""
+    from datetime import date, timedelta
+
+    rows = None
+    for back in range(0, 10):                     # the file for the latest trading day; weekends and holidays have none
+        day = (date.today() - timedelta(days=back)).strftime("%Y%m%d")
+        try:
+            got = _rows(BSE_URL.format(day=day), UA)
+        except requests.RequestException:
+            continue
+        if got and "TckrSymb" in got[0] and "ISIN" in got[0]:       # a day with no file answers 200 with a web page
+            rows = got
+            break
+    if not rows:
+        sys.exit("BSE's price file could not be downloaded. Not changing anything.")
+    out = {}
+    for r in rows:
+        isin, tick = r.get("ISIN", ""), r.get("TckrSymb", "")
+        if (r.get("SctySrs") not in BSE_SERIES or not isin.startswith("INE") or isin[7:9] != "01" or isin in isins
+                or not re.fullmatch(r"[A-Z0-9&]{1,20}", tick)):
+            continue
+        out[f"{tick}.BO"] = bse_name(r["FinInstrmNm"])
     return out
 
 
@@ -90,10 +152,10 @@ def nasdaq100() -> dict:
             for sym, (base, cls) in parsed.items()}
 
 
-def has_prices(symbols: list) -> set:
+def _priced(symbols: list, size: int) -> set:
     ok = set()
-    for k in range(0, len(symbols), 50):
-        chunk = symbols[k:k + 50]
+    for k in range(0, len(symbols), size):
+        chunk = symbols[k:k + size]
         df = yf.download(chunk, period="1mo", group_by="ticker", threads=True, progress=False, auto_adjust=False)
         for s in chunk:
             try:
@@ -101,6 +163,21 @@ def has_prices(symbols: list) -> set:
                     ok.add(s)
             except Exception:  # noqa: BLE001
                 pass
+    return ok
+
+
+def has_prices(symbols: list) -> set:
+    """Symbols Yahoo returns recent prices for. Whatever missed is asked for again in smaller batches after a pause,
+    because a throttled batch looks the same as a symbol that does not exist."""
+    import time
+
+    ok = _priced(symbols, 50)
+    for size, pause in ((20, 5), (5, 15)):             # each pass is smaller and slower, for what Yahoo throttled
+        missed = [s for s in symbols if s not in ok]
+        if not missed:
+            break
+        time.sleep(pause)
+        ok |= _priced(missed, size)
     return ok
 
 
@@ -114,7 +191,7 @@ def build(current: list, wanted: dict, group: str, core: set = frozenset(), top:
         wanted.setdefault(sym, name)
     live = has_prices(sorted(wanted))
     basis = (set(wanted) & core) or set(wanted)
-    if len(live & basis) < 0.8 * len(basis):
+    if len(live & basis) < 0.97 * len(basis):
         sys.exit(f"{group}: only {len(live & basis)} of {len(basis)} main symbols returned prices; Yahoo looks unhealthy. "
                  "Not changing anything.")
     stocks = [{"symbol": s, "name": old.get(s, wanted[s]), "type": "stock", "group": group, **({"core": True} if s in core else {}), **({"n50": True} if s in top else {})}
@@ -131,9 +208,12 @@ def main(write: bool) -> None:
     indexes = [i for i in current if i["type"] == "index"]
     etfs = [i for i in current if i["type"] == "etf"]  # hand-picked (gold and silver), not part of any index list
     core = set(nifty500())
-    everything = nse_all()
+    isins: set = set()
+    everything = nse_all(isins)
+    everything.update(nse_sme(isins))
     for sym, name in nifty500().items():
         everything.setdefault(sym, name)
+    everything.update(bse_only(isins))
     india = build(current, everything, "India", core, set(nifty500(TOP_URL)))
     us = build(current, nasdaq100(), "US", set(nasdaq100()))
     print(f"{len(indexes)} indexes + {len(etfs)} ETFs + {len(india)} Indian + {len(us)} US stocks")

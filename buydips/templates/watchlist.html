@@ -17,7 +17,7 @@
       <p class="fine">&hellip;from the previous close. Smaller numbers mean more emails.</p>
     </fieldset>
     <h2 class="lgroup-title">2. What do you want to follow?</h2>
-    <button class="bigchoice" name="start" value="india"><span class="bc-t">Indian stocks</span><span class="bc-s">Every company listed on the NSE, from Reliance to small caps</span></button>
+    <button class="bigchoice" name="start" value="india"><span class="bc-t">Indian stocks</span><span class="bc-s">Every company on the NSE or BSE, from Reliance to small caps</span></button>
     <button class="bigchoice" name="start" value="us"><span class="bc-t">US stocks</span><span class="bc-s">Nasdaq-100 companies, like Apple or Nvidia</span></button>
     <button class="bigchoice" name="start" value="metals"><span class="bc-t">Gold &amp; silver</span><span class="bc-s">Two funds listed on the NSE</span></button>
     <a class="bigchoice bc-import" href="/import"><span class="bc-t">Import my holdings</span><span class="bc-s">Upload your broker's file and we'll switch on the stocks you own</span></a>
@@ -67,7 +67,7 @@
     {% for sec in sections %}
     <section class="group" data-tab="{{ sec.tab }}">
       <h2>{{ sec.title }} <span class="n" data-total="{{ '{:,}'.format(sec.total) }}">{{ '{:,}'.format(sec.total) }} available</span></h2>
-      {% if sec.total > sec['items']|length %}<p class="sec-note tab-note">Showing the Nifty 50 and anything you follow. Search by name or ticker to find any of the {{ "{:,}".format(sec.total) }} companies listed on the NSE.</p>{% endif %}
+      {% if sec.total > sec['items']|length %}<p class="sec-note tab-note">Showing the Nifty 50 and anything you follow. Search by name or ticker to find any of the {{ "{:,}".format(sec.total) }} companies listed on the NSE and BSE.</p>{% endif %}
       {% if sec.tab == "metals" %}<p class="sec-note">Funds that track the metal, priced in rupees on the NSE. Their price differs a little from the spot or MCX price.</p>{% endif %}
       <div class="items">
         {% for it in sec["items"] %}{{ row(it, subs, lvl, default_threshold) }}{% endfor %}

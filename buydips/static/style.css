@@ -622,3 +622,4 @@ a.lval { color: var(--brand); }
 .readform .readpill.is-busy { opacity: .7; pointer-events: none; }
 .readform input[type=file]:focus-visible + .nojs-only, .readform .readpill:focus-within { outline: 2px solid var(--brand); outline-offset: 2px; }
 .readform #readstatus { margin: 8px 0 0; color: var(--muted); }
+.sug-label { margin: 14px 0 4px; color: var(--text); font-weight: 600; }
