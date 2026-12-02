@@ -143,6 +143,7 @@
     {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
   </div>
   </div>
+  {% if ai_on %}<p class="mv-lead mv-left" data-why-left>News lookups (the &#10022; Why? buttons): <b>{{ m.why_left }} of {{ m.why_total }}</b> left today. Answers we already have are free and don't count.</p>{% endif %}
   {% if sized %}<p class="mv-lead">{% if size == "small" or size == "all" %}<b>Small companies</b> (worth under $2 billion) can swing a lot and may be hard to sell. Look with care.{% else %}Mega is over $200 billion, large $10 to $200 billion, mid $2 to $10 billion. Small companies are left out unless you choose them.{% endif %}</p>{% endif %}
 
   <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>

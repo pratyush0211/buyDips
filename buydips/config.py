@@ -95,7 +95,12 @@ START_LEVELS = (2.0, 3.0, 5.0)
 
 # The daily brief: once each morning, Claude researches the few followed stocks that triggered a technical signal.
 # With no key set nothing is researched and pages simply have no brief.
-ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip()
+# AI_ENABLED=false switches every AI feature off at once (the Why? buttons, the daily brief, photo reading) without touching the key: with it off,
+# the key reads as empty, which every feature already treats as "AI is not set up".
+AI_ENABLED = os.getenv("AI_ENABLED", "true").strip().lower() not in ("0", "false", "no", "off")
+ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "").strip() if AI_ENABLED else ""
+# Optional error reporting (Sentry). With no DSN nothing is sent anywhere.
+SENTRY_DSN = os.getenv("SENTRY_DSN", "").strip()
 # Reading the stocks out of an uploaded photo or scanned PDF (documents with text are read without any AI). With no key
 # set, photos are simply not accepted. The caps keep the bill small: per person per day, and for the whole site.
 READER_MODEL = os.getenv("READER_MODEL", "claude-haiku-5-5").strip()

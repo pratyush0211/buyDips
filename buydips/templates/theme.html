@@ -3,7 +3,7 @@
 {% block body %}
 <div class="container app-page">
   <p class="st-back"><a href="/themes">&larr; All ideas</a></p>
-  <header class="large-head tight"><h1>{{ t.title }}</h1><p>{{ t.blurb }} This is a starting list, not advice. Look at each stock's details before you decide.</p></header>
+  <header class="large-head tight"><h1>{{ t.title }}</h1><p>{{ t.blurb }} This is a starting list, not advice. Do your own research before you decide.</p></header>
   <form method="post" id="themeform">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
     <ul class="th-list">

@@ -160,12 +160,14 @@ def ask(facts: str, system: str = SYSTEM) -> Optional[Tuple[str, Set[str], str]]
             r = client.messages.create(**kw)      # one retry when the model wanted the other thinking setting
     except Exception as exc:  # noqa: BLE001  (timeouts, rate limits, an unavailable tool: all mean "no brief today")
         log.warning("brief request failed: %s: %s", type(exc).__name__, exc)
+        db.record_ai_usage("research", False)
         return None
     u = getattr(r, "usage", None)
     searches = getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0
     USAGE["tokens_in"] += getattr(u, "input_tokens", 0) or 0
     USAGE["tokens_out"] += getattr(u, "output_tokens", 0) or 0
     USAGE["searches"] += searches
+    db.record_ai_usage("research", True, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0), searches)
     log.info("brief tokens: in=%s out=%s searches=%s stop=%s", getattr(u, "input_tokens", "?"), getattr(u, "output_tokens", "?"), searches, r.stop_reason)
     if r.stop_reason != "end_turn":                      # includes pause_turn, refusal, max_tokens
         return None

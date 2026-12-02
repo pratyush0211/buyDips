@@ -527,7 +527,7 @@ def test_wording_matches_how_sign_in_and_performance_now_work(client):
 def test_watchlist_header_has_an_ai_icon_and_import_and_no_clutter(client):
     sign_in(client)
     html = client.get("/watchlist?start=india").get_data(as_text=True)
-    assert 'class="pill pill-ai" href="/performance"' in html and "Your daily AI brief" in html
+    assert 'class="pill pill-ai" href="/performance"' in html and "Your daily brief" in html and ">Daily brief</a>" in html
     assert 'class="pill" href="/import"' in html
     assert "Import from your broker" not in html and "Indian indexes" not in html and "US indexes" not in html
     assert 'id="clearall"' in html and html.count("Clear all") == 1
@@ -745,3 +745,44 @@ def test_signed_in_pages_load_with_few_sequential_waits(client):
         with count_queries() as seen:
             assert client.get(path).status_code == 200
         assert len(seen) <= 9, (path, len(seen))
+
+
+def test_readyz_checks_the_database_and_terms_is_public_and_linked(client, monkeypatch):
+    r = client.get("/readyz")
+    assert r.status_code == 200 and r.get_data(as_text=True) == "ok" and r.headers["Cache-Control"] == "no-store"
+    monkeypatch.setattr(db, "ping", lambda: (_ for _ in ()).throw(RuntimeError("down")))
+    r = client.get("/readyz")
+    assert r.status_code == 503 and "unavailable" in r.get_data(as_text=True)
+    assert client.get("/healthz").get_data(as_text=True) == "ok"                                      # the cheap check does not touch the database
+    t = client.get("/terms")
+    html = t.get_data(as_text=True)
+    assert t.status_code == 200 and "Terms of use" in html and "It is not advice" in html and "SEBI" in html and "AI-written text" in html
+    assert 'href="/terms"' in client.get("/").get_data(as_text=True) and 'href="/terms"' in client.get("/privacy").get_data(as_text=True)
+
+
+def test_movers_says_how_many_why_lookups_are_left_and_the_pill_is_called_daily_brief(client, monkeypatch):
+    from buydips import config
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})                                                          # the full page, not the "coming soon" one
+    assert "lookups" not in client.get("/movers").get_data(as_text=True)                               # AI off: no allowance to talk about
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    html = client.get("/movers").get_data(as_text=True)
+    assert "<b>3 of 3</b> left today" in html and "don't count" in html
+    assert db.claim_read(uid, 3, 20, "why") == "ok"
+    assert "<b>2 of 3</b> left today" in client.get("/movers").get_data(as_text=True)
+    assert db.reads_used_today(uid, "why") == 1 and db.reads_used_today(uid, "photo") == 0
+
+
+def test_error_reporting_starts_only_with_a_dsn_and_never_sends_personal_data(monkeypatch):
+    from buydips import config, web
+    started = {}
+    import sentry_sdk
+    monkeypatch.setattr(sentry_sdk, "init", lambda **kw: started.update(kw))                           # the real SDK, but nothing is started or sent
+    web.create_app()
+    assert started == {}                                                                               # no DSN: nothing starts
+    monkeypatch.setattr(config, "SENTRY_DSN", "https://key@example.invalid/1")
+    web.create_app()
+    dc = started["data_collection"]
+    assert started["dsn"] == "https://key@example.invalid/1" and started["traces_sample_rate"] == 0.0
+    assert dc["user_info"] is False and dc["http_bodies"] == [] and dc["cookies"] == {"mode": "off"} and dc["url_query_params"] == {"mode": "off"}

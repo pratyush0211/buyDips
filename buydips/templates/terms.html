@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}Terms · buyDips{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ base_url }}/terms">{% endblock %}
+{% block body %}
+<div class="container narrow prose">
+  <h1>Terms of use</h1>
+  <p>The short version, in plain language. Last updated 3 December 2026. By signing in or using buyDips you agree to these terms.</p>
+
+  <h2>What buyDips is</h2>
+  <p>buyDips is a free tool, currently in beta, that emails you when stocks you follow fall, shows which stocks have moved the most, and explains some moves. It is for information only.</p>
+
+  <h2>It is not advice</h2>
+  <p>Nothing on buyDips, in its emails or in its images is investment, tax, legal or financial advice, a recommendation, or an offer to buy or sell anything. buyDips is not a SEBI-registered investment adviser or research analyst and cannot place trades. Charts, averages, labels such as &ldquo;Steadier&rdquo; or &ldquo;High risk&rdquo;, and company-size groups describe what has already happened or how a company is sized. They do not predict what happens next. Decide for yourself, and speak to a registered adviser if you need advice.</p>
+
+  <h2>Data can be wrong or late</h2>
+  <p>Prices and company information come from third parties, including Yahoo Finance, and can be delayed, incomplete or wrong. Alerts can arrive late or not at all. Don't rely on buyDips for time-sensitive trading decisions.</p>
+
+  <h2>AI-written text</h2>
+  <p>Explanations marked as AI-written are produced by an AI model from news it finds on the web. They can be incomplete or mistaken. Check the linked sources before you rely on them.</p>
+
+  <h2>Your account</h2>
+  <ul>
+    <li>You sign in with your email address. Keep your inbox secure, because a sign-in link or code gives access to your account.</li>
+    <li>Use buyDips only for yourself, and give us a real email address that you control.</li>
+    <li>You can delete your account at any time from Settings. We then delete the data that belongs to it.</li>
+  </ul>
+
+  <h2>Fair use</h2>
+  <p>Please don't misuse buyDips. That includes scraping it, trying to break or overload it, getting around its limits (such as the daily limits on AI lookups and photo reads), or using it to send spam. We may limit or end access for anyone who does.</p>
+
+  <h2>Beta</h2>
+  <p>buyDips is new. Features can change or stop, limits can change, and there may be downtime or errors. We don't promise it will always be available.</p>
+
+  <h2>Limits on our responsibility</h2>
+  <p>buyDips is provided &ldquo;as is&rdquo;. To the extent the law allows, we are not responsible for losses that come from using it or relying on it, including trading losses and missed or late alerts.</p>
+
+  <h2>Changes and contact</h2>
+  <p>We may update these terms and will change the date above when we do. Continuing to use buyDips after a change means you accept it. These terms are governed by the laws of India.{% if contact_on %} Questions? Use the <a href="/contact">contact page</a>.{% endif %} See also our <a href="/privacy">privacy summary</a>.</p>
+</div>
+{% endblock %}

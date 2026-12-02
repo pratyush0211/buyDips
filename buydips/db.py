@@ -1,5 +1,6 @@
 """Database layer (SQLAlchemy Core). SQLite locally, Postgres in production, same code."""
 
+import logging
 import base64
 import json
 import threading
@@ -20,6 +21,8 @@ from sqlalchemy import (
 )
 
 from . import config
+
+log = logging.getLogger("buyDips.db")
 
 metadata = MetaData()
 
@@ -107,16 +110,15 @@ caps = Table(
     Column("updated_at", DateTime, nullable=False),
 )
 
-# What the stock details page shows, gathered by the nightly job and read from here, so no page ever waits on Yahoo. The columns are the few
-# facts cards need (sector, how thinly traded, results date); `data` is the full detail as JSON. A row with no `updated_at` is a request:
-# someone opened the stock before we had its details, so the next run gathers it first.
+# Stored company details (sector, beta, trading volume, results date), gathered in the background and read from here, so no page ever waits on
+# Yahoo. The columns are the few facts the Movers cards and theme lists use; `data` is the full detail as JSON.
 facts = Table(
     "facts", metadata,
     Column("symbol", String(40), primary_key=True),
     Column("sector", String(60)), Column("industry", String(90)),
     Column("beta", Float), Column("avg_volume", Float), Column("next_earnings", String(10)),
     Column("data", Text),
-    Column("updated_at", DateTime), Column("requested_at", DateTime),
+    Column("updated_at", DateTime),
 )
 
 # One researched brief per stock per day, shared by everyone who follows that stock. A row with worthy = false records
@@ -167,6 +169,16 @@ reads = Table(
     Column("user_id", Integer, nullable=False),
     Column("created_at", DateTime, nullable=False),
     Column("kind", String(10), nullable=False, default="photo", server_default="photo"),   # "photo" or "why": each has its own daily allowance
+)
+
+# What the AI features actually used each day: one row per day and kind ("research" for briefs and Why?, "photo" for photo reading).
+ai_usage = Table(
+    "ai_usage", metadata,
+    Column("day", String(10), primary_key=True),
+    Column("kind", String(10), primary_key=True),
+    Column("calls", Integer, nullable=False, default=0), Column("failures", Integer, nullable=False, default=0),
+    Column("tokens_in", Integer, nullable=False, default=0), Column("tokens_out", Integer, nullable=False, default=0),
+    Column("searches", Integer, nullable=False, default=0),
 )
 
 # The weekly scan: one row per flagged stock per scan day. kind is "up" or "down"; tier is how many weeks (1, 2 or 3).
@@ -496,6 +508,47 @@ def claim_read(user_id: int, per_user: int, budget: int, kind: str = "photo") ->
             return "site"
         conn.execute(insert(reads).values(user_id=user_id, created_at=_now(), kind=kind))
     return "ok"
+
+
+def reads_used_today(user_id: int, kind: str) -> int:
+    """How many of this kind of allowance the person has used since midnight UTC."""
+    start = _now().replace(hour=0, minute=0, second=0, microsecond=0)
+    with _auto() as conn:
+        return conn.execute(select(func.count()).select_from(reads).where((reads.c.user_id == user_id) & (reads.c.kind == kind) & (reads.c.created_at >= start))).scalar() or 0
+
+
+def record_ai_usage(kind: str, ok: bool, tokens_in: int = 0, tokens_out: int = 0, searches: int = 0) -> None:
+    """Add one AI request to today's totals. Never raises: counting must not break the feature it counts."""
+    try:
+        day = _now().date().isoformat()
+        add = {"calls": ai_usage.c.calls + 1, "failures": ai_usage.c.failures + (0 if ok else 1), "tokens_in": ai_usage.c.tokens_in + int(tokens_in or 0),
+               "tokens_out": ai_usage.c.tokens_out + int(tokens_out or 0), "searches": ai_usage.c.searches + int(searches or 0)}
+        where = (ai_usage.c.day == day) & (ai_usage.c.kind == kind)
+        with engine().begin() as conn:
+            if conn.execute(update(ai_usage).where(where).values(**add)).rowcount:
+                return
+        try:
+            with engine().begin() as conn:
+                conn.execute(insert(ai_usage).values(day=day, kind=kind, calls=1, failures=0 if ok else 1, tokens_in=int(tokens_in or 0),
+                                                     tokens_out=int(tokens_out or 0), searches=int(searches or 0)))
+        except Exception:  # noqa: BLE001  (another request created today's row first)
+            with engine().begin() as conn:
+                conn.execute(update(ai_usage).where(where).values(**add))
+    except Exception:  # noqa: BLE001
+        log.warning("could not record AI usage")
+
+
+def ai_usage_days(days: int = 14) -> list:
+    """Daily AI totals, newest first."""
+    since = (_now().date() - timedelta(days=days)).isoformat()
+    with _auto() as conn:
+        return [dict(r) for r in conn.execute(select(ai_usage).where(ai_usage.c.day >= since).order_by(ai_usage.c.day.desc(), ai_usage.c.kind)).mappings()]
+
+
+def ping() -> bool:
+    """True if the database answers a trivial question."""
+    with _auto() as conn:
+        return conn.execute(text("SELECT 1")).scalar() == 1
 
 
 def refund_read(user_id: int, kind: str = "photo") -> None:
@@ -967,16 +1020,15 @@ def facts_light() -> Dict[str, dict]:
 
 
 def facts_todo(symbols, max_age_days: int, limit: int) -> list:
-    """Which stocks to gather details for in this run, at most `limit`: requested ones first, then `symbols` (in the order given) that have
-    no details or details older than `max_age_days`."""
+    """Which stocks to gather details for in this run, at most `limit`: those of `symbols` (in the order given) that have no details or details
+    older than `max_age_days`."""
     symbols = list(dict.fromkeys(symbols))
     fresh_after = _now() - timedelta(days=max_age_days)
     with _auto() as conn:
-        requested = [r[0] for r in conn.execute(select(facts.c.symbol).where(facts.c.updated_at.is_(None)).order_by(facts.c.requested_at))]
         fresh = set()
         for i in range(0, len(symbols), 400):
             fresh |= {r[0] for r in conn.execute(select(facts.c.symbol).where(facts.c.symbol.in_(symbols[i:i + 400]) & (facts.c.updated_at >= fresh_after)))}
-    return list(dict.fromkeys(requested + [s for s in symbols if s not in fresh]))[:limit]
+    return [s for s in symbols if s not in fresh][:limit]
 
 
 def facts_save(found: Dict[str, dict]) -> None:
@@ -989,7 +1041,7 @@ def facts_save(found: Dict[str, dict]) -> None:
         p, r = d.get("profile") or {}, d.get("risk") or {}
         rows.append(dict(symbol=sym, sector=(p.get("sector") or None) and p["sector"][:60], industry=(p.get("industry") or None) and p["industry"][:90],
                          beta=r.get("beta"), avg_volume=r.get("avg_volume"), next_earnings=(d.get("earnings") or {}).get("next"),
-                         data=json.dumps(d), updated_at=now, requested_at=None))
+                         data=json.dumps(d), updated_at=now))
     with engine().begin() as conn:
         names = list(found)
         for i in range(0, len(names), 400):

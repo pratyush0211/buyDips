@@ -213,4 +213,20 @@
 
   refresh();
   setTab(initiallyOn ? "selected" : (form.dataset.start || "india"));
+
+  // iOS-style search: a Cancel link appears while the box is in use or has text, and clears it.
+  var cancel = document.getElementById("search-cancel");
+  if (cancel && filterEl) {
+    var syncCancel = function () { cancel.hidden = !(document.activeElement === filterEl || filterEl.value !== ""); };
+    filterEl.addEventListener("focus", syncCancel);
+    filterEl.addEventListener("input", syncCancel);
+    filterEl.addEventListener("blur", function () { setTimeout(syncCancel, 150); });
+    cancel.addEventListener("mousedown", function (e) { e.preventDefault(); });      // keep focus from jumping before the tap lands
+    cancel.addEventListener("click", function () {
+      filterEl.value = "";
+      filterEl.dispatchEvent(new Event("input", { bubbles: true }));
+      filterEl.blur();
+      syncCancel();
+    });
+  }
 })();

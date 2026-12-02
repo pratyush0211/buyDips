@@ -1340,3 +1340,17 @@ def test_order_is_a_segmented_control_and_company_size_a_pull_down_menu_with_a_c
     assert "<b>Mega</b>" in menu and 'aria-checked="true" href="/movers?dir=up&amp;span=weeks&amp;sort=move&amp;size=mega">Mega</a>' in menu
     assert menu.count('role="menuitemradio"') == 6 and 'aria-checked="false"' in menu
     assert "Your own stocks always show" not in html                                                                  # no longer true: the size choice applies to them too
+
+
+def test_ios_touches_search_cancel_tab_icon_and_round_ticks(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    wl = client.get("/watchlist").get_data(as_text=True)
+    assert 'id="search-cancel"' in wl and 'id="filter"' in wl and 'class="tabbar"' in wl and 'class="fp"' in wl
+    js = client.get(re.search(r'/static/watchlist\.js\?v=\d+', wl).group(0)).get_data(as_text=True)
+    assert "search-cancel" in js and 'dispatchEvent(new Event("input"' in js
+    css = client.get(re.search(r'/static/style\.css\?v=\d+', wl).group(0)).get_data(as_text=True)
+    assert ".th-pick input { appearance: none" in css and ".tabbar a[aria-current=\"page\"] .fp" in css
+    page = client.get("/themes/defence").get_data(as_text=True)
+    assert 'class="th-pick"' in page and "Do your own research before you decide" in page and "stock's details" not in page

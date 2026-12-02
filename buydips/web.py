@@ -143,6 +143,28 @@ def _alert_groups(user_id: int) -> list:
 
 
 def create_app() -> Flask:
+    if config.SENTRY_DSN:                                    # optional error reports; nothing is sent without a DSN, and no personal data is attached
+        try:
+            import sentry_sdk
+            from sentry_sdk.integrations.logging import LoggingIntegration
+            sentry_sdk.init(
+                dsn=config.SENTRY_DSN,
+                data_collection={                                # collect nothing personal: errors carry the stack trace and page path only
+                    "user_info": False,                          # no user id, email or IP address
+                    "cookies": {"mode": "off"},
+                    "http_headers": {"request": {"mode": "off"}},
+                    "http_bodies": [],                           # never form contents (sign-in emails and codes are posted to us)
+                    "url_query_params": {"mode": "off"},         # sign-in links can carry tokens in the address
+                    "database_query_data": False,
+                    "stack_frame_variables": False,              # no local variable values
+                },
+                traces_sample_rate=0.0,                          # errors only: no performance traces, no profiling
+                integrations=[LoggingIntegration(event_level=None)],   # log lines stay as context; only real crashes become issues
+                environment="production" if config.BASE_URL.startswith("https://") else "development",
+                release=os.getenv("RENDER_GIT_COMMIT") or None,  # Render sets this to the deployed commit
+            )
+        except Exception:  # noqa: BLE001
+            log.warning("error reporting could not start")
     local = config.BASE_URL.startswith("http://127.0.0.1")
     if not local and (config.SECRET_KEY == "dev-only-change-me" or len(config.SECRET_KEY) < 32):
         raise RuntimeError(
@@ -215,7 +237,7 @@ def create_app() -> Flask:
 
     @app.context_processor
     def _contact_flag():
-        return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL), "year": datetime.now(timezone.utc).year}
+        return {"contact_on": bool(config.ADMIN_EMAIL or config.CONTACT_EMAIL), "year": datetime.now(timezone.utc).year, "sentry_on": bool(config.SENTRY_DSN)}
 
     _static_v: dict = {}
 
@@ -1092,10 +1114,10 @@ def create_app() -> Flask:
         span = "months" if request.args.get("span") == "months" else "weeks"
         sort = request.args.get("sort") if request.args.get("sort") in movers.SORTS else "best"
         # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
-        user, (followed, perf, scan_rows, brief_rows, cap_by, facts) = _load(
+        user, (followed, perf, scan_rows, brief_rows, cap_by, facts, why_used) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
             lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()),
-            db.all_caps, db.facts_light)
+            db.all_caps, db.facts_light, lambda: db.reads_used_today(uid, "why"))
         if not user:
             return redirect(url_for("index"))
         live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
@@ -1123,6 +1145,7 @@ def create_app() -> Flask:
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
         model = {"mine": {t: view(lay["mine"][t]) for t in movers.TIERS},
                  "others": {t: (view(lay["others"][t][0]), view(lay["others"][t][1]), lay["others"][t][2]) for t in movers.TIERS},
+                 "why_left": max(0, config.WHY_PER_USER_DAILY - why_used), "why_total": config.WHY_PER_USER_DAILY,
                  "followed_in": followed_in, "n_mine": lay["n_mine"], "n_others": lay["n_others"], "followed": len(followed), "loading": loading, "refreshing": refreshing,
                  "hero_up": sum(r["kind"] == "up" for r in mine_week), "hero_down": sum(r["kind"] == "down" for r in mine_week),
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
@@ -1483,6 +1506,21 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "public, max-age=86400"
         resp.add_etag()
         return resp.make_conditional(request)
+
+    @app.route("/readyz")
+    def readyz():
+        """Like /healthz, but also asks the database a question. For an uptime monitor that should notice when the database is unreachable."""
+        try:
+            ok = db.ping()
+        except Exception:  # noqa: BLE001
+            ok = False
+        r = Response("ok" if ok else "database unavailable", status=200 if ok else 503, mimetype="text/plain")
+        r.headers["Cache-Control"] = "no-store"
+        return r
+
+    @app.route("/terms")
+    def terms():
+        return render_template("terms.html", user=current_user(), tab=None)
 
     @app.route("/healthz")
     def healthz():

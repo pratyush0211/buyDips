@@ -682,3 +682,44 @@ def test_forcing_is_off_by_default_and_only_the_manual_workflow_input_turns_it_o
     os.environ.pop("BRIEF_FORCE", None)
     importlib.reload(config)
     assert config.BRIEF_FORCE is False
+
+
+# ---------------- AI usage totals, kill switch, lookups left ----------------
+
+def test_every_ai_request_is_counted_per_day_with_tokens_and_failures(monkeypatch):
+    from buydips import db
+    monkeypatch.setattr(briefs, "_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=lambda **kw: fake_response())))
+    briefs.ask("Reliance Industries (RELIANCE.NS)")
+    briefs.ask("Infosys (INFY.NS)")
+    def boom(**kw):
+        raise RuntimeError("overloaded")
+    monkeypatch.setattr(briefs, "_client", lambda: SimpleNamespace(messages=SimpleNamespace(create=boom)))
+    assert briefs.ask("TCS (TCS.NS)") is None
+    row = next(r for r in db.ai_usage_days(2) if r["kind"] == "research")
+    assert (row["calls"], row["failures"], row["tokens_in"], row["tokens_out"]) == (3, 1, 8400, 420)
+    db.record_ai_usage("photo", True, 1000, 100)
+    kinds = {r["kind"]: r for r in db.ai_usage_days(2)}
+    assert kinds["photo"]["calls"] == 1 and kinds["research"]["calls"] == 3
+
+
+def test_recording_usage_never_breaks_the_feature_it_counts(monkeypatch):
+    from buydips import db
+    monkeypatch.setattr(db, "engine", lambda: (_ for _ in ()).throw(RuntimeError("database down")))
+    db.record_ai_usage("research", True, 10, 10)                                                    # must not raise
+
+
+def test_the_ai_off_switch_turns_every_feature_off_without_removing_the_key(monkeypatch):
+    import importlib
+    from buydips import config as cfg
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("AI_ENABLED", "false")
+    importlib.reload(cfg)
+    try:
+        assert cfg.AI_ENABLED is False and cfg.ANTHROPIC_API_KEY == ""
+        monkeypatch.setenv("AI_ENABLED", "true")
+        importlib.reload(cfg)
+        assert cfg.AI_ENABLED is True and cfg.ANTHROPIC_API_KEY == "sk-test-not-real"
+    finally:
+        monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+        monkeypatch.delenv("AI_ENABLED", raising=False)
+        importlib.reload(cfg)

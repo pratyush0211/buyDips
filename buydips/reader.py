@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Callable, List, Optional
 from xml.etree import ElementTree as ET
 
-from . import catalog, config, importer
+from . import catalog, config, db, importer
 
 log = logging.getLogger("buyDips.reader")
 
@@ -311,8 +311,10 @@ def _ask(blocks: list) -> Optional[List[dict]]:
             r = client.messages.create(**kw)
     except Exception as exc:  # noqa: BLE001  (timeouts, rate limits, an unavailable model)
         log.warning("photo read failed: %s: %.200s", type(exc).__name__, exc)     # an API error describes the request, never the picture
+        db.record_ai_usage("photo", False)
         return None
     u = getattr(r, "usage", None)
+    db.record_ai_usage("photo", True, getattr(u, "input_tokens", 0), getattr(u, "output_tokens", 0))
     log.info("photo read: in=%s out=%s stop=%s", getattr(u, "input_tokens", "?"), getattr(u, "output_tokens", "?"), r.stop_reason)
     if r.stop_reason != "end_turn":
         return None

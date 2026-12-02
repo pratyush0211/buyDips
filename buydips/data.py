@@ -218,9 +218,9 @@ def _num(v):
 
 
 def stock_facts(symbols: Iterable[str], workers: int = 6, budget_seconds: float = 600) -> Dict[str, dict]:
-    """Everything Yahoo says about each stock that the details page shows: profile, valuation, risk, health, income, analysts, the next
-    results date and ownership. {symbol: {...}}. Symbols it cannot answer for, or that are left when the
-    time budget ends, are simply absent. Pages never call this: a background job does, and pages read what it stored."""
+    """What Yahoo says about each stock that the tags use: profile (sector), valuation, risk (beta, volume), health, income, analysts, the next results
+    date and ownership. {symbol: {...}}. Symbols it cannot answer for, or that are left when the time budget ends, are simply absent. Pages never
+    call this: a background job does, and pages read what it stored."""
     import yfinance as yf
     symbols = list(symbols)
     started = time.monotonic()

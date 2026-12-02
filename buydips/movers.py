@@ -507,8 +507,8 @@ def refresh_sizes(symbols, fetch=None) -> dict:
 
 
 def refresh_facts(followed, flagged, fetch=None) -> dict:
-    """Gather the stored details (sector, risk facts, results date, the details page) for a share of the stocks that matter: ones someone opened
-    first, then ones people follow, then the flagged ones, within a per-run limit and a time budget. Pages never wait on this."""
+    """Gather the stored details (sector, trading volume, beta, results date) for a share of the stocks that matter: ones people follow first, then
+    the flagged ones, within a per-run limit and a time budget. Pages never wait on this."""
     from . import data
     fetch = fetch or data.stock_facts
     order = sorted(followed) + sorted(flagged)

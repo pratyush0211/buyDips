@@ -56,7 +56,7 @@
   <a href="/watchlist"{% if tab == "watchlist" %} aria-current="page"{% endif %}>
     <svg class="fillable" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2.5 15.1 8.8 22 9.8 17 14.6 18.2 21.5 12 18.2 5.8 21.5 7 14.6 2 9.8 8.9 8.8 12 2.5"/></svg>Watchlist</a>
   <a href="/buckets"{% if tab == "buckets" %} aria-current="page"{% endif %}>
-    <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 2.5 7.5 12 12.5l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16.5 9.5 5 9.5-5"/></svg>{% if bucket_n %}<b class="badge" aria-label="{{ bucket_n }} new">{{ "9+" if bucket_n > 9 else bucket_n }}</b>{% endif %}</span>Buckets</a>
+    <span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fp" d="M12 2.5 2.5 7.5 12 12.5l9.5-5z"/><path d="m2.5 12 9.5 5 9.5-5"/><path d="m2.5 16.5 9.5 5 9.5-5"/></svg>{% if bucket_n %}<b class="badge" aria-label="{{ bucket_n }} new">{{ "9+" if bucket_n > 9 else bucket_n }}</b>{% endif %}</span>Buckets</a>
 </nav>
 {% endif %}
 
@@ -64,6 +64,7 @@
   <div class="container">
     <div class="foot-links">
       <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
       {% if contact_on %}<a href="/contact">Contact</a>{% endif %}
     </div>
     <div>buyDips sends automated price alerts for information only. It is not investment advice or a recommendation to buy or sell anything, and buyDips is not a SEBI-registered investment adviser or research analyst. Prices come from a third-party source and may be delayed or inaccurate.</div>
