@@ -421,6 +421,20 @@ def sent_sessions(user_id: int) -> set:
     return {(s, sess) for s, sess in rows}
 
 
+def followup_key(session: str) -> str:
+    """The key under which a stock's follow-up alert for `session` (YYYY-MM-DD) is remembered: 9 characters, so it fits the column
+    and can never equal a real date. Each stock gets at most one follow-up per trading day."""
+    return "f" + session[2:]
+
+
+def alert_prices(user_id: int) -> Dict[tuple, float]:
+    """{(symbol, session): the price in the first alert sent} for this person. Alerts sent before prices were kept have none."""
+    with _auto() as conn:
+        rows = conn.execute(select(alerts_sent.c.symbol, alerts_sent.c.session, alerts_sent.c.price)
+                            .where((alerts_sent.c.user_id == user_id) & alerts_sent.c.price.isnot(None))).all()
+    return {(s, sess): p for s, sess, p in rows if not sess.startswith("f")}
+
+
 def record_alerts(user_id: int, items: List[tuple]) -> None:
     """Remember what was sent. Each item is (symbol, session) or (symbol, session, details), where
     details may hold change_pct, price, prev_close and threshold_pct."""

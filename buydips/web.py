@@ -126,7 +126,7 @@ def _alert_groups(user_id: int) -> list:
         day = "Today" if gap == 0 else "Yesterday" if gap == 1 else when.strftime("%a %d %b")
         cur = catalog.currency_symbol(r["symbol"])
         row = {
-            "name": catalog.name_of(r["symbol"]), "symbol": r["symbol"],
+            "name": catalog.name_of(r["symbol"]) + (" (fell further)" if r["session"].startswith("f") else ""), "symbol": r["symbol"],
             "time": markets._clock(when) + " IST",
             "drop": None if r["change_pct"] is None else f"\u2212{abs(r['change_pct']):.2f}%",
             "detail": None if r["price"] is None else f"{cur}{r['price']:,.2f} vs {cur}{r['prev_close']:,.2f} close",

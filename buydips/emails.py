@@ -64,7 +64,8 @@ def alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
     items = sorted(items, key=lambda i: i["change_pct"])
     n = len(items)
     subject = (
-        f"buyDips: {items[0]['name']} is down {abs(items[0]['change_pct']):.2f}%"
+        (f"buyDips: {items[0]['name']} has fallen further, now down {abs(items[0]['change_pct']):.2f}% today"
+         if items[0].get("further_pct") is not None else f"buyDips: {items[0]['name']} is down {abs(items[0]['change_pct']):.2f}%")
         if n == 1
         else f"buyDips: {n} of your watchlist are down"
     )
@@ -76,11 +77,15 @@ def alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
             "name": i["name"], "drop": f"{abs(i['change_pct']):.2f}%", "day": day,
             "price": f"{cur}{i['price']:,.2f}", "prev": f"{cur}{i['prev_close']:,.2f}", "level": f"{i['threshold']:g}%",
             "brief": i.get("brief"), "trend": i.get("trend"),
+            "further": None if i.get("further_pct") is None else
+                       f"Down a further {abs(i['further_pct']):.1f}% since our first alert today ({cur}{i['first_price']:,.2f})",
         })
     lines = ["These items on your watchlist have fallen past your alert level:", ""]
     for r in rows:
         lines.append(f"- {r['name']}: down {r['drop']} on {r['day']} "
                      f"({r['price']} vs previous close {r['prev']}; your alert level: {r['level']})")
+        if r["further"]:
+            lines.append(f"  {r['further']}")
         if r["trend"]:
             lines.append(f"  This week: {r['trend']}")
         if r["brief"]:

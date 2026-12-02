@@ -146,6 +146,7 @@ def _run_check(provider, send, now) -> dict:
 
     for (user_id, email), user_subs in by_user.items():
         already = db.sent_sessions(user_id)
+        first_prices = db.alert_prices(user_id)
         hits = []
         for s in user_subs:
             q = quotes.get(s["symbol"])
@@ -154,6 +155,16 @@ def _run_check(provider, send, now) -> dict:
             if not markets.is_fresh(q.symbol, q.session, now):
                 continue  # not this market's current trading day: stale data, weekend or holiday
             if (q.symbol, q.session) in already:
+                # Already alerted today. One follow-up if it has since fallen by the person's alert level again from the price in
+                # that alert, so a stock that keeps sliding is not missed. Never more than one per stock per day.
+                base, key = first_prices.get((q.symbol, q.session)), db.followup_key(q.session)
+                if base and (q.symbol, key) not in already and q.price <= base * (1 - s["threshold_pct"] / 100):
+                    hits.append({
+                        "symbol": q.symbol, "name": catalog.name_of(q.symbol), "price": q.price,
+                        "prev_close": q.prev_close, "change_pct": q.change_pct, "session": q.session,
+                        "threshold": s["threshold_pct"], "record_as": key, "first_price": base,
+                        "further_pct": (q.price / base - 1) * 100,
+                    })
                 continue
             hits.append({
                 "symbol": q.symbol, "name": catalog.name_of(q.symbol), "price": q.price,
@@ -168,7 +179,7 @@ def _run_check(provider, send, now) -> dict:
         subject, body, html = emails.alert(hits, unsub)
         if send(email, subject, body, unsubscribe_url=unsub, html=html):
             db.record_alerts(user_id, [
-                (h["symbol"], h["session"], {"change_pct": h["change_pct"], "price": h["price"],
+                (h["symbol"], h.get("record_as", h["session"]), {"change_pct": h["change_pct"], "price": h["price"],
                                              "prev_close": h["prev_close"], "threshold_pct": h["threshold"]})
                 for h in hits])
             summary["emails"] += 1

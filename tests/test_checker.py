@@ -5,6 +5,7 @@ import pytest
 from buydips import db
 from buydips.checker import DataFetchError, run_check
 from buydips.data import Quote
+from tests.test_web import client, sign_in  # noqa: F401  (client is a fixture)
 
 
 class FakeProvider:
@@ -283,3 +284,45 @@ def test_bucket_stocks_in_a_closed_market_are_not_fetched_once_priced():
     p = FakeProvider({"RELIANCE.NS": bq("RELIANCE.NS", 50.0)})
     run_check(p, Outbox(), now=utc(23, 19, 1))
     assert p.requested == []
+
+
+# ---------------- one follow-up when a stock keeps falling after its alert ----------------
+
+def test_a_stock_that_keeps_falling_gets_one_follow_up_the_same_day_and_no_more():
+    u = user("a@x.com", {"^NSEI": 3.0})
+    out = Outbox()
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), out, now=IN_OPEN)                       # first alert at 96.00
+    assert len(out.sent) == 1 and "further" not in out.sent[0][2]
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -5)}), out, now=IN_OPEN)                       # only 1% lower than the alert: nothing
+    assert len(out.sent) == 1
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -7)}), out, now=IN_OPEN)                       # 3% lower than the alert's price: one follow-up
+    assert len(out.sent) == 2
+    assert "has fallen further" in out.sent[1][1] and "Down a further 3.1% since our first alert today" in out.sent[1][2] and "96.00" in out.sent[1][2]
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -12)}), out, now=IN_OPEN)                      # never a second follow-up that day
+    assert len(out.sent) == 2
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4, session="2026-11-23")}), out, now=IN_MON)  # a new day starts again with a normal alert
+    assert len(out.sent) == 3 and "further" not in out.sent[2][2]
+    history = db.alerts_for_user(u["id"])
+    assert sorted(r["session"] for r in history) == ["2026-11-20", "2026-11-23", "f26-11-20"]
+
+
+def test_no_follow_up_for_an_alert_sent_before_prices_were_kept_or_for_a_failed_send():
+    u = user("a@x.com", {"^NSEI": 3.0})
+    db.record_alerts(u["id"], [("^NSEI", "2026-11-20")])                                       # an old row: no price recorded
+    out = Outbox()
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -20)}), out, now=IN_OPEN)
+    assert out.sent == []
+    u2 = user("b@x.com", {"^NSEI": 3.0})
+    bad = Outbox(ok=False)
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), bad, now=IN_OPEN)
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -9)}), bad, now=IN_OPEN)
+    assert db.alerts_for_user(u2["id"]) == []                                                  # nothing was recorded, so the next run sends a normal alert
+
+
+def test_the_alerts_tab_labels_a_follow_up(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"^NSEI": 3.0})
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -4)}), Outbox(), now=IN_OPEN)
+    run_check(FakeProvider({"^NSEI": q("^NSEI", -8)}), Outbox(), now=IN_OPEN)
+    assert "(fell further)" in client.get("/alerts").get_data(as_text=True)
