@@ -1,43 +1,132 @@
 {% extends "base.html" %}
-{% from "_read_row.html" import read_row %}
 {% block title %}Technical patterns · buyDips{% endblock %}
 {% block body %}
-<div class="container app-page mv">
+{% macro carry(skip) %}
+  {% if st.tr %}<input type="hidden" name="tr" value="{{ st.tr }}">{% endif %}
+  {% for x in st.macd %}<input type="hidden" name="macd" value="{{ x }}">{% endfor %}
+  {% for x in st.rsi %}<input type="hidden" name="rsi" value="{{ x }}">{% endfor %}
+  {% for x in st.rg %}<input type="hidden" name="rg" value="{{ x }}">{% endfor %}
+  {% for x in st.mk %}<input type="hidden" name="mk" value="{{ x }}">{% endfor %}
+  {% for x in st.th %}<input type="hidden" name="th" value="{{ x }}">{% endfor %}
+  {% if st.only %}<input type="hidden" name="only" value="1">{% endif %}
+  {% if st.sort != "new" %}<input type="hidden" name="sort" value="{{ st.sort }}">{% endif %}
+  {% if skip != "q" and st.q %}<input type="hidden" name="q" value="{{ st.q }}">{% endif %}
+{% endmacro %}
+{% macro chip(label, count, on, href) %}
+  <a class="tr-chip{% if on %} on{% endif %}{% if not count and not on %} zero{% endif %}" role="checkbox" aria-checked="{{ 'true' if on else 'false' }}" data-tr href="{{ href }}"><span>{{ label }}</span><b>{{ count }}</b></a>
+{% endmacro %}
+{% macro row(r) %}
+  {% set n = r.nums %}
+  <li class="tx-row" data-row id="s-{{ r.symbol|replace('.', '-') }}">
+    <details>
+      <summary>
+        <div class="tr-main">
+          {{ icon(r.symbol) }}
+          <div class="tr-id">
+            <span class="tr-name">{{ r.name }}</span>
+            <span class="tr-meta">{{ r.symbol }} &middot; {{ r.group }}{% if r.watch %}<b class="tr-pill tr-pill-w">Watchlist</b>{% endif %}{% if r.bucket %}<b class="tr-pill tr-pill-b">Bucket</b>{% endif %}</span>
+          </div>
+          <div class="tr-fig">
+            <span class="tx-price">{{ r.price_text }}</span>
+            {% if r.chart %}<svg class="tr-spark tone-{{ r.chart.tone }}" viewBox="0 0 {{ r.chart.w }} {{ r.chart.h }}" preserveAspectRatio="none" aria-hidden="true"><path d="{{ r.chart.line }}" fill="none"/><circle cx="{{ r.chart.dot_x }}" cy="{{ r.chart.dot_y }}" r="3"/></svg>{% endif %}
+          </div>
+        </div>
+        <div class="tx-chips">
+          <span class="tx-chip tx-{{ r.tone }}">{{ "&#9650;"|safe if r.tone == "up" else "&#9660;"|safe if r.tone == "down" else "&#9644;"|safe }} {{ r.word }}</span>
+          {% if r.macd_state %}<span class="tx-chip tx-{{ 'up' if r.macd_state == 'rising' else 'down' }}">MACD {{ r.macd_state }}</span>{% endif %}
+          {% if n.rsi is not none %}<span class="tx-chip tx-{{ 'down' if r.rsi == 'high' else 'up' if r.rsi == 'low' else 'mixed' }}">RSI {{ n.rsi|round|int }}</span>{% endif %}
+        </div>
+        {% if r.news %}<p class="tx-news"><span aria-hidden="true">&#10022;</span> {{ r.news }}</p>{% endif %}
+        <span class="tx-open" aria-hidden="true"></span>
+      </summary>
+      <div class="tx-body" data-src="/movers/patterns/row?sym={{ r.symbol }}"><p class="tx-small">Loading the chart&hellip;</p><noscript><p class="tx-small"><a href="/movers/patterns/row?sym={{ r.symbol }}">Open the chart for {{ r.name }}</a></p></noscript></div>
+    </details>
+  </li>
+{% endmacro %}
+<div class="container app-page tr" data-tracker="/movers/patterns">
   <a class="backlink" href="/movers">Movers</a>
   <header class="large-head tight">
     <h1>Technical patterns</h1>
-    <p>Plain facts about the charts of the stocks you follow: where the price sits against its averages, MACD, RSI and the 52-week range.</p>
+    <p>Each stock's chart in plain words: is the price above its usual levels, is momentum picking up, has it run too far? Facts about the past, not predictions.</p>
   </header>
-  {% if reads %}
-  <section aria-labelledby="cr-h" class="cr">
-    <h2 class="mv-h" id="cr-h">Chart read <span>{{ reads|length }} of your {{ followed }} {{ "stock" if followed == 1 else "stocks" }}</span></h2>
-    <p class="mv-lead">Plain facts about each chart. They describe what already happened and don't say what comes next. When we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move.</p>
-    <div class="cr-controls" data-cr-controls hidden>
-      <div class="seg" role="group" aria-label="Show stocks that are">
-        <button type="button" data-trend="all" aria-pressed="true">All</button><button type="button" data-trend="up" aria-pressed="false">Above</button><button type="button" data-trend="mixed" aria-pressed="false">Between</button><button type="button" data-trend="down" aria-pressed="false">Below</button>
-      </div>
-      <details class="ios-menu" data-menu data-cr-sort>
-        <summary aria-label="Sort the chart read"><span>Sort</span><b data-cr-sortlabel>Something new first</b></summary>
-        <ul role="menu" aria-label="Sort the chart read">
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="true" data-sort="new">Something new first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="up">Above averages first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="down">Below averages first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="az">A to Z</button></li>
+
+  <div id="tr-top" class="tr-top">
+    <div class="seg tx-seg" role="group" aria-label="Trend">
+      <a data-tr href="{{ u(tr='') }}"{% if not st.tr %} aria-current="true"{% endif %}>All <b>{{ facets.all }}</b></a>
+      {% for k, label in trends %}<a data-tr href="{{ u(tr=k) }}"{% if st.tr == k %} aria-current="true"{% endif %}>{{ {"up": "Uptrend", "mixed": "Mixed", "down": "Downtrend"}[k] }} <b>{{ facets.trend[k] }}</b></a>{% endfor %}
+    </div>
+  </div>
+
+  <form class="tr-search" role="search" method="get" action="/movers/patterns" data-tr-search>
+    {{ carry("q") }}
+    <label class="sr-only" for="tr-q">Search stocks</label>
+    <input id="tr-q" type="search" name="q" value="{{ st.q }}" placeholder="Search by name or symbol" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <button class="btn btn-ghost nojs-only">Search</button>
+  </form>
+  <p class="sr-only" id="tr-live" aria-live="polite"></p>
+
+  <div id="tr-rest">
+    <div class="tr-tools">
+      <p class="tr-summary" role="status"><b>{{ n_yours + n_rest }}</b> {{ "stock" if n_yours + n_rest == 1 else "stocks" }} match{% if n_yours %} &middot; <b>{{ n_yours }}</b> yours{% endif %}</p>
+      <details class="ios-menu" data-menu>
+        <summary aria-label="Sort the lists"><span>Sort</span><b>{{ sorts[st.sort] }}</b></summary>
+        <ul role="menu" aria-label="Sort the lists">
+          {% for k, label in sorts.items() %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if st.sort == k else 'false' }}" data-tr href="{{ u(sort=k) }}">{{ label }}</a></li>{% endfor %}
         </ul>
       </details>
     </div>
-    <ul class="cr-list" data-cr-list>
-    {% for x in reads %}{{ read_row(x) }}{% endfor %}
-    </ul>
-    <p class="mv-calm" data-cr-empty hidden>None of your stocks are in that state right now.</p>
-    <button type="button" class="btn btn-ghost btn-sm cr-more" data-cr-more hidden>Show more</button>
-  </section>
-  {% endif %}
 
-  {% if not reads %}
-  <p class="mv-calm">{% if not followed %}You aren't following any stocks yet. <a href="/watchlist">Choose some</a> and their charts show up here.{% else %}We need about three months of stored prices to read a chart. New stocks appear here within a day.{% endif %}</p>
-  {% endif %}
-  <p class="fine">Looking for new stocks by chart signals? Open one of your <a href="/buckets">buckets</a> and tap <b>Find stocks by chart signals and company size</b>.</p>
+    <div class="tr-tags" aria-label="Filter tags">
+      <div class="tr-tagrow" role="group" aria-label="Market"><span class="tr-cap">Market</span>
+        {% for k in ("India", "US") %}{{ chip(k, facets.market[k], k in st.mk, u(toggle_mk=k)) }}{% endfor %}</div>
+      <div class="tr-tagrow" role="group" aria-label="Your lists"><span class="tr-cap">Yours</span>{{ chip("Only my stocks", facets.mine, st.only, u(toggle_only=True)) }}</div>
+      <div class="tr-tagrow" role="group" aria-label="MACD"><span class="tr-cap">MACD</span>
+        {% for k, label in macds %}{{ chip(label, facets.macd[k], k in st.macd, u(toggle_macd=k)) }}{% endfor %}</div>
+      <div class="tr-tagrow" role="group" aria-label="RSI"><span class="tr-cap">RSI</span>
+        {% for k, label in rsis %}{{ chip(label, facets.rsi[k], k in st.rsi, u(toggle_rsi=k)) }}{% endfor %}</div>
+      <div class="tr-tagrow" role="group" aria-label="52-week range"><span class="tr-cap">Range</span>
+        {% for k, label in ranges %}{{ chip(label, facets.range[k], k in st.rg, u(toggle_rg=k)) }}{% endfor %}</div>
+      <div class="tr-tagrow" role="group" aria-label="Theme"><span class="tr-cap">Theme</span>
+        {% for t in themes[:7] %}{{ chip(t.title, facets.theme[t.slug], t.slug in st.th, u(toggle_th=t.slug)) }}{% endfor %}</div>
+      {% if themes|length > 7 %}<details class="tr-more-themes"><summary>{{ themes|length - 7 }} more themes</summary>
+        <div class="tr-tagrow" role="group" aria-label="More themes">{% for t in themes[7:] %}{{ chip(t.title, facets.theme[t.slug], t.slug in st.th, u(toggle_th=t.slug)) }}{% endfor %}</div></details>{% endif %}
+      {% if picked %}<p class="tr-clear"><a data-tr href="{{ u(clear=True) }}">Clear {{ picked }} {{ "tag" if picked == 1 else "tags" }}</a></p>{% endif %}
+    </div>
+
+    {% if not built and not yours %}
+    <p class="mv-calm"><b>The market list is being built.</b> Charts are read from a year of saved prices, saved each weekday night, so the full list appears after the next nightly run. Stocks you follow show here as soon as they have prices.</p>
+    {% endif %}
+
+    <section class="tr-sec tr-yours" aria-labelledby="tr-yours-h">
+      <header class="tr-sec-h"><span class="tr-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.3 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg>Yours</span>
+        <h2 id="tr-yours-h">From your watchlist and buckets</h2><span class="tr-count">{{ n_yours }}</span></header>
+      {% if yours %}
+      <ul class="tr-list">{% for r in yours %}{{ row(r) }}{% endfor %}</ul>
+      {% if yours_more %}<p class="tr-more"><a class="btn btn-ghost" data-tr href="{{ u(more=True) }}">Show {{ [yours_more, 20]|min }} more <span>({{ yours_more }} left)</span></a></p>{% endif %}
+      {% elif not n_followed %}
+      <p class="tr-empty">You aren't following any stocks yet. <a href="/watchlist">Choose some</a> and their charts show up here first.</p>
+      {% else %}
+      <p class="tr-empty">None of your stocks match{% if picked or have_q or st.tr %} these filters{% endif %}.</p>
+      {% endif %}
+      {% if unread %}<p class="tr-empty">{{ unread }} of your {{ n_followed }} {{ "stock" if n_followed == 1 else "stocks" }} {{ "is" if unread == 1 else "are" }} too new to read: a chart needs about three months of prices.</p>{% endif %}
+    </section>
+
+    {% if not st.only %}
+    <section class="tr-sec" aria-labelledby="tr-rest-h">
+      <header class="tr-sec-h"><h2 id="tr-rest-h">Rest of the market</h2><span class="tr-count">{{ n_rest }}</span></header>
+      {% if rest %}
+      <ul class="tr-list">{% for r in rest %}{{ row(r) }}{% endfor %}</ul>
+      {% if rest_more %}<p class="tr-more"><a class="btn btn-ghost" data-tr href="{{ u(more=True) }}">Show {{ [rest_more, 20]|min }} more <span>({{ rest_more }} left)</span></a></p>{% endif %}
+      {% elif built %}
+      <p class="tr-empty">No stocks match{% if picked or have_q or st.tr %}. Try removing a tag{% if picked %} (<a data-tr href="{{ u(clear=True) }}">clear all</a>){% endif %}{% endif %}.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <p class="fine">Based on closing prices{% if as_of %} up to {{ as_of }}{% endif %}. Thinly traded and very low-priced stocks are left out of the market list; your own stocks always show. "Something new" means a recent MACD turn, a stretched RSI, or a price at its 52-week high or low. These describe what already happened and don't say what comes next: when we tested them on five years of Nifty 50 prices, they did not predict the next month's move. Information only, not advice to buy or sell.</p>
+    <p class="fine tight">Looking for new stocks by chart signals? Open one of your <a href="/buckets">buckets</a> and tap <b>Find stocks by chart signals and company size</b>.</p>
+  </div>
+</div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ static('movers.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('tracker.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script>{% endblock %}

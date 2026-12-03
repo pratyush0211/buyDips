@@ -63,3 +63,70 @@ def read_geometry(ch: dict, w: int = 360, h: int = 130, mh: int = 54, pad: int =
                              "bars": [{"x": round(x - bw / 2, 1), "y": round(min(mid, my(v)), 1), "h": round(abs(my(v) - mid), 1), "up": v >= 0}
                                       for x, v in zip(xs, hi_) if v is not None]}
     return out
+
+
+def _bday_back(end: str, n: int) -> list:
+    """About `n` trading dates ending on `end` (weekends skipped; holidays are not known, so a label can be a day or two out). Oldest first."""
+    from datetime import date, timedelta
+    d = date.fromisoformat(end[:10])
+    out = []
+    while len(out) < n:
+        if d.weekday() < 5:
+            out.append(d)
+        d -= timedelta(days=1)
+    return out[::-1]
+
+
+def clear_geometry(ch: dict, money, as_of: str, w: int = 350, h: int = 214, pr: int = 76, pl: int = 52, top: int = 14, bottom: int = 30,
+                   mh: int = 70) -> Optional[dict]:
+    """The picture for a stock's page: price up the left-hand axis (three marked prices), months along the bottom, the 50 and 200-day averages and
+    today's price labelled right at the end of their lines, and a momentum (MACD) panel of plain up/down bars underneath. `money(v)` writes a price."""
+    cl = ch.get("closes") or []
+    n = len(cl)
+    if n < 20:
+        return None
+    a50, a200 = ch.get("sma50") or [], ch.get("sma200") or []
+    vals = [v for v in cl + a50 + a200 if v is not None]
+    lo, hi = min(vals), max(vals)
+    pad = (hi - lo) * 0.06 or 1.0
+    lo, hi = lo - pad, hi + pad
+    pw, ph = w - pl - pr, h - top - bottom
+    xs = [pl + pw * i / (n - 1) for i in range(n)]
+    y = lambda v: None if v is None else top + ph * (1 - (v - lo) / (hi - lo))   # noqa: E731
+    # labels at the end of the lines, kept clear of each other
+    want = [("price", "Now", cl[-1]), ("a50", "50-day", a50[-1] if a50 else None), ("a200", "200-day", a200[-1] if a200 else None)]
+    labels = [{"kind": k, "name": nm, "text": money(v), "line_y": round(y(v), 1), "y": y(v)} for k, nm, v in want if v is not None]
+    labels.sort(key=lambda lab: lab["y"])
+    gap, half = 40.0, 20.0
+    for i, lab in enumerate(labels):
+        lab["y"] = max(top + half, min(lab["y"], h - bottom - half))
+        if i and lab["y"] < labels[i - 1]["y"] + gap:
+            lab["y"] = labels[i - 1]["y"] + gap
+    for i in range(len(labels) - 1, -1, -1):                           # pushed past the bottom: shift the stack back up
+        limit = h - bottom - half - (len(labels) - 1 - i) * gap
+        labels[i]["y"] = min(labels[i]["y"], limit)
+    for lab in labels:
+        lab["y"] = round(lab["y"], 1)
+    ticks = []
+    for v in (hi - pad, (hi + lo) / 2, lo + pad):
+        ty = y(v)
+        ticks.append({"y": round(ty, 1), "text": money(v), "show": True})
+    dates = _bday_back(as_of, n)
+    months, last_m = [], None
+    for i in (0, n // 3, 2 * n // 3):
+        m = dates[i].strftime("%b")
+        if m != last_m:
+            months.append({"x": round(xs[i], 1), "text": m})
+        last_m = m
+    line = _segments(xs, [y(v) for v in cl])
+    out = {"w": w, "h": h, "pl": pl, "pr": pr, "plot_r": round(pl + pw, 1), "top": top, "plot_b": round(top + ph, 1), "line": line,
+           "area": f"{line} L{xs[-1]:.1f} {top + ph:.1f} L{xs[0]:.1f} {top + ph:.1f} Z", "sma50": _segments(xs, [y(v) for v in a50]),
+           "sma200": _segments(xs, [y(v) for v in a200]), "dot_x": round(xs[-1], 1), "dot_y": round(y(cl[-1]), 1), "labels": labels, "ticks": ticks,
+           "months": months, "month_y": h - 8, "tone": "up" if cl[-1] >= cl[0] else "down", "mh": mh, "start": money(cl[0])}
+    hist = [(x, v) for x, v in zip(xs, ch.get("hist") or []) if v is not None]
+    if hist:
+        topv = max(abs(v) for _, v in hist) or 1.0
+        mid, bw = mh / 2, max(1.5, pw / n * 0.7)
+        out["panel"] = {"zero": round(mid, 1), "bars": [{"x": round(x - bw / 2, 1), "y": round(min(mid, mid - (mid - 6) * v / topv), 1),
+                                                        "h": round(max(1.0, abs((mid - 6) * v / topv)), 1), "up": v >= 0, "w": round(bw, 1)} for x, v in hist]}
+    return out

@@ -60,7 +60,8 @@ def load() -> Dict[str, dict]:
         for r in db.screen_all():
             c = screener.unpack_closes(r["closes"])
             if c:
-                rows[r["symbol"]] = {"market": r["market"], "liq": r["liq"], "closes": array("f", c), "as_of": r["as_of"]}
+                rows[r["symbol"]] = {"market": r["market"], "liq": r["liq"], "closes": array("f", c), "as_of": r["as_of"],
+                                     "nums": {k: r[k] for k in ("macd", "signal", "cross", "rsi", "d50", "d200", "from_high", "from_low")}}
         _cache.update(sig=sig, checked=now, rows=rows)
         return rows
 

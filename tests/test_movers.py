@@ -1294,41 +1294,24 @@ def test_chart_geometry_draws_the_price_and_both_averages_and_a_macd_panel():
     assert charts.read_geometry({"closes": [1.0] * 5}) is None
 
 
-def test_the_chart_read_shows_plain_facts_for_followed_stocks_and_no_pattern_calls(client):
+def test_technical_patterns_shows_plain_facts_for_followed_stocks_and_no_pattern_calls(client):
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
-    assert "Chart read" not in client.get("/movers/patterns").get_data(as_text=True)                        # nothing followed: no section
+    assert "aren't following any stocks" in client.get("/movers/patterns").get_data(as_text=True)          # nothing followed: says so
     db.set_subscriptions(uid, {"TCS.NS": 3.0, "INFY.NS": 3.0, "WIPRO.NS": 3.0})
     _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])                                   # a steady climb
     _store_closes("INFY.NS", [300 - i * 0.5 for i in range(260)])                                  # a steady fall
     _store_closes("WIPRO.NS", [100.0 + i for i in range(30)])                                      # too little history
     html = client.get("/movers/patterns").get_data(as_text=True)
-    sec = html.split('id="cr-h"')[1].split('class="fine"')[0]
-    assert "Chart read" in html and "did not predict the next month" in sec
-    assert "Above both averages" in sec and "Below both averages" in sec and "Tata Consultancy" in sec and "Infosys" in sec and "Wipro" not in sec
-    assert "above its 200-day average" in sec.lower() and "MACD is above its signal line" in sec and "RSI is" in sec and "52-week range" in sec
-    assert "<svg" in sec and "50-day average" in sec and "200-day average" in sec
+    assert "did not predict the next month" in html and "Tata Consultancy" in html and "Infosys" in html
+    assert "1 of your 3 stocks is too new to read" in html and "Uptrend" in html and "Downtrend" in html
+    assert 'data-src="/movers/patterns/row?sym=TCS.NS"' in html and "<svg" in html                                    # the chart itself loads when a row is opened
+    opened = client.get("/movers/patterns/row?sym=TCS.NS").get_data(as_text=True)
+    assert "above its 200-day average" in opened.lower() and "MACD is below its signal line" in opened and "RSI is" in opened and "52-week range" in opened
+    assert "<svg" in opened and "50-day" in opened and "200-day" in opened and "Now" in opened
+    html += opened
     for banned in ("Double top", "Double bottom", "Head and shoulders", "bullish", "bearish", " buy ", " sell "):
-        assert banned.lower() not in sec.lower(), banned
-
-
-def test_the_chart_read_puts_stocks_with_something_new_first_and_hides_the_rest_behind_a_button(client):
-    sign_in(client)
-    uid = db.get_or_create_user("a@x.com")["id"]
-    names = ["TCS.NS", "INFY.NS", "WIPRO.NS", "ITC.NS", "HCLTECH.NS", "RELIANCE.NS", "SBIN.NS", "HDFCBANK.NS"]
-    db.set_subscriptions(uid, {s: 3.0 for s in names})
-    flat = [100 + (i % 3) * 0.3 for i in range(120)]
-    for s in names:
-        _store_closes(s, flat)
-    _store_closes("SBIN.NS", flat + [112.0])                                                         # closed above its three-month high today
-    html = client.get("/movers/patterns").get_data(as_text=True)
-    sec = html.split('id="cr-h"')[1].split('class="fine"')[0]
-    assert sec.index("State Bank") < sec.index("Tata Consultancy") and "above its 3-month high" in sec
-    assert sec.count('class="cr-row"') == 8 and 'data-cr-more' in sec and 'data-trend="' in sec and re.search(r'data-score="[3-9]"', sec)      # every row is sent; the page script shows six
-    for label in ("Something new first", "Above averages first", "Below averages first", "A to Z"):
-        assert label in sec
-    for seg in ("All", "Above", "Between", "Below"):
-        assert f">{seg}</button>" in sec
+        assert banned.lower() not in html.split("<footer")[0].lower().replace("not advice to buy or sell", ""), banned
 
 
 def test_order_is_a_segmented_control_and_company_size_a_pull_down_menu_with_a_checkmark(client):
@@ -1384,7 +1367,7 @@ def test_the_cards_show_live_headlines_from_stored_results(client):
     assert "1 rising" in html and "2 falling" in html
     assert "1</span>\n      <span class=\"hub-line\">bucket, 2 stocks" in html or "bucket, 2 stocks" in html
     assert 'href="/movers/tracker?only=1"' in html and "of 3</small>" in html                                    # two watched plus one more from the bucket
-    assert "of your stocks have something new on their chart" in html
+    assert "of your 3 stocks have something new on their chart" in html
 
 
 def test_welcome_and_email_notes_are_forwarded_from_the_hub_to_the_tracker(client):
@@ -1396,16 +1379,16 @@ def test_welcome_and_email_notes_are_forwarded_from_the_hub_to_the_tracker(clien
     assert "You're all set" in client.get("/movers?welcome=1", follow_redirects=True).get_data(as_text=True)
 
 
-def test_the_tracker_no_longer_carries_the_chart_read_and_the_patterns_page_explains_when_empty(client):
+def test_the_patterns_page_explains_when_empty_and_the_streaks_page_does_not_carry_it(client):
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
     empty = client.get("/movers/patterns").get_data(as_text=True)
     assert "Technical patterns" in empty and "aren't following any stocks" in empty and "Find stocks by chart signals" in empty
     db.set_subscriptions(uid, {"TCS.NS": 3.0})
     _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])
-    assert 'id="cr-h"' in client.get("/movers/patterns").get_data(as_text=True)
-    tracker = client.get("/movers/streaks").get_data(as_text=True)
-    assert 'id="cr-h"' not in tracker and 'href="/movers/tracker"' in tracker and "Steady movers" in tracker
+    assert 'id="tr-yours-h"' in client.get("/movers/patterns").get_data(as_text=True)
+    streaks = client.get("/movers/streaks").get_data(as_text=True)
+    assert 'id="tr-yours-h"' not in streaks and 'href="/movers/tracker"' in streaks and "Steady movers" in streaks
     assert client.application.test_client().get("/movers/patterns").status_code == 302
 
 

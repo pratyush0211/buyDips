@@ -3,6 +3,7 @@
 (function () {
   var root = document.querySelector("[data-tracker]");
   if (!root) return;
+  var PATH = root.getAttribute("data-tracker") || "/movers/tracker";                   // the tracker and the technical patterns page share this script
   document.documentElement.classList.add("js");                              // hides the no-JavaScript Search button, shows the "?" help button
   var top = document.getElementById("tr-top"), rest = document.getElementById("tr-rest");
 
@@ -40,7 +41,7 @@
     root.setAttribute("aria-busy", "true");
     fetch(url, { credentials: "same-origin", headers: { "X-Requested-With": "fetch" } })
       .then(function (r) {
-        if (!r.ok || new URL(r.url).pathname !== "/movers/tracker") throw new Error("not the tracker");
+        if (!r.ok || new URL(r.url).pathname !== PATH) throw new Error("not the tracker");
         return r.text();
       })
       .then(function (html) {
@@ -57,6 +58,19 @@
       })
       .catch(function () { location.href = url; });                          // anything odd: just go there the normal way
   }
+
+  // Technical patterns: a row's chart and details load when it is first opened, so the list itself stays light.
+  root.addEventListener("toggle", function (e) {
+    var d = e.target;
+    if (!d.open || !d.matches || !d.matches("details")) return;
+    var box = d.querySelector(".tx-body[data-src]");
+    if (!box || box.getAttribute("data-loaded")) return;
+    box.setAttribute("data-loaded", "1");
+    fetch(box.getAttribute("data-src"), { credentials: "same-origin" })
+      .then(function (r) { if (!r.ok) throw new Error("load"); return r.text(); })
+      .then(function (html) { box.innerHTML = html; })
+      .catch(function () { box.removeAttribute("data-loaded"); box.innerHTML = '<p class="tx-small">Couldn\'t load the chart. Close this row and open it again.</p>'; });
+  }, true);
 
   root.addEventListener("click", function (e) {
     var a = e.target.closest("a[data-tr]");
@@ -83,7 +97,7 @@
       var q = box.value.trim();
       if (q) p.set("q", q); else p.delete("q");
       p.delete("lim");
-      show("/movers/tracker" + (p.toString() ? "?" + p.toString() : ""));
+      show(PATH + (p.toString() ? "?" + p.toString() : ""));
     };
     box.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(go, 280); });
     search.addEventListener("submit", function (e) { e.preventDefault(); clearTimeout(timer); go(); });

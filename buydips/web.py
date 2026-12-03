@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, tracker
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1150,7 +1150,7 @@ def create_app() -> Flask:
         week = [r for r in rows if r["span"] == "weeks"]
         market = [r for r in week if r["symbol"] not in followed]
         mine = [r for r in week if r["symbol"] in followed]
-        reads = _chart_reads(followed, perf) if followed else []
+        tc = tech.mine_summary(tracker.load(), {sym: charts.closes(p["series"]) for sym, p in perf.items() if p.get("series")}, followed) if followed else {"read": 0, "new": 0}
         stocks_in_buckets = sum(len(v) for v in db.bucket_items_for([b["id"] for b in my_buckets]).values()) if my_buckets else 0
         scan_day = scan_rows[0]["day"] if scan_rows else None
         age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
@@ -1159,19 +1159,116 @@ def create_app() -> Flask:
                 "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                 "followed": len(followed), "mine_up": sum(r["kind"] == "up" for r in mine), "mine_down": sum(r["kind"] == "down" for r in mine),
                 "buckets": len(my_buckets), "bucket_stocks": stocks_in_buckets,
-                "reads": len(reads), "reads_new": sum(1 for x in reads if x["score"] > 0)}
+                "reads": tc["read"], "reads_new": tc["new"]}
         return render_template("movers_home.html", user=user, tab="movers", c=card)
 
     @app.route("/movers/patterns")
     def movers_patterns():
-        """The chart read for the person's own stocks (moved here from the old Movers page)."""
+        """Technical patterns: each stock's chart in plain words (the 50 and 200-day averages, MACD, RSI, the 52-week range), your own stocks first,
+        with tags and counts like the Early tracker, search and sort. Opening a row shows a clear chart and what each measure means."""
         uid = session.get("uid")
         if not uid:
             return redirect(url_for("index"))
-        user, (followed, perf) = _load(lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid))
+        a = request.args
+        trend = a.get("tr") if a.get("tr") in ("up", "mixed", "down") else ""
+        pick = lambda name, opts: [x for x in a.getlist(name) if x in dict(opts)]   # noqa: E731
+        macd, rsi, rng = pick("macd", tech.MACD), pick("rsi", tech.RSI), pick("rg", tech.RANGE)
+        markets = [x for x in a.getlist("mk") if x in tracker.MARKETS]
+        themed = [x for x in a.getlist("th") if x in themes.BY_SLUG]
+        sort = a.get("sort") if a.get("sort") in tech.SORTS else "new"
+        q = (a.get("q") or "").strip()[:40]
+        only = a.get("only") == "1"
+        try:
+            lim = max(tracker.PAGE, min(int(a.get("lim", tracker.PAGE)), 200))
+        except ValueError:
+            lim = tracker.PAGE
+        user, (watch, buck, perf) = _load(lambda: set(db.get_subscriptions(uid)), lambda: db.bucket_symbols(uid), lambda: db.perf_for_followed(uid))
         if not user:
             return redirect(url_for("index"))
-        return render_template("movers_patterns.html", user=user, tab="movers", followed=len(followed), reads=_chart_reads(followed, perf) if followed else [])
+        cache = tracker.load()
+        own = {sym: charts.closes(p["series"]) for sym, p in perf.items() if p.get("series")}
+        res = tech.build(cache, own_closes=own, watch=watch, buckets=buck, trend=trend, macd=set(macd), rsi=set(rsi), rng=set(rng), markets=set(markets),
+                         themed=set(themed), q=q, sort=sort, only_mine=only)
+        newest = max((r["as_of"] for r in cache.values()), default=datetime.now(timezone.utc).date().isoformat())
+
+        def view(r):
+            word, why = tech.TREND_WORDS[r["trend"]]
+            macd_state = "rising" if "rising" in r["macd"] else "falling" if "falling" in r["macd"] else None
+            return {**{k: v for k, v in r.items() if k not in ("closes",)}, "word": word, "why": why, "macd_state": macd_state,
+                    "news": tech.news_line(r["nums"]), "chart": charts.geometry(tracker._spark(r["closes"], 129), 92, 30, 3), "tone": r["trend"],
+                    "price_text": tech.money_fn(r["symbol"])[1](r["price"]), "rsi_word": {"high": "Stretched up", "low": "Stretched down", "calm": "Calm", None: ""}[r["rsi"]]}
+        yours = [view(r) for r in res["yours"][:lim]]
+        rest = [view(r) for r in res["rest"][:lim]]
+        state = {"tr": trend, "macd": macd, "rsi": rsi, "rg": rng, "mk": markets, "th": themed, "q": q, "sort": sort, "only": only, "lim": lim}
+
+        def u(**ch) -> str:
+            """The page's address with a change applied: a trend, sort, one tag switched on or off, or more rows."""
+            s = {k: (list(v) if isinstance(v, list) else v) for k, v in state.items()}
+            for k, v in ch.items():
+                if k.startswith("toggle_"):
+                    group = k[7:]
+                    if group == "only":
+                        s["only"] = not s["only"]
+                    elif group in s:
+                        s[group] = [x for x in s[group] if x != v] if v in s[group] else s[group] + [v]
+                elif k == "clear":
+                    s.update(macd=[], rsi=[], rg=[], mk=[], th=[], only=False)
+                elif k == "more":
+                    s["lim"] += tracker.PAGE
+                else:
+                    s[k] = v
+            if "lim" not in ch and "more" not in ch:
+                s["lim"] = tracker.PAGE
+            pairs = ([("tr", s["tr"])] if s["tr"] else []) + [("macd", x) for x in s["macd"]] + [("rsi", x) for x in s["rsi"]] + [("rg", x) for x in s["rg"]]
+            pairs += [("mk", x) for x in s["mk"]] + [("th", x) for x in s["th"]]
+            if s["only"]:
+                pairs.append(("only", "1"))
+            if s["q"]:
+                pairs.append(("q", s["q"]))
+            if s["sort"] != "new":
+                pairs.append(("sort", s["sort"]))
+            if s["lim"] != tracker.PAGE:
+                pairs.append(("lim", s["lim"]))
+            return "/movers/patterns" + ("?" + urlencode(pairs) if pairs else "")
+
+        f = res["facets"]
+        picked = len(macd) + len(rsi) + len(rng) + len(markets) + len(themed) + (1 if only else 0)
+        page = render_template(
+            "movers_patterns.html", user=user, tab="movers", st=state, u=u, sorts=tech.SORTS, facets=f, yours=yours, rest=rest,
+            themes=sorted(themes.THEMES, key=lambda t: (t["slug"] not in themed, -f["theme"][t["slug"]])), picked=picked, built=bool(cache),
+            n_yours=len(res["yours"]), n_rest=len(res["rest"]), rest_more=max(0, len(res["rest"]) - len(rest)), yours_more=max(0, len(res["yours"]) - len(yours)),
+            unread=res["unread"], n_followed=len(watch | buck), have_q=bool(q), info=tech.INFO, trends=tech.TREND, macds=tech.MACD, rsis=tech.RSI, ranges=tech.RANGE,
+            as_of=datetime.fromisoformat(newest).strftime("%d %b"))
+        resp = app.make_response(page)
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/movers/patterns/row")
+    def movers_patterns_row():
+        """The opened part of one row on the Technical patterns page (chart, MACD, RSI, averages, details), fetched when a row is opened so the
+        page itself stays small."""
+        uid = session.get("uid")
+        if not uid:
+            return Response("", status=401)
+        sym = request.args.get("sym", "")
+        user, (watch, buck, perf) = _load(lambda: set(db.get_subscriptions(uid)), lambda: db.bucket_symbols(uid), lambda: db.perf_for_followed(uid))
+        if not user:
+            return Response("", status=401)
+        cache = tracker.load()
+        own = {x: charts.closes(p["series"]) for x, p in perf.items() if p.get("series")}
+        r = tech.single(cache, own, sym, sym in (watch | buck))
+        if not r:
+            return Response('<p class="tx-small">We can\'t read this chart yet. It needs about three months of prices.</p>', mimetype="text/html")
+        newest = max((x["as_of"] for x in cache.values()), default=datetime.now(timezone.utc).date().isoformat())
+        word, why = tech.TREND_WORDS[r["trend"]]
+        macd_state = "rising" if "rising" in r["macd"] else "falling" if "falling" in r["macd"] else None
+        view = {**{k: v for k, v in r.items() if k != "closes"}, "d": tech.detail(r, (cache.get(sym) or {}).get("as_of", newest) if not r["mine"] else newest),
+                "word": word, "why": why, "macd_state": macd_state, "tone": r["trend"],
+                "rsi_word": {"high": "Stretched up", "low": "Stretched down", "calm": "Calm", None: ""}[r["rsi"]]}
+        # "turned up/down" lines in the MACD card read r.macd
+        resp = Response(render_template("_tech_body.html", r=view, info=tech.INFO), mimetype="text/html")
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
 
     @app.route("/movers/tracker")
     def movers_tracker():
@@ -1327,34 +1424,6 @@ def create_app() -> Flask:
         return render_template("movers.html", user=user, tab="movers", scope=scope, kind=kind, span=span, sort=sort, size=size, sized=sized, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
-
-    def _chart_reads(followed: set, perf: dict) -> list:
-        """The chart read for each followed stock that has about three months or more of stored closes: a descriptive summary (where the price sits
-        against its averages, MACD, RSI, new three-month highs and lows) plus the drawing. Stocks with something fresh to say come first.
-        Patterns such as double tops are deliberately not shown: tested on five years of Nifty 50 history, they did not predict the next month."""
-        out = []
-        for sym in followed:
-            p, item = perf.get(sym), catalog.BY_SYMBOL.get(sym)
-            if not p or not p.get("series") or not item:
-                continue
-            cur = catalog.currency_symbol(sym)
-            r = patterns.read(charts.closes(p["series"]), fmt=lambda x, c=cur: f"{c}{x:,.2f}")
-            if not r:
-                continue
-            geo = charts.read_geometry(r["chart"])
-            if not geo:
-                continue
-            facts = list(r["facts"])
-            hl = next((x for x in r["patterns"] if x["k"] in ("breakout", "breakdown")), None)
-            if hl:
-                facts.insert(0, {"tone": hl["tone"], "text": hl["text"]})
-            cross = (r["macd"] or {}).get("cross")
-            rsi = r["rsi"]
-            score = (3 if hl else 0) + (2 if cross and cross[1] <= 3 else 0) + (2 if rsi is not None and (rsi >= 70 or rsi <= 30) else 0)
-            out.append({"symbol": sym, "name": item["name"], "trend": r["trend"], "facts": facts, "geo": geo, "score": score,
-                        "headline": hl["text"] if hl else (facts[0]["text"] if facts else "")})
-        out.sort(key=lambda x: (-x["score"], x["name"].lower()))
-        return out
 
     @app.route("/movers/why", methods=["POST"])
     def movers_why():

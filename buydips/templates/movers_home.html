@@ -75,8 +75,8 @@
         <circle cx="146" cy="72" r="5.5" fill="#fff"/></svg>
       <span class="hub-title">Technical patterns</span>
       {% if c.reads %}
-      <span class="hub-big">{{ c.reads_new }}<small> of {{ c.reads }}</small></span>
-      <span class="hub-line">of your stocks have something new on their chart</span>
+      <span class="hub-big">{{ c.reads_new }}</span>
+      <span class="hub-line">{{ "of your stock has" if c.followed == 1 else "of your " ~ c.followed ~ " stocks have" }} something new on {{ "its" if c.followed == 1 else "their" }} chart</span>
       <span class="hub-sub">MACD, RSI, averages and 52-week range. Facts, not advice</span>
       {% else %}
       <span class="hub-big hub-soft">&mdash;</span>

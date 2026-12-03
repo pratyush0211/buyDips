@@ -1,0 +1,56 @@
+{% macro info(key, title) %}
+  <details class="tx-i"><summary aria-label="What is {{ title }}?"><span aria-hidden="true">i</span></summary><p>{{ info[key] }}</p></details>
+{% endmacro %}
+{% set d = r.d %}{% set g = d.geo %}{% set n = r.nums %}
+<div class="tx-body-in">
+        <p class="tx-verdict tx-{{ r.tone }}"><b>{{ r.word }}.</b> {{ r.why }}.</p>
+        {% if g %}
+        <figure class="tx-fig">
+          <svg class="tx-chart" viewBox="0 0 {{ g.w }} {{ g.h }}" role="img" aria-label="{{ r.name }} price over about six months. It started near {{ g.start }} and is {{ d.price }} now.{% if d.a50 %} The 50-day average is {{ d.a50 }}.{% endif %}{% if d.a200 %} The 200-day average is {{ d.a200 }}.{% endif %}">
+            {% for t in g.ticks %}<line class="tx-grid" x1="{{ g.pl }}" x2="{{ g.plot_r }}" y1="{{ t.y }}" y2="{{ t.y }}"/>{% if t.show %}<text class="tx-tick" x="{{ g.pl - 7 }}" y="{{ t.y + 5 }}" text-anchor="end">{{ t.text }}</text>{% endif %}{% endfor %}
+            <line class="tx-axis" x1="{{ g.pl }}" x2="{{ g.plot_r }}" y1="{{ g.plot_b }}" y2="{{ g.plot_b }}"/>
+            <path class="tx-area tx-area-{{ g.tone }}" d="{{ g.area }}"/>
+            {% if g.sma200 %}<path class="tx-l200" d="{{ g.sma200 }}" fill="none"/>{% endif %}
+            {% if g.sma50 %}<path class="tx-l50" d="{{ g.sma50 }}" fill="none"/>{% endif %}
+            <path class="tx-line tx-line-{{ g.tone }}" d="{{ g.line }}" fill="none"/>
+            <circle class="tx-halo tx-dot-{{ g.tone }}" cx="{{ g.dot_x }}" cy="{{ g.dot_y }}" r="8"/><circle class="tx-dot tx-dot-{{ g.tone }}" cx="{{ g.dot_x }}" cy="{{ g.dot_y }}" r="4"/>
+            {% for lab in g.labels %}
+            <path class="tx-lead tx-lead-{{ lab.kind }}" d="M{{ g.dot_x if lab.kind == 'price' else g.plot_r }} {{ lab.line_y }} L{{ g.plot_r + 12 }} {{ lab.y }}" fill="none"/>
+            <rect class="tx-pill tx-pill-{{ lab.kind }}{% if lab.kind == 'price' %}-{{ g.tone }}{% endif %}" x="{{ g.plot_r + 12 }}" y="{{ lab.y - 19 }}" width="{{ g.pr - 14 }}" height="38" rx="9"/>
+            <text class="tx-pn tx-pn-{{ lab.kind }}" x="{{ g.plot_r + 12 + (g.pr - 14) / 2 }}" y="{{ lab.y - 3 }}" text-anchor="middle">{{ lab.name }}</text>
+            <text class="tx-pv tx-pv-{{ lab.kind }}" x="{{ g.plot_r + 12 + (g.pr - 14) / 2 }}" y="{{ lab.y + 13 }}" text-anchor="middle">{{ lab.text }}</text>
+            {% endfor %}
+            {% for m in g.months %}<text class="tx-tick" x="{{ m.x }}" y="{{ g.month_y }}">{{ m.text }}</text>{% endfor %}
+            <text class="tx-tick" x="{{ g.plot_r }}" y="{{ g.month_y }}" text-anchor="end">Today</text>
+          </svg>
+          <figcaption>Last 6 months. The thick line is the price. The dashed lines are the average price over the last 50 and 200 days.</figcaption>
+        </figure>
+        {% endif %}
+        <div class="tx-cards">
+          <section class="tx-card"><header><h3>MACD</h3>{{ info("macd", "MACD") }}</header>
+            {% if r.macd_state %}<p class="tx-big tx-{{ 'up' if r.macd_state == 'rising' else 'down' }}">{{ r.macd_state|capitalize }}</p>
+            <p class="tx-small">{{ "Recent moves are picking up." if r.macd_state == "rising" else "Recent moves are fading." }}{% if "turned_up" in r.macd %} It turned up {{ n.cross - 1 }} day{{ "" if n.cross == 2 else "s" }} ago.{% elif "turned_down" in r.macd %} It turned down {{ -n.cross - 1 }} day{{ "" if n.cross == -2 else "s" }} ago.{% endif %}</p>
+            {% if g and g.panel %}<svg class="tx-macd" viewBox="{{ g.pl }} 0 {{ g.plot_r - g.pl }} {{ g.mh }}" role="img" aria-label="Momentum bars for six months: bars above the middle line mean recent moves were picking up, below mean fading"><line class="tx-grid" x1="0" x2="{{ g.plot_r }}" y1="{{ g.panel.zero }}" y2="{{ g.panel.zero }}"/>{% for b in g.panel.bars %}<rect class="{{ 'tx-bu' if b.up else 'tx-bd' }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"/>{% endfor %}</svg>
+            <p class="tx-legend"><i class="tx-k-up"></i>Picking up <i class="tx-k-down"></i>Fading</p>{% endif %}
+            {% else %}<p class="tx-small">Not enough history yet.</p>{% endif %}
+          </section>
+          <section class="tx-card"><header><h3>RSI</h3>{{ info("rsi", "RSI") }}</header>
+            {% if n.rsi is not none %}<p class="tx-big">{{ n.rsi|round|int }} <span class="tx-word">{{ r.rsi_word }}</span></p>
+            <svg class="tx-gauge" viewBox="0 0 100 22" preserveAspectRatio="none" role="img" aria-label="RSI {{ n.rsi|round|int }} on a scale of 0 to 100"><rect class="tx-zl" x="0" y="5" width="30" height="12" rx="3"/><rect class="tx-zm" x="30" y="5" width="40" height="12"/><rect class="tx-zh" x="70" y="5" width="30" height="12" rx="3"/><rect class="tx-gm" x="{{ [[n.rsi, 1.5]|max, 98.5]|min - 1.2 }}" y="0" width="2.4" height="22" rx="1"/></svg>
+            <p class="tx-scale"><span>0</span><span>30</span><span>70</span><span>100</span></p>
+            <p class="tx-small">{{ "It has risen a lot lately." if r.rsi == "high" else "It has fallen a lot lately." if r.rsi == "low" else "Neither stretched up nor down." }}</p>
+            {% else %}<p class="tx-small">Not enough history yet.</p>{% endif %}
+          </section>
+          <section class="tx-card"><header><h3>Averages</h3>{{ info("avg", "an average line") }}</header>
+            <p class="tx-big tx-{{ r.tone }}">{{ {"up": "Above both", "down": "Below both", "mixed": "In between"}[r.tone] }}</p>
+            <ul class="tx-avg">
+              {% if d.a50 %}<li><i class="tx-k-50"></i><span>50-day</span><b>{{ d.a50 }}</b><small>price is {{ n.d50|abs|round(1) }}% {{ "above" if n.d50 >= 0 else "below" }}</small></li>{% endif %}
+              {% if d.a200 %}<li><i class="tx-k-200"></i><span>200-day</span><b>{{ d.a200 }}</b><small>price is {{ n.d200|abs|round(1) }}% {{ "above" if n.d200 >= 0 else "below" }}</small></li>{% endif %}
+              {% if not d.a200 %}<li class="tx-note">No 200-day average yet: this stock has less than 200 days of prices.</li>{% endif %}
+            </ul>
+          </section>
+        </div>
+        <h3 class="tx-h">The details</h3>
+        <ul class="tx-facts">{% for f in d.facts %}<li class="tx-f-{{ f.tone }}"><span aria-hidden="true">{{ "&#9650;"|safe if f.tone == "up" else "&#9660;"|safe if f.tone == "down" else "&#9679;"|safe }}</span>{{ f.text }}</li>{% endfor %}</ul>
+      
+</div>

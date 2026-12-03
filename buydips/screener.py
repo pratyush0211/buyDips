@@ -20,6 +20,19 @@ FULL_YEAR = 200         # the 200-day average and the 52-week range need about t
 def compute(symbol: str, market: str, rows) -> Optional[dict]:
     """The stored screen numbers for one stock from its daily rows [(date, close, volume), ...], or None when there is too little history."""
     c = [float(r[1]) for r in rows if r[1] and r[1] > 0]
+    nums = numbers(c)
+    if nums is None:
+        return None
+    turnover = [float(r[1]) * float(r[2]) for r in rows[-20:] if r[1] and r[2]]
+    return {
+        "liq": statistics.median(turnover) if len(turnover) >= 10 else None,       # median value traded a day, in the stock's own currency
+        "closes": pack_closes(c[-252:]),
+        "symbol": symbol, "market": market, "as_of": str(rows[-1][0])[:10], "close": c[-1], **nums,
+    }
+
+
+def numbers(c: List[float]) -> Optional[dict]:
+    """MACD, signal, recent cross, RSI, distance from the 50 and 200-day averages and from the 52-week high and low, from closes (oldest first)."""
     if len(c) < MIN_CLOSES:
         return None
     n, last = len(c), c[-1]
@@ -37,11 +50,7 @@ def compute(symbol: str, market: str, rows) -> Optional[dict]:
     s50, s200 = patterns.sma_series(c, 50)[-1], patterns.sma_series(c, 200)[-1]
     year = c[-252:]
     full = n >= FULL_YEAR
-    turnover = [float(r[1]) * float(r[2]) for r in rows[-20:] if r[1] and r[2]]
     return {
-        "liq": statistics.median(turnover) if len(turnover) >= 10 else None,       # median value traded a day, in the stock's own currency
-        "closes": pack_closes(year),
-        "symbol": symbol, "market": market, "as_of": str(rows[-1][0])[:10], "close": last,
         "macd": m[-1], "signal": sg[-1], "cross": cross, "rsi": patterns.rsi_last(c),
         "d50": (last / s50 - 1) * 100 if s50 else None, "d200": (last / s200 - 1) * 100 if s200 else None,
         "from_high": (1 - last / max(year)) * 100 if full else None, "from_low": (last / min(year) - 1) * 100 if full else None,

@@ -1065,9 +1065,10 @@ def screen_signature() -> tuple:
 
 
 def screen_all() -> List[dict]:
-    """Every stock with its stored year of closes: symbol, market, as_of, liq, closes (packed)."""
+    """Every stock with its stored year of closes (packed) and its chart numbers: symbol, market, as_of, liq, closes, macd, signal, cross, rsi, d50, d200, from_high, from_low."""
     with _auto() as conn:
-        return [dict(r) for r in conn.execute(select(screen.c.symbol, screen.c.market, screen.c.as_of, screen.c.liq, screen.c.closes)
+        return [dict(r) for r in conn.execute(select(screen.c.symbol, screen.c.market, screen.c.as_of, screen.c.liq, screen.c.closes, screen.c.macd, screen.c.signal,
+                                                     screen.c.cross, screen.c.rsi, screen.c.d50, screen.c.d200, screen.c.from_high, screen.c.from_low)
                                               .where(screen.c.closes.isnot(None))).mappings()]
 
 
