@@ -1,17 +1,17 @@
 {% extends "base.html" %}
 {% from "_mover_card.html" import mover_card, share_icon %}
-{% from "_read_row.html" import read_row %}
-{% block title %}Movers · buyDips{% endblock %}
+{% block title %}Move tracker · buyDips{% endblock %}
 {% block body %}
 {% set unit = "months" if span == "months" else "weeks" %}
 {% macro group_title(t, k, u) -%}
 {%- if t == 1 %}{{ "Jumped" if k == "up" else "Dropped sharply" }} this {{ u }}
 {%- else %}{{ "Went up" if k == "up" else "Went down" }} {{ t }} {{ u }}s in a row{% endif -%}
 {%- endmacro %}
-{% macro url(d, s) %}/movers?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% if sized and size != "bigger" %}&amp;size={{ size }}{% endif %}{% endmacro %}
+{% macro url(d, s) %}/movers/tracker?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% if sized and size != "bigger" %}&amp;size={{ size }}{% endif %}{% endmacro %}
 <div class="container app-page mv">
+  <a class="backlink" href="/movers">Movers</a>
   <header class="large-head tight">
-    <h1>Movers</h1>
+    <h1>Move tracker</h1>
     <p>Which stocks have gone up or down the most lately, and the news behind it.</p>
   </header>
   <details class="mv-help"{% if welcome or not m.followed %} open{% endif %}>
@@ -86,32 +86,6 @@
   {% endif %}
 
 
-  {% if m.reads %}
-  <section aria-labelledby="cr-h" class="cr">
-    <h2 class="mv-h" id="cr-h">Chart read <span>your stocks, from their past prices</span></h2>
-    <p class="mv-lead">Plain facts about each chart. They describe what already happened and don't say what comes next. When we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move.</p>
-    <div class="cr-controls" data-cr-controls hidden>
-      <div class="seg" role="group" aria-label="Show stocks that are">
-        <button type="button" data-trend="all" aria-pressed="true">All</button><button type="button" data-trend="up" aria-pressed="false">Above</button><button type="button" data-trend="mixed" aria-pressed="false">Between</button><button type="button" data-trend="down" aria-pressed="false">Below</button>
-      </div>
-      <details class="ios-menu" data-menu data-cr-sort>
-        <summary aria-label="Sort the chart read"><span>Sort</span><b data-cr-sortlabel>Something new first</b></summary>
-        <ul role="menu" aria-label="Sort the chart read">
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="true" data-sort="new">Something new first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="up">Above averages first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="down">Below averages first</button></li>
-          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="az">A to Z</button></li>
-        </ul>
-      </details>
-    </div>
-    <ul class="cr-list" data-cr-list>
-    {% for x in m.reads %}{{ read_row(x) }}{% endfor %}
-    </ul>
-    <p class="mv-calm" data-cr-empty hidden>None of your stocks are in that state right now.</p>
-    <button type="button" class="btn btn-ghost btn-sm cr-more" data-cr-more hidden>Show more</button>
-  </section>
-  {% endif %}
-
   <nav class="mv-bar" aria-label="Choose what to see">
     <div class="seg" role="group" aria-label="Direction">
       <a href="{{ url('up', span) }}"{% if kind == "up" %} aria-current="true"{% endif %}><i class="dot dot-up"></i>Rising</a>
@@ -135,12 +109,12 @@
   <details class="ios-menu" data-menu>
     <summary aria-label="Company size"><span>Company size</span><b>{% for key, label in size_labels %}{% if key == size %}{{ label }}{% endif %}{% endfor %}</b></summary>
     <ul role="menu" aria-label="Company size">
-    {% for key, label in size_labels %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if size == key else 'false' }}" href="/movers?dir={{ kind }}&amp;span={{ span }}{% if sort != 'best' %}&amp;sort={{ sort }}{% endif %}{% if key != 'bigger' %}&amp;size={{ key }}{% endif %}">{{ label }}</a></li>{% endfor %}
+    {% for key, label in size_labels %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if size == key else 'false' }}" href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{% if sort != 'best' %}&amp;sort={{ sort }}{% endif %}{% if key != 'bigger' %}&amp;size={{ key }}{% endif %}">{{ label }}</a></li>{% endfor %}
     </ul>
   </details>
   {% endif %}
   <div class="seg" role="group" aria-label="Order the lists">
-    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
   </div>
   </div>
   {% if ai_on %}<p class="mv-lead mv-left" data-why-left>News lookups (the &#10022; Why? buttons): <b>{{ m.why_left }} of {{ m.why_total }}</b> left today. Answers we already have are free and don't count.</p>{% endif %}
@@ -160,10 +134,10 @@
     {% endif %}{% endfor %}
   {% endif %}
 
-  <h2 class="mv-h">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
+  <h2 class="mv-h" id="others">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
   <p class="mv-lead">Not on your lists. Shown so you can find new ideas.</p>
   {% if not m.built %}<p class="mv-calm">The list for the whole market hasn't been built yet. It is built every weekday night, so check back soon. Your own stocks above are already up to date.</p>
-  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time{% if sized and size != "all" %} among these company sizes. <a href="/movers?dir={{ kind }}&amp;span={{ span }}&amp;size=all">See all sizes</a>{% else %}.{% endif %}</p>{% endif %}
+  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time{% if sized and size != "all" %} among these company sizes. <a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}&amp;size=all">See all sizes</a>{% else %}.{% endif %}</p>{% endif %}
   {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
   <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ total }}</span></h3>
   <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>

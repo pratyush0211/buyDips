@@ -1134,6 +1134,47 @@ def create_app() -> Flask:
 
     @app.route("/movers")
     def movers_page():
+        """The Movers tab: four cards (the market's move tracker, your watchlist, your buckets, technical patterns), each a short headline from
+        stored results. The detail lives on the pages behind them."""
+        uid = session.get("uid")
+        if not uid:
+            return redirect(url_for("index"))
+        if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
+            return redirect(url_for("movers_tracker", **request.args.to_dict()))
+        user, (followed, perf, scan_rows, my_buckets) = _load(
+            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest("weeks", uid), lambda: db.list_buckets(uid))
+        if not user:
+            return redirect(url_for("index"))
+        live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
+        rows = [r for r in scan_rows if r["symbol"] not in covered] + live
+        week = [r for r in rows if r["span"] == "weeks"]
+        market = [r for r in week if r["symbol"] not in followed]
+        mine = [r for r in week if r["symbol"] in followed]
+        reads = _chart_reads(followed, perf) if followed else []
+        stocks_in_buckets = sum(len(v) for v in db.bucket_items_for([b["id"] for b in my_buckets]).values()) if my_buckets else 0
+        scan_day = scan_rows[0]["day"] if scan_rows else None
+        age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
+        card = {"market_up": sum(r["kind"] == "up" for r in market), "market_down": sum(r["kind"] == "down" for r in market),
+                "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,
+                "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
+                "followed": len(followed), "mine_up": sum(r["kind"] == "up" for r in mine), "mine_down": sum(r["kind"] == "down" for r in mine),
+                "buckets": len(my_buckets), "bucket_stocks": stocks_in_buckets,
+                "reads": len(reads), "reads_new": sum(1 for x in reads if x["score"] > 0)}
+        return render_template("movers_home.html", user=user, tab="movers", c=card)
+
+    @app.route("/movers/patterns")
+    def movers_patterns():
+        """The chart read for the person's own stocks (moved here from the old Movers page)."""
+        uid = session.get("uid")
+        if not uid:
+            return redirect(url_for("index"))
+        user, (followed, perf) = _load(lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid))
+        if not user:
+            return redirect(url_for("index"))
+        return render_template("movers_patterns.html", user=user, tab="movers", followed=len(followed), reads=_chart_reads(followed, perf) if followed else [])
+
+    @app.route("/movers/tracker")
+    def movers_tracker():
         """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from
         current prices every time the page opens and come first; the rest of the market comes from the daily update."""
         uid = session.get("uid")
@@ -1180,7 +1221,6 @@ def create_app() -> Flask:
                  "hero_names": [{"name": catalog.name_of(r["symbol"]), "symbol": r["symbol"], "kind": r["kind"], "move": f"{r['move']:+.1f}%"}
                                 for r in sorted(mine_week, key=lambda r: -abs(r["move"])) if r["symbol"] in catalog.BY_SYMBOL][:12],
                  "news": _news_cards(followed, brief_rows) if followed else [],
-                 "reads": _chart_reads(followed, perf) if followed else [],
                  "updated": None if age is None or len(scan_rows) < config.MOVERS_MIN_SCAN else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
                  "old": age is not None and age >= 4,
                  "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,

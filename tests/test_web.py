@@ -765,12 +765,12 @@ def test_movers_says_how_many_why_lookups_are_left_and_the_pill_is_called_daily_
     sign_in(client)
     uid = db.get_or_create_user("a@x.com")["id"]
     db.set_subscriptions(uid, {"TCS.NS": 3.0})                                                          # the full page, not the "coming soon" one
-    assert "lookups" not in client.get("/movers").get_data(as_text=True)                               # AI off: no allowance to talk about
+    assert "lookups" not in client.get("/movers/tracker").get_data(as_text=True)                               # AI off: no allowance to talk about
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
-    html = client.get("/movers").get_data(as_text=True)
+    html = client.get("/movers/tracker").get_data(as_text=True)
     assert "<b>3 of 3</b> left today" in html and "don't count" in html
     assert db.claim_read(uid, 3, 20, "why") == "ok"
-    assert "<b>2 of 3</b> left today" in client.get("/movers").get_data(as_text=True)
+    assert "<b>2 of 3</b> left today" in client.get("/movers/tracker").get_data(as_text=True)
     assert db.reads_used_today(uid, "why") == 1 and db.reads_used_today(uid, "photo") == 0
 
 

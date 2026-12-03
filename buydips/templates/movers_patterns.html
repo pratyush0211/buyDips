@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% from "_read_row.html" import read_row %}
+{% block title %}Technical patterns · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page mv">
+  <a class="backlink" href="/movers">Movers</a>
+  <header class="large-head tight">
+    <h1>Technical patterns</h1>
+    <p>Plain facts about the charts of the stocks you follow: where the price sits against its averages, MACD, RSI and the 52-week range.</p>
+  </header>
+  {% if reads %}
+  <section aria-labelledby="cr-h" class="cr">
+    <h2 class="mv-h" id="cr-h">Chart read <span>{{ reads|length }} of your {{ followed }} {{ "stock" if followed == 1 else "stocks" }}</span></h2>
+    <p class="mv-lead">Plain facts about each chart. They describe what already happened and don't say what comes next. When we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move.</p>
+    <div class="cr-controls" data-cr-controls hidden>
+      <div class="seg" role="group" aria-label="Show stocks that are">
+        <button type="button" data-trend="all" aria-pressed="true">All</button><button type="button" data-trend="up" aria-pressed="false">Above</button><button type="button" data-trend="mixed" aria-pressed="false">Between</button><button type="button" data-trend="down" aria-pressed="false">Below</button>
+      </div>
+      <details class="ios-menu" data-menu data-cr-sort>
+        <summary aria-label="Sort the chart read"><span>Sort</span><b data-cr-sortlabel>Something new first</b></summary>
+        <ul role="menu" aria-label="Sort the chart read">
+          <li role="none"><button type="button" role="menuitemradio" aria-checked="true" data-sort="new">Something new first</button></li>
+          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="up">Above averages first</button></li>
+          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="down">Below averages first</button></li>
+          <li role="none"><button type="button" role="menuitemradio" aria-checked="false" data-sort="az">A to Z</button></li>
+        </ul>
+      </details>
+    </div>
+    <ul class="cr-list" data-cr-list>
+    {% for x in reads %}{{ read_row(x) }}{% endfor %}
+    </ul>
+    <p class="mv-calm" data-cr-empty hidden>None of your stocks are in that state right now.</p>
+    <button type="button" class="btn btn-ghost btn-sm cr-more" data-cr-more hidden>Show more</button>
+  </section>
+  {% endif %}
+
+  {% if not reads %}
+  <p class="mv-calm">{% if not followed %}You aren't following any stocks yet. <a href="/watchlist">Choose some</a> and their charts show up here.{% else %}We need about three months of stored prices to read a chart. New stocks appear here within a day.{% endif %}</p>
+  {% endif %}
+  <p class="fine">Looking for new stocks by chart signals? Open one of your <a href="/buckets">buckets</a> and tap <b>Find stocks by chart signals and company size</b>.</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('movers.js') }}" defer></script>{% endblock %}

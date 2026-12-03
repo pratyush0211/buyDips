@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Movers · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page mv">
+  <header class="large-head tight">
+    <h1>Movers</h1>
+    <p>What's moving, in four short views. Tap a card for the detail.</p>
+  </header>
+  <ul class="hub">
+    <li><a class="hub-card hub-tracker" href="/movers/tracker#others">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <g stroke-width="2"><path d="M30 150V96M30 128h0"/><rect x="22" y="104" width="16" height="30" rx="3" fill="#fff" fill-opacity=".35"/>
+        <path d="M66 138V70"/><rect x="58" y="82" width="16" height="42" rx="3" fill="#fff" fill-opacity=".5"/>
+        <path d="M102 118V60"/><rect x="94" y="72" width="16" height="34" rx="3"/>
+        <path d="M138 126V48"/><rect x="130" y="58" width="16" height="52" rx="3" fill="#fff" fill-opacity=".5"/>
+        <path d="M174 96V30"/><rect x="166" y="40" width="16" height="42" rx="3" fill="#fff" fill-opacity=".35"/>
+        <path d="M210 80V24"/><rect x="202" y="34" width="16" height="30" rx="3"/></g>
+        <path d="M14 160C60 150 80 120 120 110s70-50 128-84" stroke-width="3" stroke-opacity=".9"/><circle cx="248" cy="26" r="6" fill="#fff"/>
+        <path d="M14 178h236" stroke-width="1.5" stroke-opacity=".5"/></svg>
+      <span class="hub-title">Move tracker</span>
+      {% if c.built %}
+      <span class="hub-big">{{ c.market_up + c.market_down }}</span>
+      <span class="hub-line">stocks moved a lot this week</span>
+      <span class="hub-sub">{{ c.market_up }} rising &middot; {{ c.market_down }} falling{% if c.updated %} &middot; updated {{ c.updated }}{% endif %}</span>
+      {% else %}
+      <span class="hub-big hub-soft">Soon</span>
+      <span class="hub-line">The first market list is being built</span>
+      {% endif %}
+      <span class="hub-go">1 week to 3 months <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-watch" href="{{ '/movers/tracker#mine' if c.followed else '/watchlist' }}">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M10 60c30-18 44 14 74-4s46-30 78-12 54 8 90-16" stroke-width="3"/><circle cx="252" cy="28" r="5.5" fill="#fff"/>
+        <path d="M10 110c28 10 46-22 78-6s44 28 80 8 52-4 84-26" stroke-width="2.5" stroke-opacity=".75"/><circle cx="252" cy="86" r="5" fill="#fff" fill-opacity=".8"/>
+        <path d="M10 156c32-6 50 18 82 4s42-24 78-10 56 6 82-12" stroke-width="2" stroke-opacity=".55"/><circle cx="252" cy="138" r="4.5" fill="#fff" fill-opacity=".6"/>
+        <path d="M196 150l8 17 19 3-14 13 4 19-17-9-17 9 4-19-14-13 19-3z" transform="translate(-10 -30) scale(.9)" stroke-width="2.5" fill="#fff" fill-opacity=".18"/></svg>
+      <span class="hub-title">Your watchlist</span>
+      {% if c.followed %}
+      <span class="hub-big">{{ c.mine_up + c.mine_down }}<small> of {{ c.followed }}</small></span>
+      <span class="hub-line">of your stocks moved a lot this week</span>
+      <span class="hub-sub">{{ c.mine_up }} rising &middot; {{ c.mine_down }} falling</span>
+      {% else %}
+      <span class="hub-big hub-soft">0</span>
+      <span class="hub-line">You aren't following any stocks yet</span>
+      {% endif %}
+      <span class="hub-go">{{ "See your movers" if c.followed else "Choose stocks" }} <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-buckets" href="/buckets">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <g stroke-width="2.5"><path d="M130 22l76 40-76 40-76-40z" fill="#fff" fill-opacity=".3"/>
+        <path d="M54 62v34l76 40 76-40V62" stroke-opacity=".9"/><path d="M130 102v34" stroke-opacity=".9"/>
+        <path d="M54 96l76 40 76-40" stroke-opacity=".0"/>
+        <path d="M54 100l76 40 76-40" stroke-opacity=".6"/><path d="M54 134l76 40 76-40" stroke-opacity=".4"/>
+        <path d="M54 100v34M206 100v34M130 140v34" stroke-opacity=".5"/>
+        <path d="M92 80l38 20 38-20" stroke-opacity=".5"/></g></svg>
+      <span class="hub-title">Your buckets</span>
+      {% if c.buckets %}
+      <span class="hub-big">{{ c.buckets }}</span>
+      <span class="hub-line">{{ "bucket" if c.buckets == 1 else "buckets" }}, {{ c.bucket_stocks }} {{ "stock" if c.bucket_stocks == 1 else "stocks" }}</span>
+      <span class="hub-sub">Each measured from the day you added it</span>
+      {% else %}
+      <span class="hub-big hub-soft">0</span>
+      <span class="hub-line">Group stocks and see how they did since you added them</span>
+      {% endif %}
+      <span class="hub-go">{{ "Open buckets" if c.buckets else "Make a bucket" }} <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-tech" href="/movers/patterns">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M12 100h240" stroke-width="1.5" stroke-opacity=".5" stroke-dasharray="3 7"/>
+        <g fill="#fff" fill-opacity=".4" stroke="none"><rect x="30" y="100" width="9" height="22" rx="2"/><rect x="52" y="100" width="9" height="34" rx="2"/><rect x="74" y="100" width="9" height="20" rx="2"/>
+        <rect x="96" y="92" width="9" height="8" rx="2"/><rect x="118" y="76" width="9" height="24" rx="2"/><rect x="140" y="60" width="9" height="40" rx="2"/>
+        <rect x="162" y="68" width="9" height="32" rx="2"/><rect x="184" y="82" width="9" height="18" rx="2"/><rect x="206" y="96" width="9" height="4" rx="2"/></g>
+        <path d="M12 130C48 150 70 120 104 96s60-52 96-30 40 34 52 22" stroke-width="3"/>
+        <path d="M12 118C52 126 80 128 112 108s52-40 90-28 38 28 50 24" stroke-width="2.5" stroke-opacity=".6"/>
+        <circle cx="146" cy="72" r="5.5" fill="#fff"/></svg>
+      <span class="hub-title">Technical patterns</span>
+      {% if c.reads %}
+      <span class="hub-big">{{ c.reads_new }}<small> of {{ c.reads }}</small></span>
+      <span class="hub-line">of your stocks have something new on their chart</span>
+      <span class="hub-sub">MACD, RSI, averages and 52-week range. Facts, not advice</span>
+      {% else %}
+      <span class="hub-big hub-soft">&mdash;</span>
+      <span class="hub-line">{{ "Charts appear once your stocks have about three months of prices" if c.followed else "Follow stocks to read their charts" }}</span>
+      {% endif %}
+      <span class="hub-go">Open chart read <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+  </ul>
+  <p class="fine tight">This is information only. It is not advice to buy or sell.</p>
+</div>
+{% endblock %}

@@ -868,3 +868,27 @@ html, body { overflow-x: clip; }
 .fd-selects label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); flex: 1 1 160px; }
 .fd-selects select { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
 .fd-form .btn-block { margin: 12px 0 8px; }
+
+/* Movers hub: four wallet-style cards */
+.hub { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 14px; }
+.hub-card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; min-height: 190px; aspect-ratio: 1.7 / 1; padding: 18px 20px; border-radius: 22px; color: #fff; text-decoration: none; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -40px 60px rgba(0,0,0,.14), 0 12px 30px rgba(17,32,30,.2); -webkit-tap-highlight-color: transparent; transition: transform .15s ease; }
+.hub-card:active { transform: scale(.985); }
+.hub-card::before, .hub-card::after { content: ""; position: absolute; border-radius: 50%; background: rgba(255,255,255,.10); pointer-events: none; }
+.hub-card::before { width: 220px; height: 220px; right: -70px; top: -90px; }
+.hub-tracker { background: linear-gradient(135deg, #0f766e, #134e4a); }
+.hub-watch { background: linear-gradient(135deg, #4f46e5, #312e81); }
+.hub-buckets { background: linear-gradient(135deg, #b45309, #78350f); }
+.hub-tech { background: linear-gradient(135deg, #7e22ce, #4c1d95); }
+.hub-title { position: absolute; left: 20px; top: 18px; font-size: 15px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .95; }
+.hub-big { font-size: 46px; line-height: 1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.hub-big small { font-size: 18px; font-weight: 600; opacity: .85; letter-spacing: 0; }
+.hub-soft { opacity: .8; }
+.hub-line { font-size: 16px; font-weight: 600; line-height: 1.25; max-width: 24ch; }
+.hub-sub { font-size: 14px; opacity: .92; line-height: 1.3; }
+.hub-go { margin-top: 8px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+.hub-go i { font-style: normal; font-size: 22px; line-height: 1; }
+@media (min-width: 760px) { .hub { grid-template-columns: 1fr 1fr; } }
+@media (prefers-reduced-motion: reduce) { .hub-card { transition: none; } }
+.hub-art { position: absolute; right: 0; top: 14px; width: 62%; height: calc(100% - 28px); opacity: .3; pointer-events: none; -webkit-mask-image: linear-gradient(to left, #000 30%, transparent 96%); mask-image: linear-gradient(to left, #000 30%, transparent 96%); }
+.hub-card > span:not(.hub-title) { position: relative; }     /* above the artwork */
+.hub-card > .hub-title { z-index: 1; }
