@@ -5,7 +5,7 @@
   document.addEventListener("click", function (e) {
     var btn = e.target.closest("[data-why]");
     if (!btn || btn.disabled) return;
-    var card = btn.closest(".mv-card");
+    var card = btn.closest(".mv-card, [data-row]");
     var slot = card && card.querySelector("[data-slot]");
     if (!slot) return;
     var label = btn.innerHTML;
@@ -15,6 +15,7 @@
     body.set("csrf", form.elements.csrf.value);
     body.set("sym", btn.getAttribute("data-why"));
     body.set("span", btn.getAttribute("data-span") || "weeks");
+    if (btn.getAttribute("data-n")) body.set("n", btn.getAttribute("data-n"));       // the Early tracker: how many trading days the move covers
     fetch("/movers/why", { method: "POST", body: body, credentials: "same-origin", headers: { "Accept": "application/json" } })
       .then(function (r) { return r.json(); })
       .then(function (d) {

@@ -291,6 +291,8 @@ def title(m: dict) -> str:
     """The plain-words heading for a result: "Up 3 weeks running", "Down sharply this week"."""
     u = unit(m)
     word = "Up" if m["kind"] == "up" else "Down"
+    if m.get("label"):                                           # a move over a chosen period (the Early tracker), not a weekly streak
+        return f"{word} over {m['label']}"
     if m["tier"] == 1:
         return f"{word} sharply this {u}"
     return f"{word} {m['tier']} {u}s running"
@@ -388,7 +390,7 @@ def has_news(provider, sym: str, m: dict) -> Tuple[bool, List[str]]:
 
 def facts(sym: str, m: dict, headlines: List[str]) -> str:
     item = catalog.BY_SYMBOL[sym]
-    lines = [f"{item['name']} ({sym})", "This week: " + describe(m),
+    lines = [f"{item['name']} ({sym})", ("This week: " if not m.get("label") else f"Over {m['label']}: ") + describe(m),
              f"Weekly moves, latest first: {m['w1']:+.1f}%, {m['w2']:+.1f}%, {m['w3']:+.1f}%; {m['dd52']:+.1f}% vs 52-week high",
              "Explain, with sources, what was reported about this company in the last 7 days."]
     if headlines:

@@ -4,6 +4,10 @@
 The numbers come from the same year of daily closes the nightly scan already downloads, so nothing extra is fetched. They describe what has
 already happened; they are not buy or sell signals (a five-year test on Nifty 50 prices found none that predicted the next month)."""
 
+import base64
+import json
+import statistics
+import zlib
 from typing import Dict, List, Optional, Tuple
 
 from . import patterns
@@ -33,12 +37,29 @@ def compute(symbol: str, market: str, rows) -> Optional[dict]:
     s50, s200 = patterns.sma_series(c, 50)[-1], patterns.sma_series(c, 200)[-1]
     year = c[-252:]
     full = n >= FULL_YEAR
+    turnover = [float(r[1]) * float(r[2]) for r in rows[-20:] if r[1] and r[2]]
     return {
+        "liq": statistics.median(turnover) if len(turnover) >= 10 else None,       # median value traded a day, in the stock's own currency
+        "closes": pack_closes(year),
         "symbol": symbol, "market": market, "as_of": str(rows[-1][0])[:10], "close": last,
         "macd": m[-1], "signal": sg[-1], "cross": cross, "rsi": patterns.rsi_last(c),
         "d50": (last / s50 - 1) * 100 if s50 else None, "d200": (last / s200 - 1) * 100 if s200 else None,
         "from_high": (1 - last / max(year)) * 100 if full else None, "from_low": (last / min(year) - 1) * 100 if full else None,
     }
+
+
+def pack_closes(closes: List[float]) -> str:
+    """A year of closes as a compact string for one database column (JSON, compressed, then base64)."""
+    return base64.b64encode(zlib.compress(json.dumps([round(float(x), 4) for x in closes], separators=(",", ":")).encode(), 6)).decode("ascii")
+
+
+def unpack_closes(blob: Optional[str]) -> List[float]:
+    if not blob:
+        return []
+    try:
+        return [float(x) for x in json.loads(zlib.decompress(base64.b64decode(blob)))]
+    except Exception:  # noqa: BLE001  (a damaged value just means no chart for that stock)
+        return []
 
 
 def fresh_enough(rows: List[dict], max_gap_days: int = 10) -> List[dict]:

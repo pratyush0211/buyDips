@@ -178,6 +178,8 @@ screen = Table(
     Column("market", String(8), nullable=False), Column("as_of", String(10), nullable=False), Column("close", Float),
     Column("macd", Float), Column("signal", Float), Column("cross", Integer), Column("rsi", Float),
     Column("d50", Float), Column("d200", Float), Column("from_high", Float), Column("from_low", Float),
+    Column("liq", Float), Column("closes", Text),                       # median daily value traded; a year of closes (see screener.pack_closes)
+    Column("saved_at", DateTime),                                       # when the nightly run saved this row (a cache reloads when it changes)
 )
 
 # What the AI features actually used each day: one row per day and kind ("research" for briefs and Why?, "photo" for photo reading).
@@ -338,7 +340,7 @@ def init_db() -> None:
 
 def _migrate() -> None:
     """Add columns introduced after the first deploy (create_all never alters existing tables)."""
-    wanted = [("users", "first_signin_at", "TIMESTAMP"), ("alerts_sent", "change_pct", "DOUBLE PRECISION"),
+    wanted = [("screen", "liq", "DOUBLE PRECISION"), ("screen", "closes", "TEXT"), ("screen", "saved_at", "TIMESTAMP"), ("users", "first_signin_at", "TIMESTAMP"), ("alerts_sent", "change_pct", "DOUBLE PRECISION"),
               ("alerts_sent", "price", "DOUBLE PRECISION"), ("alerts_sent", "prev_close", "DOUBLE PRECISION"),
               ("alerts_sent", "threshold_pct", "DOUBLE PRECISION"),
               ("bucket_items", "split_through", "DATE"), ("bucket_items", "split_checked_at", "TIMESTAMP"),
@@ -1024,8 +1026,9 @@ def save_screen(rows: List[dict]) -> int:
         return 0
     with engine().begin() as conn:
         conn.execute(delete(screen))
+        now = _now()
         for i in range(0, len(rows), 500):
-            conn.execute(screen.insert(), rows[i:i + 500])
+            conn.execute(screen.insert(), [{**r, "saved_at": now} for r in rows[i:i + 500]])
     return len(rows)
 
 
@@ -1053,6 +1056,25 @@ def screen_find(where: list, market: Optional[str], size_bounds: Optional[tuple]
         total = conn.execute(c).scalar() or 0
         as_of = conn.execute(select(func.max(screen.c.as_of))).scalar()
     return {"rows": rows, "total": total, "as_of": as_of}
+
+
+def screen_signature() -> tuple:
+    """(newest price date, rows with closes, newest save time): changes whenever the nightly run saves, so a cache can tell when to reload."""
+    with _auto() as conn:
+        return tuple(conn.execute(select(func.max(screen.c.as_of), func.count(screen.c.closes), func.max(screen.c.saved_at))).one())
+
+
+def screen_all() -> List[dict]:
+    """Every stock with its stored year of closes: symbol, market, as_of, liq, closes (packed)."""
+    with _auto() as conn:
+        return [dict(r) for r in conn.execute(select(screen.c.symbol, screen.c.market, screen.c.as_of, screen.c.liq, screen.c.closes)
+                                              .where(screen.c.closes.isnot(None))).mappings()]
+
+
+def bucket_symbols(user_id: int) -> set:
+    """Every symbol in any of this person's buckets."""
+    with _auto() as conn:
+        return {r[0] for r in conn.execute(select(bucket_items.c.symbol).join(buckets, buckets.c.id == bucket_items.c.bucket_id).where(buckets.c.user_id == user_id))}
 
 
 def screen_counts() -> tuple:

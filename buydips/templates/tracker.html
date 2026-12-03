@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% from "_mover_ai.html" import ai %}
+{% from "_mover_card.html" import sparkle_icon %}
+{% block title %}Early tracker · buyDips{% endblock %}
+{% block body %}
+{# Hidden fields that carry the current choices into a form (the custom period and the search box work without JavaScript too). #}
+{% macro carry(skip) %}
+  {% if st.dir == "down" %}<input type="hidden" name="dir" value="down">{% endif %}
+  {% if skip != "p" and st.p != "1w" %}<input type="hidden" name="p" value="{{ st.p }}">{% endif %}
+  {% for x in st.size %}<input type="hidden" name="size" value="{{ x }}">{% endfor %}
+  {% for x in st.mk %}<input type="hidden" name="mk" value="{{ x }}">{% endfor %}
+  {% for x in st.th %}<input type="hidden" name="th" value="{{ x }}">{% endfor %}
+  {% if st.only %}<input type="hidden" name="only" value="1">{% endif %}
+  {% if st.sort != "move" %}<input type="hidden" name="sort" value="{{ st.sort }}">{% endif %}
+  {% if skip != "q" and st.q %}<input type="hidden" name="q" value="{{ st.q }}">{% endif %}
+{% endmacro %}
+{% macro chip(label, count, on, href) %}
+  <a class="tr-chip{% if on %} on{% endif %}{% if not count and not on %} zero{% endif %}" role="checkbox" aria-checked="{{ 'true' if on else 'false' }}" data-tr href="{{ href }}"><span>{{ label }}</span><b>{{ count }}</b></a>
+{% endmacro %}
+{% macro row(r) %}
+  <li class="tr-row tone-{{ r.tone }}" data-row id="s-{{ r.symbol|replace('.', '-') }}">
+    <div class="tr-main">
+      {{ icon(r.symbol) }}
+      <div class="tr-id">
+        <span class="tr-name">{{ r.name }}</span>
+        <span class="tr-meta">{{ r.symbol }} &middot; {{ r.group }}
+          {% if r.watch %}<b class="tr-pill tr-pill-w">Watchlist</b>{% endif %}{% if r.bucket %}<b class="tr-pill tr-pill-b">Bucket</b>{% endif %}
+          {% if r.size == "small" %}<b class="tr-pill tr-pill-s">Small company</b>{% elif r.sized %}<b class="tr-pill">{{ r.size_label }}</b>{% endif %}{% if r.dvr %}<b class="tr-pill">Differential voting share</b>{% endif %}{% if r.jump %}<b class="tr-pill tr-pill-s" title="One day moved by more than a third, which is usually a split or demerger, so the percentage may not be a real gain or loss">May include a split</b>{% endif %}</span>
+      </div>
+      <div class="tr-fig">
+        <span class="tr-pct">{{ r.pct }}</span>
+        {% if r.chart %}<svg class="tr-spark" viewBox="0 0 {{ r.chart.w }} {{ r.chart.h }}" preserveAspectRatio="none" role="img" aria-label="Price over the last weeks, {{ r.pct }}"><path d="{{ r.chart.line }}" fill="none"/><circle cx="{{ r.chart.dot_x }}" cy="{{ r.chart.dot_y }}" r="3"/></svg>{% endif %}
+      </div>
+    </div>
+    {% if ai_on and r.state == "none" %}<div class="tr-actions"><button type="button" class="mv-why" data-why="{{ r.symbol }}" data-n="{{ per.n }}" aria-label="Find the news behind {{ r.name }}'s move">{{ sparkle_icon() }} Why?</button></div>{% endif %}
+    <div class="mv-ai" data-slot>{{ ai(r.state, r.brief, r.symbol) }}</div>
+  </li>
+{% endmacro %}
+<div class="container app-page tr" data-tracker>
+  <a class="backlink" href="/movers">Movers</a>
+  <header class="large-head tight">
+    <h1>Early tracker</h1>
+    <p>Every stock, ranked by how far it has moved. Pick a period, then narrow it with tags.</p>
+  </header>
+  <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
+
+  <div id="tr-top" class="tr-top">
+    <div class="seg tr-dir" role="group" aria-label="Direction">
+      <a data-tr href="{{ u(dir='up') }}"{% if st.dir == "up" %} aria-current="true"{% endif %}><i class="dot dot-up"></i>Rising</a>
+      <a data-tr href="{{ u(dir='down') }}"{% if st.dir == "down" %} aria-current="true"{% endif %}><i class="dot dot-down"></i>Falling</a>
+    </div>
+    <div class="tr-periods" role="group" aria-label="Over how long">
+      {% for k, n, short, label in periods %}<a data-tr href="{{ u(p=k) }}" title="{{ label }}"{% if per.key == k %} aria-current="true"{% endif %}>{{ short }}</a>{% endfor %}
+      <a data-tr href="{{ u(p='custom', cn=st.cn or 6, cu=st.cu or 'weeks') }}"{% if per.key == "custom" %} aria-current="true"{% endif %}>Custom</a>
+    </div>
+    {% if per.key == "custom" %}
+    <form class="tr-custom" method="get" action="/movers/tracker" data-tr-form>
+      {{ carry("p") }}<input type="hidden" name="p" value="custom">
+      <label for="tr-cn">Last</label>
+      <input id="tr-cn" type="number" name="cn" inputmode="numeric" min="1" max="250" value="{{ st.cn or 6 }}">
+      <select name="cu" aria-label="Unit">{% for k in units %}<option value="{{ k }}"{% if (st.cu or "weeks") == k %} selected{% endif %}>{{ k|capitalize }}</option>{% endfor %}</select>
+      <button class="btn btn-primary btn-sm">Apply</button>
+    </form>
+    {% endif %}
+  </div>
+
+  <form class="tr-search" role="search" method="get" action="/movers/tracker" data-tr-search>
+    {{ carry("q") }}
+    <label class="sr-only" for="tr-q">Search stocks</label>
+    <input id="tr-q" type="search" name="q" value="{{ st.q }}" placeholder="Search by name or symbol" autocomplete="off" autocapitalize="none" spellcheck="false">
+    <button class="btn btn-ghost nojs-only">Search</button>
+  </form>
+
+  <p class="sr-only" id="tr-live" aria-live="polite"></p>
+  <div id="tr-rest">
+    <div class="tr-tools">
+      <p class="tr-summary" role="status"><b>{{ n_yours + n_rest }}</b> {{ "stock" if n_yours + n_rest == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} over {{ per.label }}{% if n_yours %} &middot; <b>{{ n_yours }}</b> yours{% endif %}</p>
+      <details class="ios-menu" data-menu>
+        <summary aria-label="Sort the lists"><span>Sort</span><b>{{ sorts[st.sort] }}</b></summary>
+        <ul role="menu" aria-label="Sort the lists">
+          {% for k, label in sorts.items() %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if st.sort == k else 'false' }}" data-tr href="{{ u(sort=k) }}">{{ label }}</a></li>{% endfor %}
+        </ul>
+      </details>
+    </div>
+
+    <div class="tr-tags" aria-label="Filter tags">
+      <div class="tr-tagrow" role="group" aria-label="Market">
+        <span class="tr-cap">Market</span>
+        {% for k in ("India", "US") %}{{ chip(k, facets.market[k], k in st.mk, u(toggle_mk=k)) }}{% endfor %}
+      </div>
+      <div class="tr-tagrow" role="group" aria-label="Your lists">
+        <span class="tr-cap">Yours</span>
+        {{ chip("Only my stocks", facets.mine, st.only, u(toggle_only=True)) }}
+      </div>
+      <div class="tr-tagrow" role="group" aria-label="Company size">
+        <span class="tr-cap">Size</span>
+        {% for k in sizes_all %}{{ chip(size_labels[k], facets.size[k], k in st.size, u(toggle_size=k)) }}{% endfor %}
+      </div>
+      <div class="tr-tagrow wrap" role="group" aria-label="Theme">
+        <span class="tr-cap">Theme</span>
+        {% for t in themes[:7] %}{{ chip(t.title, facets.theme[t.slug], t.slug in st.th, u(toggle_th=t.slug)) }}{% endfor %}
+      </div>
+      {% if themes|length > 7 %}<details class="tr-more-themes"><summary>{{ themes|length - 7 }} more themes</summary>
+        <div class="tr-tagrow wrap" role="group" aria-label="More themes">{% for t in themes[7:] %}{{ chip(t.title, facets.theme[t.slug], t.slug in st.th, u(toggle_th=t.slug)) }}{% endfor %}</div></details>{% endif %}
+      {% if picked %}<p class="tr-clear"><a data-tr href="{{ u(clear=True) }}">Clear {{ picked }} {{ "tag" if picked == 1 else "tags" }}</a></p>{% endif %}
+    </div>
+
+    {% if not built and not yours %}
+    <p class="mv-calm"><b>The market list is being built.</b> We rank every stock from a year of saved prices, and that is saved each weekday night, so the full list appears after the next nightly run. Stocks you follow show here as soon as they have prices.</p>
+    {% endif %}
+
+    <section class="tr-sec tr-yours" aria-labelledby="tr-yours-h">
+      <header class="tr-sec-h"><span class="tr-badge"><svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.3 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg>Yours</span>
+        <h2 id="tr-yours-h">From your watchlist and buckets</h2><span class="tr-count">{{ n_yours }}</span></header>
+      {% if yours %}
+      <ul class="tr-list">{% for r in yours %}{{ row(r) }}{% endfor %}</ul>
+      {% elif not n_followed %}
+      <p class="tr-empty">You aren't following any stocks yet. <a href="/watchlist">Choose some</a> and they show up here first.</p>
+      {% else %}
+      <p class="tr-empty">None of your {{ n_followed }} {{ "stock" if n_followed == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} over {{ per.label }}{% if picked or have_q %} with these filters{% endif %}.</p>
+      {% endif %}
+    </section>
+
+    {% if not st.only %}
+    <section class="tr-sec" aria-labelledby="tr-rest-h">
+      <header class="tr-sec-h"><h2 id="tr-rest-h">Rest of the market</h2><span class="tr-count">{{ n_rest }}</span></header>
+      {% if rest %}
+      <ul class="tr-list">{% for r in rest %}{{ row(r) }}{% endfor %}</ul>
+      {% if rest_more %}<p class="tr-more"><a class="btn btn-ghost" data-tr href="{{ u(more=True) }}">Show {{ [rest_more, 20]|min }} more <span>({{ rest_more }} left)</span></a></p>{% endif %}
+      {% elif built %}
+      <p class="tr-empty">No stocks match{% if picked or have_q %}. Try removing a tag{% if picked %} (<a data-tr href="{{ u(clear=True) }}">clear all</a>){% endif %}{% endif %}.</p>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    {% if ai_on %}<p class="mv-lead mv-left" data-why-left>News lookups (the &#10022; Why? buttons): <b>{{ why_left }} of {{ why_total }}</b> left today. Answers we already have are free and don't count.</p>{% endif %}
+    <p class="fine">Moves are measured on closing prices{% if as_of %} up to {{ as_of }}{% endif %}. Thinly traded and very low-priced stocks are left out of the market list; your own stocks always show. Your own stocks use our latest prices, so a percentage can differ slightly from the market list. A stock whose price jumped more than a third in one day (usually a split or demerger) is left out of the market list and marked "May include a split" in yours. Small companies can swing a lot and may be hard to sell; stocks with no size on file yet are listed as "Size unknown". Tags in one group add together; tags in different groups narrow each other, and every number is what you would get. This is information only, not advice to buy or sell.</p>
+    <p class="fine tight"><a href="/movers/streaks">Looking for steady climbers and long fallers? See streaks</a></p>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('movers.js') }}" defer></script><script src="{{ static('tracker.js') }}" defer></script>{% endblock %}

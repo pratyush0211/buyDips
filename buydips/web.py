@@ -9,14 +9,14 @@ import secrets
 import threading
 import time
 import zlib
-from urllib.parse import quote
+from urllib.parse import urlencode, quote
 from typing import List, Optional
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1140,7 +1140,7 @@ def create_app() -> Flask:
         if not uid:
             return redirect(url_for("index"))
         if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
-            return redirect(url_for("movers_tracker", scope="mine", **request.args.to_dict()))
+            return redirect(url_for("movers_streaks", scope="mine", **request.args.to_dict()))
         user, (followed, perf, scan_rows, my_buckets) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest("weeks", uid), lambda: db.list_buckets(uid))
         if not user:
@@ -1175,6 +1175,102 @@ def create_app() -> Flask:
 
     @app.route("/movers/tracker")
     def movers_tracker():
+        """The Early tracker: every stock ranked by its move over a chosen period (1 week to 6 months, or your own), Rising or Falling, with tags to
+        filter by your lists, company size, market and theme. Each tag shows how many stocks it would give. Your own stocks come first, highlighted."""
+        uid = session.get("uid")
+        if not uid:
+            return redirect(url_for("index"))
+        a = request.args
+        direction = "down" if a.get("dir") == "down" else "up"
+        per = tracker.parse_period(a)
+        sizes = [x for x in a.getlist("size") if x in tracker.SIZES]
+        markets = [x for x in a.getlist("mk") if x in tracker.MARKETS]
+        themed = [x for x in a.getlist("th") if x in themes.BY_SLUG]
+        sort = a.get("sort") if a.get("sort") in tracker.SORTS else "move"
+        q = (a.get("q") or "").strip()[:40]
+        only = a.get("only") == "1"
+        try:
+            lim = max(tracker.PAGE, min(int(a.get("lim", tracker.PAGE)), 200))
+        except ValueError:
+            lim = tracker.PAGE
+        user, (watch, buck, perf, cap_by, brief_rows, why_used) = _load(
+            lambda: set(db.get_subscriptions(uid)), lambda: db.bucket_symbols(uid), lambda: db.perf_for_followed(uid), db.all_caps,
+            lambda: db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=max(7, config.MOVERS_ANSWER_DAYS))).isoformat()),
+            lambda: db.reads_used_today(uid, "why"))
+        if not user:
+            return redirect(url_for("index"))
+        cache = tracker.load()
+        own = {s: charts.closes(p["series"]) for s, p in perf.items() if p.get("series")}
+        res = tracker.build(cache, direction=direction, n=per["n"], sizes=set(sizes), markets=set(markets), themed=set(themed), q=q, sort=sort,
+                            watch=watch, buckets=buck, own_closes=own, cap_by=cap_by, only_mine=only)
+        saved = {}
+        for b in brief_rows:
+            if b["day"] >= movers.since(datetime.now(timezone.utc).date().isoformat()):
+                saved[b["symbol"]] = b
+
+        def view(r):
+            b = saved.get(r["symbol"])
+            sp = tracker._spark(r["closes"], per["n"])
+            return {**{k: v for k, v in r.items() if k != "closes"}, "tone": "up" if r["ret"] >= 0 else "down", "pct": f"{r['ret']:+.1f}%",
+                    "chart": charts.geometry(sp, 92, 30, 3), "state": "none" if not b else "ready" if b["worthy"] else "nothing",
+                    "brief": b if b and b["worthy"] else None}
+        yours = [view(r) for r in res["yours"][:50]]
+        rest_all = res["rest"]
+        rest = [view(r) for r in rest_all[:lim]]
+
+        state = {"dir": direction, "p": per["key"], "cn": per["custom"][0] if per["custom"] else None, "cu": per["custom"][1] if per["custom"] else None,
+                 "size": sizes, "mk": markets, "th": themed, "q": q, "sort": sort, "only": only, "lim": lim}
+
+        def u(**ch) -> str:
+            """The page's address with a change applied: a new direction, period or sort, one tag switched on or off, or more rows."""
+            s = {k: (list(v) if isinstance(v, list) else v) for k, v in state.items()}
+            for k, v in ch.items():
+                if k.startswith("toggle_"):
+                    group = {"size": "size", "mk": "mk", "th": "th"}.get(k[7:])
+                    if group:
+                        s[group] = [x for x in s[group] if x != v] if v in s[group] else s[group] + [v]
+                    elif k == "toggle_only":
+                        s["only"] = not s["only"]
+                elif k == "clear":
+                    s["size"], s["mk"], s["th"], s["only"] = [], [], [], False
+                elif k == "more":
+                    s["lim"] = s["lim"] + tracker.PAGE
+                else:
+                    s[k] = v
+            if "lim" not in ch and "more" not in ch:
+                s["lim"] = tracker.PAGE
+            pairs = []
+            if s["dir"] != "up":
+                pairs.append(("dir", s["dir"]))
+            if s["p"] != "1w":
+                pairs.append(("p", s["p"]))
+                if s["p"] == "custom" and s["cn"]:
+                    pairs += [("cn", s["cn"]), ("cu", s["cu"])]
+            pairs += [("size", x) for x in s["size"]] + [("mk", x) for x in s["mk"]] + [("th", x) for x in s["th"]]
+            if s["only"]:
+                pairs.append(("only", "1"))
+            if s["q"]:
+                pairs.append(("q", s["q"]))
+            if s["sort"] != "move":
+                pairs.append(("sort", s["sort"]))
+            if s["lim"] != tracker.PAGE:
+                pairs.append(("lim", s["lim"]))
+            return "/movers/tracker" + ("?" + urlencode(pairs) if pairs else "")
+
+        picked = len(sizes) + len(markets) + len(themed) + (1 if only else 0)
+        newest = max((r["as_of"] for r in cache.values()), default=None)
+        page = render_template("tracker.html", user=user, tab="movers", st=state, u=u, per=per, periods=tracker.PERIODS, sorts=tracker.SORTS, units=tracker.UNITS,
+                               themes=sorted(themes.THEMES, key=lambda t: (t["slug"] not in themed, -res["facets"]["theme"][t["slug"]])), facets=res["facets"], sizes_all=tracker.SIZES, yours=yours, rest=rest, rest_more=max(0, len(rest_all) - len(rest)),
+                               n_yours=len(res["yours"]), n_rest=len(rest_all), picked=picked, built=bool(cache),
+                               as_of=datetime.fromisoformat(newest).strftime("%d %b") if newest else None,
+                               ai_on=bool(config.ANTHROPIC_API_KEY), why_left=max(0, config.WHY_PER_USER_DAILY - why_used), why_total=config.WHY_PER_USER_DAILY,
+                               n_followed=len(watch | buck), sizes_known=len(cap_by), size_labels=tracker.SIZE_LABEL, have_q=bool(q))
+        resp = app.make_response(page)
+        resp.headers["Cache-Control"] = "private, no-store"                                  # per person and always current: never reused by the browser
+        return resp
+
+    @app.route("/movers/streaks")
+    def movers_streaks():
         """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from
         current prices every time the page opens and come first; the rest of the market comes from the daily update."""
         uid = session.get("uid")
@@ -1271,7 +1367,14 @@ def create_app() -> Flask:
         sym = request.form.get("sym", "")
         span = "months" if request.form.get("span") == "months" else "weeks"
         day = db.latest_movers_day() or datetime.now(timezone.utc).date().isoformat()
-        m = db.mover_for(sym, day, span) if sym in catalog.BY_SYMBOL else None
+        m = None
+        if sym in catalog.BY_SYMBOL and request.form.get("n", "").isdigit():                 # asked from the Early tracker: any stock, any period
+            n = max(2, min(int(request.form["n"]), tracker.MAX_DAYS))
+            own = db.perf_for([sym]).get(sym)
+            closes = charts.closes(own["series"]) if own and own.get("series") else (tracker.load().get(sym) or {}).get("closes")
+            m = tracker.synth_mover(sym, n, closes) if closes else None
+        if not m and sym in catalog.BY_SYMBOL:
+            m = db.mover_for(sym, day, span)
         if not m and sym in db.followed_symbols(user["id"]):                                # one of their own stocks, flagged just now
             live, _ = movers.live_results(db.perf_for([sym]), [sym])
             m = next((r for r in live if r["span"] == span), None)
