@@ -3,7 +3,25 @@
 (function () {
   var root = document.querySelector("[data-tracker]");
   if (!root) return;
+  document.documentElement.classList.add("js");                              // hides the no-JavaScript Search button, shows the "?" help button
   var top = document.getElementById("tr-top"), rest = document.getElementById("tr-rest");
+
+  // The first-visit guide: open until closed once (remembered on this device); the "?" beside the title brings it back.
+  var intro = document.getElementById("tr-intro"), KEY = "buydips.trackerGuide";
+  var seen = function () { try { return localStorage.getItem(KEY) === "1"; } catch (e) { return false; } };
+  if (intro) {
+    if (seen()) intro.hidden = true;
+    root.addEventListener("click", function (e) {
+      if (e.target.closest("[data-intro-close]")) {
+        intro.hidden = true;
+        try { localStorage.setItem(KEY, "1"); } catch (err) {}
+        var h = root.querySelector("[data-intro-open]"); if (h) h.focus();
+      } else if (e.target.closest("[data-intro-open]")) {
+        intro.hidden = false; intro.scrollIntoView({ block: "start", behavior: "smooth" });
+        var x = intro.querySelector(".tr-intro-x"); if (x) x.focus({ preventScroll: true });
+      }
+    });
+  }
   var token = 0;
 
   function mark(a) {                                                         // answer the tap at once; the lists follow when they arrive

@@ -40,8 +40,38 @@
   <a class="backlink" href="/movers">Movers</a>
   <header class="large-head tight">
     <h1>Early tracker</h1>
-    <p>Every stock, ranked by how far it has moved. Pick a period, then narrow it with tags.</p>
+    <p>Every stock, ranked by how far it has moved. Pick a period, then narrow it with tags.
+      <button type="button" class="tr-help" data-intro-open aria-controls="tr-intro" aria-label="How to read this page">?</button></p>
   </header>
+  <section class="tr-intro" id="tr-intro" aria-labelledby="tr-intro-h">
+    <button type="button" class="tr-intro-x" data-intro-close aria-label="Close this guide">&times;</button>
+    <p class="tr-intro-k">New here?</p>
+    <h2 id="tr-intro-h">How to read this page</h2>
+    <p class="tr-intro-p">A stock is a small piece of a company, and its price moves every day. This page lists the ones that moved the most lately, so you don't have to hunt for them.</p>
+    <div class="tr-intro-grid">
+      <div class="tr-mock" aria-hidden="true">
+        <div class="tm-seg"><span class="on"><i class="dot dot-up"></i>Rising</span><span><i class="dot dot-down"></i>Falling</span><em class="n n1">1</em></div>
+        <div class="tm-yours"><em class="n n2">2</em>
+          <div class="tm-tag"><svg viewBox="0 0 24 24" width="11" height="11" fill="currentColor"><path d="M12 2l2.9 6.3 6.9.8-5.1 4.7 1.4 6.8L12 17.3 5.9 20.6l1.4-6.8L2.2 9.1l6.9-.8z"/></svg>Yours</div>
+          <div class="tm-row"><span class="tm-av">IN</span><span class="tm-id"><b>Infosys</b><small>INFY &middot; <u>Watchlist</u></small></span>
+            <span class="tm-fig"><b>+6.6%</b><svg viewBox="0 0 92 28" preserveAspectRatio="none"><path d="M2 22 L14 18 L24 21 L36 13 L48 16 L60 9 L72 12 L90 4" fill="none"/><circle cx="90" cy="4" r="3"/></svg><em class="n n3">3</em></span></div>
+          {% if ai_on %}<div class="tm-why">&#10022; Why?<em class="n n4">4</em></div>{% endif %}
+        </div>
+        <div class="tm-rest"><em class="n n5">{{ 5 if ai_on else 4 }}</em><small>Rest of the market</small>
+          <div class="tm-row"><span class="tm-av">TE</span><span class="tm-id"><b>Tesla</b><small>TSLA &middot; US</small></span><span class="tm-fig"><b>+8.7%</b></span></div></div>
+      </div>
+      <ol class="tr-intro-list">
+        <li><em class="n">1</em><span><b>Rising or Falling.</b> Green means the price went up, red means it went down. Pick how far back to look.</span></li>
+        <li><em class="n">2</em><span><b>Yours come first.</b> Stocks in your Watchlist or a Bucket sit at the top.</span></li>
+        <li><em class="n">3</em><span><b>The big number</b> is how much the price changed, with a little chart of the path.</span></li>
+        {% if ai_on %}<li><em class="n">4</em><span><b>Why?</b> looks for the news behind the move.</span></li>{% endif %}
+        <li><em class="n">{{ 5 if ai_on else 4 }}</em><span><b>The rest of the market</b> follows, so you can find stocks you hadn't thought of.</span></li>
+      </ol>
+    </div>
+    <p class="tr-intro-fine">Information only. It is not advice to buy or sell.</p>
+    <button type="button" class="btn btn-primary tr-intro-got" data-intro-close>Got it</button>
+  </section>
+
   <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
 
   <div id="tr-top" class="tr-top">

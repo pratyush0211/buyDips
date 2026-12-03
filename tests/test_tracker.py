@@ -287,3 +287,17 @@ def test_page_is_private_and_extra_tags_and_notes_are_there(client, market):
     html = r.get_data(as_text=True)
     assert r.headers["Cache-Control"] == "private, no-store" and 'id="tr-live"' in html and 'aria-live="polite"' in html
     assert "more themes" in html and "<span class=\"tr-cap\">Yours</span>" in html and "latest prices" in html
+
+
+def test_first_visit_guide_matches_the_buttons_on_the_page(client, market, monkeypatch):
+    sign_in(client)
+    off = tracker_page(client)
+    guide = off.split('id="tr-intro"')[1].split("</section>")[0]
+    assert "How to read this page" in guide and "data-intro-close" in guide and "advice to buy or sell" in guide
+    assert "tm-why" not in guide and "Why?</b>" not in guide and 'n n5">4<' in guide.replace(" ", "").replace('n5">4<', 'n5">4<') or 'class="n n5">4</em>' in guide
+    assert 'data-intro-open' in off and "share" not in guide.lower()
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "test-key-not-real")
+    on = tracker_page(client).split('id="tr-intro"')[1].split("</section>")[0]
+    assert "tm-why" in on and "<b>Why?</b>" in on and 'class="n n5">5</em>' in on
+    js = (__import__("pathlib").Path(__file__).parent.parent / "buydips/static/tracker.js").read_text()
+    assert "buydips.trackerGuide" in js and "localStorage" in js
