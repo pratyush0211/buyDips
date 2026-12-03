@@ -1,5 +1,6 @@
 """The weekly scan (early movers and early dips over 1, 2 and 3 weeks), the free news check, AI only where it earns its place,
 the Movers dashboard as the landing page, and the weekly and dip-alert emails."""
+from pathlib import Path
 import json
 import re
 from html import unescape
@@ -1363,10 +1364,10 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     assert client.get("/movers").status_code == 302                                              # signed out: sent to the front page
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
-    for title in ("Move tracker", "Your watchlist", "Your buckets", "Technical patterns"):
+    for title in ("Early tracker", "Your watchlist", "Your buckets", "Technical patterns"):
         assert title in html
     assert html.count('class="hub-card') == 4 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
-    assert 'href="/movers/tracker#others"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
+    assert 'href="/movers/tracker?scope=market"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 
 
@@ -1382,7 +1383,7 @@ def test_the_cards_show_live_headlines_from_stored_results(client):
     assert re.search(r'hub-big">3</span>\s*<span class="hub-line">stocks moved a lot this week', html)       # three market movers
     assert "1 rising" in html and "2 falling" in html
     assert "1</span>\n      <span class=\"hub-line\">bucket, 2 stocks" in html or "bucket, 2 stocks" in html
-    assert 'href="/movers/tracker#mine"' in html and "of 3</small>" in html                                    # two watched plus one more from the bucket
+    assert 'href="/movers/tracker?scope=mine"' in html and "of 3</small>" in html                                    # two watched plus one more from the bucket
     assert "of your stocks have something new on their chart" in html
 
 
@@ -1391,7 +1392,7 @@ def test_welcome_and_email_notes_are_forwarded_from_the_hub_to_the_tracker(clien
     uid = db.get_or_create_user("a@x.com")["id"]
     db.set_subscriptions(uid, {"TCS.NS": 3.0})
     r = client.get("/movers?welcome=1")
-    assert r.status_code == 302 and r.headers["Location"].endswith("/movers/tracker?welcome=1")
+    assert r.status_code == 302 and "/movers/tracker" in r.headers["Location"] and "scope=mine" in r.headers["Location"] and "welcome=1" in r.headers["Location"]
     assert "You're all set" in client.get("/movers?welcome=1", follow_redirects=True).get_data(as_text=True)
 
 
@@ -1404,7 +1405,7 @@ def test_the_tracker_no_longer_carries_the_chart_read_and_the_patterns_page_expl
     _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])
     assert 'id="cr-h"' in client.get("/movers/patterns").get_data(as_text=True)
     tracker = client.get("/movers/tracker").get_data(as_text=True)
-    assert 'id="cr-h"' not in tracker and 'href="/movers"' in tracker and "Move tracker" in tracker
+    assert 'id="cr-h"' not in tracker and 'href="/movers"' in tracker and "Early tracker" in tracker
     assert client.application.test_client().get("/movers/patterns").status_code == 302
 
 
@@ -1414,3 +1415,36 @@ def test_each_card_has_decorative_artwork_that_is_hidden_from_screen_readers_and
     hub = html.split('<ul class="hub">')[1].split("</ul>")[0]
     assert hub.count('class="hub-art"') == 4 and hub.count('aria-hidden="true" focusable="false"') == 4
     assert "http" not in hub.replace("http://www.w3.org", "") and "<img" not in hub and "url(" not in hub        # inline drawings: no requests
+
+
+def test_the_cards_open_their_own_pages_not_a_scroll_position(client):
+    sign_in(client)
+    html = client.get("/movers").get_data(as_text=True)
+    hub = html.split('<ul class="hub">')[1].split("</ul>")[0]
+    assert "#" not in "".join(re.findall(r'<a class="hub-card[^>]*href="([^"]+)"', hub))                 # no anchors: nothing scrolls
+    assert re.search(r"\.hub-card:hover[^{]*\{ color: #fff", (Path(__file__).parent.parent / "buydips/static/style.css").read_text())   # taps do not turn the text green
+
+
+def test_the_scoped_pages_show_only_the_market_or_only_your_stocks(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    scan_saved()
+    market = client.get("/movers/tracker?scope=market").get_data(as_text=True)
+    assert "<h1>Early tracker</h1>" in market and 'id="others"' in market and 'id="mine"' not in market and "How your stocks did this week" not in market
+    mine = client.get("/movers/tracker?scope=mine").get_data(as_text=True)
+    assert "<h1>Your watchlist</h1>" in mine and 'id="mine"' in mine and 'id="others"' not in mine and "How your stocks did this week" in mine
+    both = client.get("/movers/tracker").get_data(as_text=True)
+    assert 'id="mine"' in both and 'id="others"' in both
+    assert "scope=market" in market.split('class="mv-bar"')[1].split("</nav>")[0]                       # the switches keep the page you are on
+    assert "scope=mine" in mine.split('class="mv-bar"')[1].split("</nav>")[0]
+
+
+def test_pages_slide_like_ios_into_and_out_of_a_page_but_tabs_do_not(client):
+    root = Path(__file__).parent.parent / "buydips"
+    css, js = (root / "static/style.css").read_text(), (root / "static/nav.js").read_text()
+    for name in ("ios-push-in", "ios-push-out", "ios-pop-in", "ios-pop-out"):
+        assert f"@keyframes {name}" in css
+    assert "@view-transition { navigation: auto; }" in css and "prefers-reduced-motion: no-preference" in css and "active-view-transition-type(push)" in css
+    assert '"pageswap"' in js and '"pagereveal"' in js and "skipTransition" in js
+    assert 'src="/static/nav.js' in client.get("/").get_data(as_text=True)

@@ -871,24 +871,43 @@ html, body { overflow-x: clip; }
 
 /* Movers hub: four wallet-style cards */
 .hub { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 14px; }
-.hub-card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; min-height: 190px; aspect-ratio: 1.7 / 1; padding: 18px 20px; border-radius: 22px; color: #fff; text-decoration: none; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -40px 60px rgba(0,0,0,.14), 0 12px 30px rgba(17,32,30,.2); -webkit-tap-highlight-color: transparent; transition: transform .15s ease; }
+.hub-card { position: relative; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; min-height: 250px; padding: 62px 22px 20px; border-radius: 22px; color: #fff; text-decoration: none; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255,255,255,.28), inset 0 -40px 60px rgba(0,0,0,.14), 0 12px 30px rgba(17,32,30,.2); -webkit-tap-highlight-color: transparent; transition: transform .15s ease; }
+.hub-card, .hub-card:hover, .hub-card:focus, .hub-card:active, .hub-card:visited { color: #fff; }   /* the site-wide link colours stick after a tap on a phone */
 .hub-card:active { transform: scale(.985); }
 .hub-card::before, .hub-card::after { content: ""; position: absolute; border-radius: 50%; background: rgba(255,255,255,.10); pointer-events: none; }
 .hub-card::before { width: 220px; height: 220px; right: -70px; top: -90px; }
-.hub-tracker { background: linear-gradient(135deg, #0f766e, #134e4a); }
-.hub-watch { background: linear-gradient(135deg, #4f46e5, #312e81); }
-.hub-buckets { background: linear-gradient(135deg, #b45309, #78350f); }
-.hub-tech { background: linear-gradient(135deg, #7e22ce, #4c1d95); }
-.hub-title { position: absolute; left: 20px; top: 18px; font-size: 15px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .95; }
+.hub-tracker { background: linear-gradient(135deg, #3b8a82, #24605b); }
+.hub-watch { background: linear-gradient(135deg, #6360b4, #403e7c); }
+.hub-buckets { background: linear-gradient(135deg, #ad6f3a, #7c4a25); }
+.hub-tech { background: linear-gradient(135deg, #8a5cb4, #5b3b84); }
+.hub-title { position: absolute; left: 22px; top: 20px; font-size: 15px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; opacity: .95; }
 .hub-big { font-size: 46px; line-height: 1; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
 .hub-big small { font-size: 18px; font-weight: 600; opacity: .85; letter-spacing: 0; }
 .hub-soft { opacity: .8; }
-.hub-line { font-size: 16px; font-weight: 600; line-height: 1.25; max-width: 24ch; }
+.hub-line { font-size: 17px; font-weight: 600; line-height: 1.25; max-width: 28ch; margin-top: 4px; }
 .hub-sub { font-size: 14px; opacity: .92; line-height: 1.3; }
-.hub-go { margin-top: 8px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
+.hub-go { margin-top: 14px; font-size: 15px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px; }
 .hub-go i { font-style: normal; font-size: 22px; line-height: 1; }
 @media (min-width: 760px) { .hub { grid-template-columns: 1fr 1fr; } }
 @media (prefers-reduced-motion: reduce) { .hub-card { transition: none; } }
 .hub-art { position: absolute; right: 0; top: 14px; width: 62%; height: calc(100% - 28px); opacity: .3; pointer-events: none; -webkit-mask-image: linear-gradient(to left, #000 30%, transparent 96%); mask-image: linear-gradient(to left, #000 30%, transparent 96%); }
 .hub-card > span:not(.hub-title) { position: relative; }     /* above the artwork */
 .hub-card > .hub-title { z-index: 1; }
+
+/* Page changes slide like iOS: into a page, the new one pushes in from the right while the old one moves a little left; back is the reverse.
+   Only between a page and the one directly inside it (nav.js decides); switching tabs stays instant. Browsers without support just navigate. */
+@media (prefers-reduced-motion: no-preference) {
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .42s; animation-timing-function: cubic-bezier(.32, .72, 0, 1); animation-fill-mode: both; mix-blend-mode: normal; }
+  html:active-view-transition-type(push)::view-transition-old(root) { animation-name: ios-push-out; }
+  html:active-view-transition-type(push)::view-transition-new(root) { animation-name: ios-push-in; }
+  html:active-view-transition-type(pop)::view-transition-old(root) { animation-name: ios-pop-out; z-index: 2; }
+  html:active-view-transition-type(pop)::view-transition-new(root) { animation-name: ios-pop-in; }
+  @keyframes ios-push-in { from { transform: translateX(100%); } to { transform: none; } }
+  @keyframes ios-push-out { from { transform: none; filter: none; } to { transform: translateX(-28%); filter: brightness(.88); } }
+  @keyframes ios-pop-in { from { transform: translateX(-28%); filter: brightness(.88); } to { transform: none; filter: none; } }
+  @keyframes ios-pop-out { from { transform: none; } to { transform: translateX(100%); } }
+  .tabbar { view-transition-name: tabbar; }                                     /* the tab bar stays put while pages slide */
+  ::view-transition-group(tabbar) { animation: none; }
+}
+.hub + .fine { margin-top: 18px; }

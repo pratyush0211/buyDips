@@ -1140,7 +1140,7 @@ def create_app() -> Flask:
         if not uid:
             return redirect(url_for("index"))
         if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
-            return redirect(url_for("movers_tracker", **request.args.to_dict()))
+            return redirect(url_for("movers_tracker", scope="mine", **request.args.to_dict()))
         user, (followed, perf, scan_rows, my_buckets) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest("weeks", uid), lambda: db.list_buckets(uid))
         if not user:
@@ -1183,6 +1183,7 @@ def create_app() -> Flask:
         kind = "down" if request.args.get("dir") == "down" else "up"
         span = "months" if request.args.get("span") == "months" else "weeks"
         sort = request.args.get("sort") if request.args.get("sort") in movers.SORTS else "best"
+        scope = request.args.get("scope") if request.args.get("scope") in ("market", "mine") else "all"   # the whole market, only your stocks, or both on one page
         # Everything the page needs from the database, fetched at the same time (one round trip's wait, not six).
         user, (followed, perf, scan_rows, brief_rows, cap_by, facts, why_used) = _load(
             lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest(span, uid),
@@ -1227,7 +1228,7 @@ def create_app() -> Flask:
                  "list_path": f"/l/{scan_day}" if scan_day else None,
                  "list_url": f"{config.BASE_URL}/l/{scan_day}", "list_title": "The market's biggest risers and fallers on buyDips",
                  "mine_as_of": datetime.fromisoformat(mine_as_of).strftime("%a %d %b") if mine_as_of else None}
-        return render_template("movers.html", user=user, tab="movers", kind=kind, span=span, sort=sort, size=size, sized=sized, m=model, welcome=bool(request.args.get("welcome")),
+        return render_template("movers.html", user=user, tab="movers", scope=scope, kind=kind, span=span, sort=sort, size=size, sized=sized, m=model, welcome=bool(request.args.get("welcome")),
                                emailed=bool(request.args.get("emailed")),
                                ai_on=bool(config.ANTHROPIC_API_KEY), have_scan=bool(scan_day))
 

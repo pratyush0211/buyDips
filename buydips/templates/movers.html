@@ -1,18 +1,19 @@
 {% extends "base.html" %}
 {% from "_mover_card.html" import mover_card, share_icon %}
-{% block title %}Move tracker · buyDips{% endblock %}
+{% block title %}{{ "Your watchlist" if scope == "mine" else "Early tracker" }} · buyDips{% endblock %}
 {% block body %}
 {% set unit = "months" if span == "months" else "weeks" %}
 {% macro group_title(t, k, u) -%}
 {%- if t == 1 %}{{ "Jumped" if k == "up" else "Dropped sharply" }} this {{ u }}
 {%- else %}{{ "Went up" if k == "up" else "Went down" }} {{ t }} {{ u }}s in a row{% endif -%}
 {%- endmacro %}
-{% macro url(d, s) %}/movers/tracker?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% if sized and size != "bigger" %}&amp;size={{ size }}{% endif %}{% endmacro %}
+{% macro sc() %}{% if scope != "all" %}&amp;scope={{ scope }}{% endif %}{% endmacro %}
+{% macro url(d, s) %}/movers/tracker?dir={{ d }}&amp;span={{ s }}{% if sort != "best" %}&amp;sort={{ sort }}{% endif %}{% if sized and size != "bigger" %}&amp;size={{ size }}{% endif %}{{ sc() }}{% endmacro %}
 <div class="container app-page mv">
   <a class="backlink" href="/movers">Movers</a>
   <header class="large-head tight">
-    <h1>Move tracker</h1>
-    <p>Which stocks have gone up or down the most lately, and the news behind it.</p>
+    <h1>{{ "Your watchlist" if scope == "mine" else "Early tracker" }}</h1>
+    <p>{% if scope == "mine" %}Which of your stocks have gone up or down the most lately, and the news behind it.{% elif scope == "market" %}Which stocks across the market have gone up or down the most lately, and the news behind it.{% else %}Which stocks have gone up or down the most lately, and the news behind it.{% endif %}</p>
   </header>
   <details class="mv-help"{% if welcome or not m.followed %} open{% endif %}>
     <summary>New here? What this page shows</summary>
@@ -41,6 +42,7 @@
     <button class="btn btn-primary btn-sm">Yes, email me</button>
   </form>
   {% endif %}
+  {% if scope != "market" %}
   {% if m.refreshing %}<p class="mv-calm" data-refreshing role="status">Updating your prices. This page will refresh by itself in a few seconds.</p>{% endif %}
   {% if m.loading %}<p class="mv-calm">We're still fetching prices for {{ m.loading }} of your stocks. Refresh in a minute.</p>{% endif %}
   <section class="mv-hero" aria-label="Your stocks this week">
@@ -84,6 +86,7 @@
   {% elif m.followed %}
   <p class="mv-calm">No important news on your stocks in the last 7 days.</p>
   {% endif %}
+  {% endif %}
 
 
   <nav class="mv-bar" aria-label="Choose what to see">
@@ -102,24 +105,25 @@
     Rarely traded stocks are left out.
   </p>
 
-  {% if m.built and m.list_path %}<p class="mv-sharelist"><button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ m.list_url }}" data-title="{{ m.list_title }}" data-image="{{ m.list_path }}/story.png">Share the market's biggest risers and fallers</button></p>{% endif %}
+  {% if m.built and m.list_path and scope != "mine" %}<p class="mv-sharelist"><button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ m.list_url }}" data-title="{{ m.list_title }}" data-image="{{ m.list_path }}/story.png">Share the market's biggest risers and fallers</button></p>{% endif %}
   <div class="mv-controls">
   {% if sized %}
   {% set size_labels = (("bigger", "Mega, large & mid"), ("mega", "Mega"), ("large", "Large"), ("mid", "Mid"), ("small", "Small"), ("all", "All")) %}
   <details class="ios-menu" data-menu>
     <summary aria-label="Company size"><span>Company size</span><b>{% for key, label in size_labels %}{% if key == size %}{{ label }}{% endif %}{% endfor %}</b></summary>
     <ul role="menu" aria-label="Company size">
-    {% for key, label in size_labels %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if size == key else 'false' }}" href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{% if sort != 'best' %}&amp;sort={{ sort }}{% endif %}{% if key != 'bigger' %}&amp;size={{ key }}{% endif %}">{{ label }}</a></li>{% endfor %}
+    {% for key, label in size_labels %}<li role="none"><a role="menuitemradio" aria-checked="{{ 'true' if size == key else 'false' }}" href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{{ sc() }}{% if sort != 'best' %}&amp;sort={{ sort }}{% endif %}{% if key != 'bigger' %}&amp;size={{ key }}{% endif %}">{{ label }}</a></li>{% endfor %}
     </ul>
   </details>
   {% endif %}
   <div class="seg" role="group" aria-label="Order the lists">
-    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    {% for key, label in (("best", "Best first"), ("move", "Biggest move"), ("az", "A to Z")) %}<a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{{ sc() }}{% if key != 'best' %}&amp;sort={{ key }}{% endif %}{% if sized and size != 'bigger' %}&amp;size={{ size }}{% endif %}"{% if sort == key %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
   </div>
   </div>
   {% if ai_on %}<p class="mv-lead mv-left" data-why-left>News lookups (the &#10022; Why? buttons): <b>{{ m.why_left }} of {{ m.why_total }}</b> left today. Answers we already have are free and don't count.</p>{% endif %}
   {% if sized %}<p class="mv-lead">{% if size == "small" or size == "all" %}<b>Small companies</b> (worth under $2 billion) can swing a lot and may be hard to sell. Look with care.{% else %}Mega is over $200 billion, large $10 to $200 billion, mid $2 to $10 billion. Small companies are left out unless you choose them.{% endif %}</p>{% endif %}
 
+  {% if scope != "market" %}
   <h2 class="mv-h" id="mine">Stocks you follow <span>{{ m.n_mine }} {{ "stock" if m.n_mine == 1 else "stocks" }}</span></h2>
   {% if not m.followed %}
     <p class="mv-calm">Nothing yet, because you aren't following any stocks. <a href="/watchlist">Choose some</a>.</p>
@@ -134,16 +138,21 @@
     {% endif %}{% endfor %}
   {% endif %}
 
+  {% endif %}
+
+  {% if scope != "mine" %}
   <h2 class="mv-h" id="others">Other stocks in the market <span>{{ m.n_others }} {{ "stock" if m.n_others == 1 else "stocks" }}</span></h2>
   <p class="mv-lead">Not on your lists. Shown so you can find new ideas.</p>
   {% if not m.built %}<p class="mv-calm">The list for the whole market hasn't been built yet. It is built every weekday night, so check back soon. Your own stocks above are already up to date.</p>
-  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time{% if sized and size != "all" %} among these company sizes. <a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}&amp;size=all">See all sizes</a>{% else %}.{% endif %}</p>{% endif %}
+  {% elif not m.n_others %}<p class="mv-calm">Nothing else {{ "rose" if kind == "up" else "fell" }} enough this time{% if sized and size != "all" %} among these company sizes. <a href="/movers/tracker?dir={{ kind }}&amp;span={{ span }}{{ sc() }}&amp;size=all">See all sizes</a>{% else %}.{% endif %}</p>{% endif %}
   {% for t in (3, 2, 1) %}{% set shown, more, total = m.others[t] %}{% if total %}
   <h3 class="mv-group">{{ group_title(t, kind, unit[:-1]) }} <span>{{ total }}</span></h3>
   <ul class="mv-list">{% for r in shown %}{{ mover_card(r, ai_on) }}{% endfor %}</ul>
   {% if more %}<details class="mv-more"><summary>Show {{ more|length }} more</summary>
     <ul class="mv-list">{% for r in more %}{{ mover_card(r, ai_on) }}{% endfor %}</ul></details>{% endif %}
   {% endif %}{% endfor %}
+
+  {% endif %}
 
   <p class="mv-foot-note">{% if m.updated %}The list of everything else was updated {{ m.updated }}. {% endif %}Your own stocks are checked fresh each time you open this page. Everything else updates every weekday night from each stock's closing prices. Press <b>Why?</b> to look for the news behind a move; we only use AI when something important turns up. For information only, not investment advice.</p>
   {% endif %}
