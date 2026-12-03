@@ -1361,9 +1361,15 @@ def test_the_cards_show_live_headlines_from_stored_results(client):
     bid = db.create_bucket(uid, "Dips", limit=10)
     db.add_bucket_items(bid, [("TCS.NS", 100.0), ("WIPRO.NS", 50.0)], limit=25)
     _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])
-    db.save_movers("2026-11-28", [result("RELIANCE.NS", "up", 2, 6.0), result("ITC.NS", "down", 1, 9.0), result("SBIN.NS", "down", 3, 12.0)])
+    from buydips import screener, tracker
+    today = datetime.now(timezone.utc).date().isoformat()
+    def stored(sym, ret):
+        return {"symbol": sym, "market": "India", "as_of": today, "close": 100.0 + ret, "liq": 1e9,
+                "closes": screener.pack_closes([100.0] * 255 + [100.0 + ret * i / 5 for i in range(1, 6)])}
+    db.save_screen([stored("RELIANCE.NS", 6.0), stored("ITC.NS", -9.0), stored("SBIN.NS", -12.0)])
+    tracker.forget()
     html = client.get("/movers").get_data(as_text=True)
-    assert re.search(r'hub-big">3</span>\s*<span class="hub-line">stocks moved a lot this week', html)       # three market movers
+    assert re.search(r'hub-big">3</span>\s*<span class="hub-line">stocks rose or fell this week', html)       # the same three the tracker list holds
     assert "1 rising" in html and "2 falling" in html
     assert "1</span>\n      <span class=\"hub-line\">bucket, 2 stocks" in html or "bucket, 2 stocks" in html
     assert 'href="/movers/tracker?only=1"' in html and "of 3</small>" in html                                    # two watched plus one more from the bucket

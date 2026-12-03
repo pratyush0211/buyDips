@@ -3,7 +3,7 @@
 {% block title %}Find a stock · buyDips{% endblock %}
 {% block body %}
 <div class="container narrow app-page">
-  {% if user %}<a class="backlink" href="/movers">Movers</a>{% endif %}
+  {% if user %}<a class="backlink" href="/movers">Explore</a>{% endif %}
   <header class="large-head tight"><h1>Find a stock</h1><p>Search any company on the NSE, BSE or the Nasdaq-100, or a gold or silver ETF. Open it to see its chart, moves and news.</p></header>
   {{ gsearch(q=q, autofocus=True, id="gp") }}
   {% if q and q|length >= 2 %}

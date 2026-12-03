@@ -1,11 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Movers · buyDips{% endblock %}
+{% from "_gsearch.html" import gsearch %}
+{% block title %}Explore · buyDips{% endblock %}
 {% block body %}
 <div class="container app-page mv">
   <header class="large-head tight">
-    <h1>Movers</h1>
-    <p>What's moving, in four short views. Tap a card for the detail.</p>
+    <h1>Explore</h1>
+    <p>Find any stock, or see what's moving.</p>
   </header>
+  {{ gsearch(id="ex") }}
   <ul class="hub">
     <li><a class="hub-card hub-tracker" href="/movers/tracker">
       <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -17,10 +19,10 @@
         <path d="M210 80V24"/><rect x="202" y="34" width="16" height="30" rx="3"/></g>
         <path d="M14 160C60 150 80 120 120 110s70-50 128-84" stroke-width="3" stroke-opacity=".9"/><circle cx="248" cy="26" r="6" fill="#fff"/>
         <path d="M14 178h236" stroke-width="1.5" stroke-opacity=".5"/></svg>
-      <span class="hub-title">Early tracker</span>
+      <span class="hub-title">Movers &middot; Early tracker</span>
       {% if c.built %}
       <span class="hub-big">{{ c.market_up + c.market_down }}</span>
-      <span class="hub-line">stocks moved a lot this week</span>
+      <span class="hub-line">stocks rose or fell this week</span>
       <span class="hub-sub">{{ c.market_up }} rising &middot; {{ c.market_down }} falling{% if c.updated %} &middot; updated {{ c.updated }}{% endif %}</span>
       {% else %}
       <span class="hub-big hub-soft">Soon</span>
@@ -37,7 +39,7 @@
       <span class="hub-title">Your watchlist</span>
       {% if c.followed %}
       <span class="hub-big">{{ c.mine_up + c.mine_down }}<small> of {{ c.followed }}</small></span>
-      <span class="hub-line">of your stocks moved a lot this week</span>
+      <span class="hub-line">of your stocks rose or fell this week</span>
       <span class="hub-sub">{{ c.mine_up }} rising &middot; {{ c.mine_down }} falling</span>
       {% else %}
       <span class="hub-big hub-soft">0</span>
@@ -88,3 +90,4 @@
   <p class="fine tight">This is information only. It is not advice to buy or sell.</p>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script>{% endblock %}

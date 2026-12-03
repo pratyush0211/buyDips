@@ -1242,23 +1242,25 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
             return redirect(url_for("movers_streaks", scope="mine", **request.args.to_dict()))
-        user, (followed, perf, scan_rows, my_buckets) = _load(
-            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.movers_latest("weeks", uid), lambda: db.list_buckets(uid))
+        user, (followed, perf, my_buckets) = _load(
+            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.list_buckets(uid))
         if not user:
             return redirect(url_for("index"))
-        live, loading, mine_as_of, covered, refreshing = _fresh_for(followed, perf)
-        rows = [r for r in scan_rows if r["symbol"] not in covered] + live
-        week = [r for r in rows if r["span"] == "weeks"]
-        market = [r for r in week if r["symbol"] not in followed]
-        mine = [r for r in week if r["symbol"] in followed]
+        cache = tracker.load()
+        own = {sym: charts.closes(p["series"]) for sym, p in perf.items() if p.get("series")}
+
+        def week(direction, mine_only):                                    # the same ranking the Early tracker lists, so tile and list always agree
+            return tracker.build(cache, direction=direction, n=5, sizes=set(), markets=set(), themed=set(), q="", sort="move", watch=set(followed),
+                                 buckets=set(), own_closes=own, cap_by={}, only_mine=mine_only)
+        up, down = week("up", False), week("down", False)
         tc = tech.mine_summary(tracker.load(), {sym: charts.closes(p["series"]) for sym, p in perf.items() if p.get("series")}, followed) if followed else {"read": 0, "new": 0}
         stocks_in_buckets = sum(len(v) for v in db.bucket_items_for([b["id"] for b in my_buckets]).values()) if my_buckets else 0
-        scan_day = scan_rows[0]["day"] if scan_rows else None
-        age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(scan_day).date()).days if scan_day else None
-        card = {"market_up": sum(r["kind"] == "up" for r in market), "market_down": sum(r["kind"] == "down" for r in market),
-                "built": len(scan_rows) >= config.MOVERS_MIN_SCAN,
+        newest = max((r["as_of"] for r in cache.values()), default=None)
+        age = (datetime.now(timezone.utc).date() - datetime.fromisoformat(newest).date()).days if newest else None
+        card = {"market_up": len(up["rest"]), "market_down": len(down["rest"]),
+                "built": bool(cache),
                 "updated": None if age is None else "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago",
-                "followed": len(followed), "mine_up": sum(r["kind"] == "up" for r in mine), "mine_down": sum(r["kind"] == "down" for r in mine),
+                "followed": len(followed), "mine_up": len(up["yours"]), "mine_down": len(down["yours"]),
                 "buckets": len(my_buckets), "bucket_stocks": stocks_in_buckets,
                 "reads": tc["read"], "reads_new": tc["new"]}
         return render_template("movers_home.html", user=user, tab="movers", c=card)
