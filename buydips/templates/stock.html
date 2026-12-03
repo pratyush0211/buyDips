@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_mover_ai.html" import ai %}
+{% from "_mover_card.html" import sparkle_icon %}
+{% from "_gsearch.html" import gsearch %}
+{% block title %}{{ item.name }} ({{ item.symbol }}) · buyDips{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ base_url }}/stock/{{ symbol }}">{% endblock %}
+{% block body %}
+<div class="container app-page st">
+  <a class="backlink" href="{{ '/search' if user else '/' }}">{{ "Search" if user else "buyDips" }}</a>
+  {{ gsearch(id="gt") }}
+
+  {% if saved == "watch" %}<p class="st-note" role="status">Added to your watchlist. We'll email you if it falls {{ alert|round(1) }}% in a day.</p>
+  {% elif saved == "unwatch" %}<p class="st-note" role="status">Removed from your watchlist.</p>
+  {% elif saved == "bucket" %}<p class="st-note" role="status">Added to your bucket.</p>{% endif %}
+
+  <header class="st-head">
+    {{ icon(symbol) }}
+    <div class="st-id">
+      <h1>{{ item.name }}</h1>
+      <p>{{ symbol }} &middot; {{ item.group }}{% if item.type == "etf" %} &middot; ETF{% endif %}{% if size %} &middot; {{ size }} company{% endif %}</p>
+    </div>
+    {% if price %}<div class="st-px"><b>{{ price }}</b>{% if day is not none %}<span class="tone-{{ 'up' if day >= 0 else 'down' }}">{{ "%+.2f"|format(day) }}% today</span>{% endif %}<small>Close of {{ as_of }}</small></div>{% endif %}
+  </header>
+
+  <section class="st-act" aria-label="Add this stock">
+    {% if user %}
+      <form method="post" action="/stock/{{ symbol }}/watch" class="st-watch">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        {% if watching %}
+          <input type="hidden" name="on" value="0">
+          <p><b>On your watchlist</b><small>Alert if it falls {{ alert|round(1) }}% in a day. <a href="/watchlist">Change the level</a></small></p>
+          <button class="btn btn-ghost">Remove</button>
+        {% elif offered %}
+          <input type="hidden" name="on" value="1">
+          <p><b>Watch this stock</b><small>We email you if it falls {{ alert_default|round(1) }}% in a day.</small></p>
+          <button class="btn btn-primary">Add to watchlist</button>
+        {% else %}<p><b>Not open to new followers</b><small>This stock can't be added to a watchlist any more.</small></p>{% endif %}
+      </form>
+      {% if my_buckets %}
+      <form method="post" action="/stock/{{ symbol }}/bucket" class="st-bucket">
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="symbol" value="{{ symbol }}"><input type="hidden" name="back" value="/stock/{{ symbol }}">
+        <p><b>Add to a bucket</b><small>A bucket is a basket of stocks you track together.</small></p>
+        <label class="sr-only" for="st-b">Choose a bucket</label>
+        <select id="st-b" name="bucket">
+          {% for b in my_buckets %}<option value="{{ b.id }}"{% if in_buckets.get(b.id) %} disabled{% endif %}>{{ b.name }}{% if in_buckets.get(b.id) %} (already in){% endif %}</option>{% endfor %}
+        </select>
+        <button class="btn btn-primary">Add</button>
+      </form>
+      {% else %}
+      <p class="st-bucket"><span><b>Add to a bucket</b><small>You have no buckets yet.</small></span><a class="btn btn-ghost" href="/buckets">Create a bucket</a></p>
+      {% endif %}
+    {% else %}
+      <form class="st-signup" method="post" action="/login" data-busy="Sending your link&hellip;" data-autoemail>
+        <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+        <p><b>Follow {{ item.name }} for free</b><small>Add it to a watchlist or a bucket, and get an email when it falls. No password.</small></p>
+        <label class="sr-only" for="st-email">Email address</label>
+        <input id="st-email" type="email" name="email" placeholder="you@example.com" required autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false">
+        <button class="btn btn-primary">Get started</button>
+      </form>
+    {% endif %}
+  </section>
+
+  {% if moves %}
+  <section class="st-sec" aria-labelledby="st-mv">
+    <h2 id="st-mv">How it has moved</h2>
+    <ul class="st-moves">{% for m in moves %}<li class="tone-{{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.text }}</b></li>{% endfor %}</ul>
+    {% if from_high is not none %}<p class="st-sub">{% if from_high < 0.5 %}At its 52-week high.{% else %}{{ "%.0f"|format(from_high) }}% below its 52-week high.{% endif %}</p>{% endif %}
+    {% if ai_on %}
+    <div data-row class="st-why">
+      <form id="whyform" hidden><input type="hidden" name="csrf" value="{{ csrf_token() }}"></form>
+      <button type="button" class="mv-why" data-why="{{ symbol }}" data-n="21">{{ sparkle_icon() }} Why did it move?</button>
+      <div class="mv-ai" data-slot></div>
+      <p class="mv-lead mv-left" data-why-left>News lookups: <b>{{ why_left }} of {{ why_total }}</b> left today. Answers we already have are free.</p>
+    </div>
+    {% endif %}
+  </section>
+  {% endif %}
+
+  {% if r %}
+  <section class="st-sec" aria-labelledby="st-tech">
+    <h2 id="st-tech">Its chart in plain words</h2>
+    {% include "_tech_body.html" %}
+  </section>
+  {% elif not moves %}
+  <p class="mv-calm">We don't have enough price history for this one yet to show a chart.</p>
+  {% else %}
+  <p class="mv-calm">This stock is too new for a chart read: it needs about three months of prices.</p>
+  {% endif %}
+
+  <section class="st-sec" aria-labelledby="st-news">
+    <h2 id="st-news">Recent news</h2>
+    {% if news %}
+    <ul class="st-news">{% for n in news %}<li><span>{{ n.title }}</span>{% if n.ago %}<small>{{ n.ago }}</small>{% endif %}</li>{% endfor %}</ul>
+    <p class="st-sub">Headlines from Google News. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">See them all</a></p>
+    {% elif news_busy %}<p class="mv-calm">News is busy right now. Try again in a few minutes, or <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">search Google News</a>.</p>
+    {% else %}<p class="mv-calm">No headlines in the last two weeks. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">Search Google News</a></p>{% endif %}
+  </section>
+  <p class="fine">Information only. It is not advice to buy or sell. Charts describe what already happened; when we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move. Prices come from a third-party source and may be delayed.</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script>{% endblock %}

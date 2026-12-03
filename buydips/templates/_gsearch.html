@@ -1,0 +1,10 @@
+{# The find-any-stock box. With JavaScript it answers as you type; without, it opens the search page. #}
+{% macro gsearch(q="", autofocus=False, id="gs") %}
+<form class="gs" role="search" method="get" action="/search" data-gsearch>
+  <label class="sr-only" for="{{ id }}-q">Find a stock or ETF</label>
+  <svg class="gs-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
+  <input id="{{ id }}-q" type="search" name="q" value="{{ q }}" placeholder="Find a stock, e.g. Airtel, Reliance, Apple" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="{{ id }}-list" aria-autocomplete="list"{% if autofocus %} autofocus{% endif %}>
+  <button class="btn btn-primary gs-go nojs-only">Search</button>
+  <ul class="gs-list" id="{{ id }}-list" role="listbox" aria-label="Matching stocks" hidden></ul>
+</form>
+{% endmacro %}

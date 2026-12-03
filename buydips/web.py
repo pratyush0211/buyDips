@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, tech, tracker
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -704,6 +704,9 @@ def create_app() -> Flask:
         partial = "full" in outcome.values()
         if b.get("also_watch") and added:
             _sync_bucket_watch(user, b["id"])
+        back = request.form.get("back", "")
+        if added and re.fullmatch(r"/stock/[A-Za-z0-9.&_-]{1,40}", back):                       # added from a stock page: stay on it
+            return redirect(back + "?saved=bucket")
         return redirect(url_for("bucket_page", bucket_id=b["id"], n=added if added > 1 else None,
                                 changed=("partial" if partial else "added") if added else None))
 
@@ -1132,6 +1135,104 @@ def create_app() -> Flask:
         db.add_bucket_items(new_id, [(s, prices[s]) for s in picks], limit=config.MAX_BUCKET_ITEMS)
         return redirect(url_for("bucket_page", bucket_id=new_id, n=len(picks) if len(picks) > 1 else None, changed="added"))
 
+    # ---------- find any stock ----------
+
+    _SEARCHABLE = [(catalog.search_text(i), i) for i in catalog.ITEMS if i["type"] in catalog.TRADED]
+
+    @app.route("/search")
+    def search_page():
+        """Matches for what was typed (the page works without JavaScript; with it, the box answers as you type and this is the fallback)."""
+        q = " ".join(request.args.get("q", "").lower().split())[:40]
+        hits = [i for text, i in _SEARCHABLE if q in text] if len(q) >= 2 else []
+        hits.sort(key=lambda i: (not (i["name"].lower().startswith(q) or i["symbol"].lower().startswith(q)), i["name"].lower()))
+        return render_template("search.html", user=safe_user(), q=q, hits=hits[:30], more=max(0, len(hits) - 30), tab="search")
+
+    @app.route("/stock/<symbol>")
+    def stock_page(symbol):
+        """A stock's own page: price and moves, its chart in plain words, recent headlines, and buttons to add it to the watchlist or a bucket."""
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item["type"] not in catalog.TRADED:
+            abort(404)
+        uid = session.get("uid")
+        if uid:
+            user, (subs, my_buckets, perf, cap_by, why_used) = _load(
+                lambda: db.get_subscriptions(uid), lambda: db.list_buckets(uid), lambda: db.perf_for([symbol]), db.all_caps, lambda: db.reads_used_today(uid, "why"))
+        else:
+            user, (subs, my_buckets, perf, cap_by, why_used) = None, ({}, [], db.perf_for([symbol]), db.all_caps(), 0)
+        own = perf.get(symbol) if perf else None
+        closes = charts.closes(own["series"]) if own and own.get("series") else []
+        as_of = None
+        if len(closes) >= 60:
+            try:
+                as_of = json.loads(own["series"])[-1][0][:10]
+            except (ValueError, TypeError, IndexError, KeyError):
+                as_of = None
+        else:
+            hit = tracker.load().get(symbol)
+            if hit and len(hit["closes"]) >= 20:
+                closes, as_of = [float(x) for x in hit["closes"]], hit["as_of"]
+            else:
+                closes, as_of = stockpage.live_closes(symbol)
+        as_of = as_of or datetime.now(timezone.utc).date().isoformat()
+        row = tech.from_closes(symbol, closes) if len(closes) >= 60 else None
+        in_buckets = {}
+        if my_buckets:
+            for bid, rows_ in db.bucket_items_for([b["id"] for b in my_buckets]).items():
+                if any(x["symbol"] == symbol for x in rows_):
+                    in_buckets[bid] = True
+        news, news_busy = stockpage.headlines(symbol)
+        cap = cap_by.get(symbol)
+        cur = catalog.currency_symbol(symbol)
+        day = stockpage.day_change(closes) if closes else None
+        saved = request.args.get("saved") if request.args.get("saved") in ("watch", "unwatch", "bucket") else None
+        page = render_template(
+            "stock.html", user=user, tab=None, item=item, symbol=symbol, price=(f"{cur}{closes[-1]:,.2f}" if closes else None), day=day,
+            as_of=datetime.fromisoformat(as_of).strftime("%d %b"), moves=stockpage.moves(closes) if closes else [],
+            from_high=(1 - closes[-1] / max(closes[-252:])) * 100 if len(closes) >= 200 else None,
+            size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of) if row else None,
+            info=tech.INFO, news=[{"title": t, "ago": stockpage.ago(w)} for t, w in news], news_busy=news_busy, watching=symbol in subs,
+            alert=subs.get(symbol), alert_default=catalog.default_threshold(symbol), offered=catalog.offered(item), my_buckets=my_buckets, in_buckets=in_buckets,
+            saved=saved, ai_on=bool(config.ANTHROPIC_API_KEY and user), why_left=max(0, config.WHY_PER_USER_DAILY - why_used), why_total=config.WHY_PER_USER_DAILY,
+            news_url="https://news.google.com/search?q=" + quote(f"{item['name']} stock"), cur=cur)
+        resp = app.make_response(page)
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/stock/<symbol>/bucket", methods=["POST"])
+    def stock_bucket(symbol):
+        """Add the stock to the chosen bucket and come back here (the same checks as adding from the bucket's own page)."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        try:
+            bid = int(request.form.get("bucket", ""))
+        except ValueError:
+            abort(400)
+        return bucket_add(bid)
+
+    @app.route("/stock/<symbol>/watch", methods=["POST"])
+    def stock_watch(symbol):
+        """Add the stock to the watchlist (with the usual alert level for its kind) or take it off."""
+        user = current_user()
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        if not item or item["type"] not in catalog.TRADED:
+            abort(404)
+        subs = db.get_subscriptions(user["id"])
+        if request.form.get("on") == "1":
+            if symbol not in subs:
+                if not catalog.offered(item):
+                    return page("Couldn't add that", "That stock isn't available to new followers.", 400)
+                if len(subs) >= config.MAX_WATCHLIST_ITEMS:
+                    return page("Watchlist is full", f"You can watch up to {config.MAX_WATCHLIST_ITEMS} items. Remove one on your watchlist first.", 400)
+                subs[symbol] = catalog.default_threshold(symbol)
+        else:
+            subs.pop(symbol, None)
+        db.set_subscriptions(user["id"], subs)
+        return redirect(url_for("stock_page", symbol=symbol, saved="watch" if request.form.get("on") == "1" else "unwatch"))
+
     @app.route("/movers")
     def movers_page():
         """The Movers tab: four cards (the market's move tracker, your watchlist, your buckets, technical patterns), each a short headline from
@@ -1243,6 +1344,13 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 
+    def _tech_open_view(r: dict, as_of: str) -> dict:
+        """What the opened part of a technical row (and a stock page) needs: the clear chart, the plain-word states and the details."""
+        word, why = tech.TREND_WORDS[r["trend"]]
+        return {**{k: v for k, v in r.items() if k != "closes"}, "d": tech.detail(r, as_of), "word": word, "why": why, "tone": r["trend"],
+                "macd_state": "rising" if "rising" in r["macd"] else "falling" if "falling" in r["macd"] else None,
+                "rsi_word": {"high": "Stretched up", "low": "Stretched down", "calm": "Calm", None: ""}[r["rsi"]]}
+
     @app.route("/movers/patterns/row")
     def movers_patterns_row():
         """The opened part of one row on the Technical patterns page (chart, MACD, RSI, averages, details), fetched when a row is opened so the
@@ -1260,12 +1368,7 @@ def create_app() -> Flask:
         if not r:
             return Response('<p class="tx-small">We can\'t read this chart yet. It needs about three months of prices.</p>', mimetype="text/html")
         newest = max((x["as_of"] for x in cache.values()), default=datetime.now(timezone.utc).date().isoformat())
-        word, why = tech.TREND_WORDS[r["trend"]]
-        macd_state = "rising" if "rising" in r["macd"] else "falling" if "falling" in r["macd"] else None
-        view = {**{k: v for k, v in r.items() if k != "closes"}, "d": tech.detail(r, (cache.get(sym) or {}).get("as_of", newest) if not r["mine"] else newest),
-                "word": word, "why": why, "macd_state": macd_state, "tone": r["trend"],
-                "rsi_word": {"high": "Stretched up", "low": "Stretched down", "calm": "Calm", None: ""}[r["rsi"]]}
-        # "turned up/down" lines in the MACD card read r.macd
+        view = _tech_open_view(r, (cache.get(sym) or {}).get("as_of", newest) if not r["mine"] else newest)
         resp = Response(render_template("_tech_body.html", r=view, info=tech.INFO), mimetype="text/html")
         resp.headers["Cache-Control"] = "private, no-store"
         return resp

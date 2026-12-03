@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_gsearch.html" import gsearch %}
 {% block canonical %}<link rel="canonical" href="{{ base_url }}/">
   <meta property="og:url" content="{{ base_url }}/">{% endblock %}
 {% block body %}
@@ -20,6 +21,11 @@
         </form>
         <p class="fineprint">No password. As soon as you've entered your email, we send you a sign-in link and a 6-digit code, good for 15 minutes. Unsubscribe any time.</p>
       {% endif %}
+      </div>
+      <div class="rise land-search">
+        <p class="land-search-k">Or look up any stock first</p>
+        {{ gsearch(id="gl") }}
+        <p class="fineprint">Charts, moves and news for any NSE or BSE company, the Nasdaq-100 and gold and silver ETFs.</p>
       </div>
     </div>
 
@@ -103,3 +109,4 @@
 </section>
 {% endif %}
 {% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script>{% endblock %}

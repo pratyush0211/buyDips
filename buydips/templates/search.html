@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% from "_gsearch.html" import gsearch %}
+{% block title %}Find a stock · buyDips{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  {% if user %}<a class="backlink" href="/movers">Movers</a>{% endif %}
+  <header class="large-head tight"><h1>Find a stock</h1><p>Search any company on the NSE, BSE or the Nasdaq-100, or a gold or silver ETF. Open it to see its chart, moves and news.</p></header>
+  {{ gsearch(q=q, autofocus=True, id="gp") }}
+  {% if q and q|length >= 2 %}
+    {% if hits %}
+    <ul class="gs-page">
+      {% for i in hits %}<li><a href="/stock/{{ i.symbol }}">{{ icon(i.symbol) }}<span class="gs-t"><b>{{ i.name }}</b><small>{{ i.symbol }} &middot; {{ i.group }}{% if i.type == "etf" %} &middot; ETF{% endif %}</small></span><span class="gs-go-arrow" aria-hidden="true">&rsaquo;</span></a></li>{% endfor %}
+    </ul>
+    {% if more %}<p class="fine">{{ more }} more match. Type a little more to narrow it.</p>{% endif %}
+    {% else %}<p class="mv-calm">Nothing matches &ldquo;{{ q }}&rdquo;. Try the company's everyday name or its ticker.</p>{% endif %}
+  {% elif q %}<p class="mv-calm">Type at least two letters.</p>{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script>{% endblock %}

@@ -198,3 +198,14 @@ def single(cache: Dict[str, dict], own_closes: Dict[str, list], sym: str, mine: 
         return None
     return {"symbol": sym, "name": item["name"], "group": item["group"], "nums": nums, "closes": closes, "mine": mine, "macd": macd_of(nums),
             "rsi": rsi_of(nums), "trend": trend_of(nums), "price": float(closes[-1])}
+
+
+def from_closes(sym: str, closes, mine: bool = False) -> Optional[dict]:
+    """A row (same shape as in build) straight from a list of closes, for a stock page whose prices did not come from the scan."""
+    item = catalog.BY_SYMBOL.get(sym)
+    c = [float(x) for x in closes if x and x > 0]
+    nums = screener.numbers(c) if item else None
+    if not nums or nums.get("d50") is None:
+        return None
+    return {"symbol": sym, "name": item["name"], "group": item["group"], "nums": nums, "closes": c, "mine": mine, "macd": macd_of(nums),
+            "rsi": rsi_of(nums), "trend": trend_of(nums), "price": c[-1]}
