@@ -36,7 +36,7 @@
         <path d="M10 110c28 10 46-22 78-6s44 28 80 8 52-4 84-26" stroke-width="2.5" stroke-opacity=".75"/><circle cx="252" cy="86" r="5" fill="#fff" fill-opacity=".8"/>
         <path d="M10 156c32-6 50 18 82 4s42-24 78-10 56 6 82-12" stroke-width="2" stroke-opacity=".55"/><circle cx="252" cy="138" r="4.5" fill="#fff" fill-opacity=".6"/>
         <path d="M196 150l8 17 19 3-14 13 4 19-17-9-17 9 4-19-14-13 19-3z" transform="translate(-10 -30) scale(.9)" stroke-width="2.5" fill="#fff" fill-opacity=".18"/></svg>
-      <span class="hub-title">Your watchlist</span>
+      <span class="hub-title">Your stocks</span>
       {% if c.followed %}
       <span class="hub-big">{{ c.mine_up + c.mine_down }}<small> of {{ c.followed }}</small></span>
       <span class="hub-line">of your stocks rose or fell this week</span>
@@ -84,7 +84,7 @@
       <span class="hub-big hub-soft">&mdash;</span>
       <span class="hub-line">{{ "Charts appear once your stocks have about three months of prices" if c.followed else "Follow stocks to read their charts" }}</span>
       {% endif %}
-      <span class="hub-go">Open chart read <i aria-hidden="true">&rsaquo;</i></span>
+      <span class="hub-go">See the charts <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
   </ul>
   <p class="fine tight">This is information only. It is not advice to buy or sell.</p>

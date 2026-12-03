@@ -1347,7 +1347,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     assert client.get("/movers").status_code == 302                                              # signed out: sent to the front page
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
-    for title in ("Early tracker", "Your watchlist", "Your buckets", "Technical patterns"):
+    for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
     assert html.count('class="hub-card') == 4 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
@@ -1437,3 +1437,10 @@ def test_pages_slide_like_ios_into_and_out_of_a_page_but_tabs_do_not(client):
     assert "@view-transition { navigation: auto; }" in css and "prefers-reduced-motion: no-preference" in css and "active-view-transition-type(push)" in css
     assert '"pageswap"' in js and '"pagereveal"' in js and "skipTransition" in js
     assert 'src="/static/nav.js' in client.get("/").get_data(as_text=True)
+
+
+def test_settings_links_to_the_terms_and_the_hub_names_match_where_cards_go(client):
+    sign_in(client)
+    assert 'href="/terms"' in client.get("/settings").get_data(as_text=True)
+    hub = client.get("/movers").get_data(as_text=True)
+    assert "Your stocks" in hub and "See the charts" in hub and "chart read" not in hub

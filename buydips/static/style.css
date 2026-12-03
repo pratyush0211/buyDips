@@ -474,7 +474,10 @@ a.lval { color: var(--brand); }
   background: var(--down); color: #fff; font: 700 14px/1 var(--sans); font-style: normal; box-sizing: border-box; }
 .iconbtn .badge { position: absolute; top: 5px; right: 3px; box-shadow: 0 0 0 2px var(--bg); }
 .navtab .badge { margin-left: 6px; vertical-align: 1px; }
-.tabbar .ico { position: relative; display: inline-flex; }
+.tabbar .ico { position: relative; display: flex; line-height: 0; width: auto; height: auto; border-radius: 0; }
+.tabbar .ico svg { display: block; width: inherit; }
+.tabbar .ico svg { width: 25px; height: 25px; }
+@media (max-width: 800px) { .tabbar .ico svg { width: 27px; height: 27px; } }
 .tabbar .ico .badge { position: absolute; top: -4px; left: 15px; box-shadow: 0 0 0 2px var(--bg); }
 .tabbar a { font-size: 14px; }
 @media (max-width: 800px) { .tabbar svg { width: 27px; height: 27px; } }
@@ -1131,7 +1134,8 @@ html, body { overflow-x: clip; }
 .st-act > form, .st-act > p { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); margin: 0; }
 .st-act p, .st-act form > p { margin: 0; flex: 1 1 200px; display: flex; flex-direction: column; } .st-act small { color: var(--muted); font-size: 14px; font-weight: 400; }
 .st-act select, .st-signup input[type=email] { min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 16px; max-width: 100%; }
-.st-signup input[type=email] { flex: 1 1 200px; }
+.st-signup input[type=email] { flex: 1 1 180px; }
+.st-act .st-signup > p { flex: 1 1 100%; }
 .st-sec { margin-top: 26px; } .st-sec h2 { margin: 0 0 10px; font: 400 24px/1.1 var(--serif); }
 .st-moves { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 @media (min-width: 640px) { .st-moves { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
