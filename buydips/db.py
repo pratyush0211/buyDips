@@ -182,6 +182,16 @@ screen = Table(
     Column("saved_at", DateTime),                                       # when the nightly run saved this row (a cache reloads when it changes)
 )
 
+# Mutual funds (AMFI's Growth schemes): the latest NAV, and about three years of daily NAVs packed in `series` (see funds.pack). Written by the nightly funds job.
+funds_t = Table(
+    "funds", metadata,
+    Column("code", String(12), primary_key=True),
+    Column("name", String(200), nullable=False), Column("amc", String(120)), Column("category", String(120)),
+    Column("plan", String(8), nullable=False), Column("isin", String(16)),
+    Column("nav", Float, nullable=False), Column("nav_date", String(10), nullable=False),
+    Column("series", Text), Column("updated_at", DateTime),
+)
+
 # What the AI features actually used each day: one row per day and kind ("research" for briefs and Why?, "photo" for photo reading).
 ai_usage = Table(
     "ai_usage", metadata,
@@ -1082,6 +1092,48 @@ def save_screen(rows: List[dict]) -> int:
         for i in range(0, len(rows), 500):
             conn.execute(screen.insert(), [{**r, "saved_at": now} for r in rows[i:i + 500]])
     return len(rows)
+
+
+def funds_save(rows: List[dict]) -> int:
+    """Replace each given fund's row (insert if new). Rows: code, name, amc, category, plan, isin, nav, nav_date, series."""
+    if not rows:
+        return 0
+    now = _now()
+    with engine().begin() as conn:
+        for i in range(0, len(rows), 400):
+            chunk = rows[i:i + 400]
+            conn.execute(delete(funds_t).where(funds_t.c.code.in_([r["code"] for r in chunk])))
+            conn.execute(funds_t.insert(), [{**r, "updated_at": now} for r in chunk])
+    return len(rows)
+
+
+def funds_series() -> Dict[str, str]:
+    """{code: packed series} for every stored fund (the job merges today's NAV into these)."""
+    with _auto() as conn:
+        return {r[0]: r[1] for r in conn.execute(select(funds_t.c.code, funds_t.c.series))}
+
+
+def fund_get(code: str) -> Optional[dict]:
+    with _auto() as conn:
+        row = conn.execute(select(funds_t).where(funds_t.c.code == code)).mappings().first()
+    return dict(row) if row else None
+
+
+def fund_search(q: str, limit: int = 8, plan: str = "Direct") -> List[dict]:
+    """Funds whose name contains every word of `q`, the chosen plan first, shortest names (the plainest matches) first."""
+    words = [w for w in q.lower().split() if w][:5]
+    if not words:
+        return []
+    cond = [funds_t.c.name.ilike("%" + w.replace("%", "").replace("_", "") + "%") for w in words]
+    with _auto() as conn:
+        rows = conn.execute(select(funds_t.c.code, funds_t.c.name, funds_t.c.amc, funds_t.c.category, funds_t.c.plan, funds_t.c.nav, funds_t.c.nav_date)
+                            .where(and_(*cond)).order_by((funds_t.c.plan != plan), func.length(funds_t.c.name), funds_t.c.name).limit(limit)).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def fund_count() -> int:
+    with _auto() as conn:
+        return conn.execute(select(func.count()).select_from(funds_t)).scalar() or 0
 
 
 def screen_find(where: list, market: Optional[str], size_bounds: Optional[tuple], limit: int = 60) -> dict:

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -278,7 +278,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -1180,9 +1180,55 @@ def create_app() -> Flask:
     def search_page():
         """Matches for what was typed (the page works without JavaScript; with it, the box answers as you type and this is the fallback)."""
         q = " ".join(request.args.get("q", "").lower().split())[:40]
+        if request.args.get("type") == "funds":
+            fhits = db.fund_search(q, 30) if len(q) >= 2 else []
+            return render_template("search.html", user=safe_user(), q=q, hits=[], fhits=fhits, kind="funds", more=0, tab="search")
         hits = [i for text, i in _SEARCHABLE if q in text] if len(q) >= 2 else []
         hits.sort(key=lambda i: (not (i["name"].lower().startswith(q) or i["symbol"].lower().startswith(q)), i["name"].lower()))
-        return render_template("search.html", user=safe_user(), q=q, hits=hits[:30], more=max(0, len(hits) - 30), tab="search")
+        return render_template("search.html", user=safe_user(), q=q, hits=hits[:30], fhits=[], kind="stocks", more=max(0, len(hits) - 30), tab="search")
+
+    def _fund_view(code: str) -> Optional[dict]:
+        row = db.fund_get(code)
+        if not row:
+            return None
+        series = funds_mod.unpack(row["series"])
+        vals = funds_mod.navs(series)
+        ordered = sorted(series.items())
+        prev = ordered[-2][1] if len(ordered) >= 2 else None
+        return {**row, "series_map": series, "vals": vals, "moves": funds_mod.moves(series), "day": (row["nav"] / prev - 1) * 100 if prev else None,
+                "geo": charts.geometry(vals[-252:], w=360, h=140) if len(vals) >= 10 else None, "nav_text": f"\u20b9{row['nav']:,.2f}",
+                "nav_on": datetime.fromisoformat(row["nav_date"]).strftime("%d %b %Y")}
+
+    @app.route("/api/funds")
+    def api_funds():
+        """Fund matches for the search box: [{c: code, n: name, a: fund house, k: category, p: plan, v: NAV}], at most 8."""
+        q = " ".join(request.args.get("q", "").split())[:60]
+        rows = db.fund_search(q, 8) if len(q) >= 2 else []
+        resp = jsonify([{"c": r["code"], "n": r["name"], "a": r["amc"], "k": r["category"], "p": r["plan"], "v": r["nav"]} for r in rows])
+        resp.headers["Cache-Control"] = "private, max-age=60"
+        return resp
+
+    @app.route("/fund/<code>")
+    def fund_page(code):
+        """A mutual fund's own page: NAV, how it has moved, its chart and what it is. Data is AMFI's, stored by the nightly funds job."""
+        v = _fund_view(code) if code.isdigit() else None
+        if not v:
+            abort(404)
+        resp = app.make_response(render_template("fund.html", user=safe_user(), tab=None, f=v, note=funds_mod.SOURCE_NOTE))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/fund/<code>/link.png")
+    def fund_card(code):
+        v = _fund_view(code) if code.isdigit() else None
+        if not v:
+            abort(404)
+        png = card.render_stock({"name": v["name"], "symbol": v["amc"] or "Mutual fund", "market": "MF", "price": v["nav_text"], "day": v["day"], "live": False,
+                                 "moves": [(m["label"], m["pct"]) for m in v["moves"] if m["label"] != "1D"][:4], "series": v["vals"][-252:], "size": f"{v['plan']} plan",
+                                 "read": None, "extra_label": "About this fund", "news": [x for x in (v.get("category"), "Data from AMFI India") if x]})
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
 
     @app.route("/stock/<symbol>")
     def stock_page(symbol):

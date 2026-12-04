@@ -538,7 +538,7 @@ def _stock_link(m: dict) -> Image.Image:
         x += 154
     news = m.get("news") or []
     if news:
-        _t(d, (60, 504), "LATEST NEWS", font("Geist-Bold.ttf", 18), MUTED, spacing=3)
+        _t(d, (60, 504), (m.get("extra_label") or "LATEST NEWS").upper(), font("Geist-Bold.ttf", 18), MUTED, spacing=3)
         hf = font("Geist-Medium.ttf", 25)
         for i, h in enumerate(news[:2]):
             line = h if d.textlength(h, font=hf) <= 640 * S else _ellipsis(d, h, hf, 640)
@@ -547,7 +547,7 @@ def _stock_link(m: dict) -> Image.Image:
     _t(d, (780, 168), "THE PAST YEAR" + ("  \u00b7  " + m["read"].upper() if m.get("read") else ""), font("Geist-Bold.ttf", 20), MUTED, spacing=3)
     if len(m["series"]) >= 10:
         _series_chart(d, (780, 210, W - 90, H - 230), m["series"], "up" if m["series"][-1] >= m["series"][0] else "down", width=5)
-    _t(d, (780, H - 172), "Its chart in plain words", font("Geist-Bold.ttf", 24), TEAL)
+    _t(d, (780, H - 172), ("Its NAV, day by day" if m.get("market") == "MF" else "Its chart in plain words"), font("Geist-Bold.ttf", 24), TEAL)
     _t(d, (60, H - 16), "buydips.in  \u00b7  Information only, not advice", font("Geist-Medium.ttf", 20), MUTED, anchor="lm")
     return img.resize((W, H), Image.LANCZOS)
 
@@ -555,7 +555,7 @@ def _stock_link(m: dict) -> Image.Image:
 def render_stock(model: dict) -> bytes:
     """PNG link preview for a stock page. `model`: name, symbol, market (IN/US), price (text), day (percent or None), live, moves [(label, pct)],
     series (closes), size, read (one plain-word line). Drawn once per distinct content, then served from memory."""
-    key = repr(("stock", model["symbol"], model["price"], model.get("day"), tuple(model["moves"]), len(model["series"]), model.get("read"), model.get("size"), tuple(model.get("news") or ())))
+    key = repr(("stock", model["name"], model["symbol"], model["price"], model.get("day"), tuple(model["moves"]), len(model["series"]), model.get("read"), model.get("size"), tuple(model.get("news") or ()), model.get("extra_label")))
     with _lock:
         if key in _cache:
             return _cache[key]

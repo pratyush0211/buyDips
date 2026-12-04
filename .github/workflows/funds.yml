@@ -1,0 +1,35 @@
+name: buyDips funds
+
+on:
+  schedule:
+    # AMFI has every fund house's NAV for the day by about 23:30 IST. 03:00 UTC (08:30 IST) Tuesday to Saturday picks up the previous evening's NAVs.
+    - cron: "0 3 * * 2-6"
+  workflow_dispatch:
+    inputs:
+      backfill:
+        description: "Also load about a year of NAV history (first run, or a repair; takes several minutes)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: buydips-funds
+  cancel-in-progress: false
+
+jobs:
+  funds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Load AMFI's mutual fund NAVs
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          BACKFILL: ${{ inputs.backfill }}
+        run: |
+          if [ "$BACKFILL" = "true" ]; then python run_funds.py --backfill; else python run_funds.py; fi

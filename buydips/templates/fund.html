@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
+{% from "_gsearch.html" import gsearch %}
+{% block title %}{{ f.name }} ({{ f.plan }}) · buyDips{% endblock %}
+{% block canonical %}<link rel="canonical" href="{{ base_url }}/fund/{{ f.code }}">
+  <meta property="og:url" content="{{ base_url }}/fund/{{ f.code }}">{% endblock %}
+{% block ogtitle %}{{ f.name }} ({{ f.plan }}): NAV {{ f.nav_text }} · buyDips{% endblock %}
+{% block ogdesc %}NAV, how it has moved, and its chart. Mutual fund data from AMFI, free on buyDips.{% endblock %}
+{% block ogextra %}<meta property="og:image" content="{{ base_url }}/fund/{{ f.code }}/link.png">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">{% endblock %}
+{% block body %}
+<div class="container app-page st">
+  <a class="backlink" href="/search?type=funds">Mutual funds</a>
+  {{ gsearch(id="gf", kind="funds") }}
+  <header class="st-head">
+    {{ icon(None, f.name) }}
+    <div class="st-id">
+      <h1>{{ f.name }}</h1>
+      <p>{{ f.amc }} &middot; {{ f.plan }} plan &middot; Growth</p>
+    </div>
+    <div class="st-px"><b>{{ f.nav_text }}</b>{% if f.day is not none %}<span class="tone-{{ 'up' if f.day >= 0 else 'down' }}">{{ "%+.2f"|format(f.day) }}%</span>{% endif %}<small>NAV on {{ f.nav_on }}</small></div>
+    <button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/fund/{{ f.code }}/link.png" data-url="{{ base_url }}/fund/{{ f.code }}" data-title="{{ f.name }}" aria-label="Share {{ f.name }}">{{ share_icon() }} Share</button>
+  </header>
+  <p class="fine" data-share-status role="status"></p>
+
+  {% if f.category %}<p class="st-sub"><b>{{ f.category }}</b></p>{% endif %}
+
+  {% if f.moves %}
+  <section class="st-sec" aria-labelledby="fm">
+    <h2 id="fm">How it has moved</h2>
+    <ul class="st-moves">{% for m in f.moves %}<li class="tone-{{ m.tone }}"><span>{{ m.label }}</span><b>{{ m.text }}</b></li>{% endfor %}</ul>
+    <p class="st-sub">Growth in the NAV over each period. Periods longer than a year are the total change, not a yearly rate.</p>
+  </section>
+  {% endif %}
+
+  {% if f.geo %}
+  <section class="st-sec" aria-labelledby="fc">
+    <h2 id="fc">The past year</h2>
+    <svg class="mv-chart" viewBox="0 0 {{ f.geo.w }} {{ f.geo.h }}" role="img" aria-label="NAV over the past year" preserveAspectRatio="none">
+      <path class="tx-area tx-area-{{ f.geo.tone }}" d="{{ f.geo.area }}"/><path class="tx-line tx-line-{{ f.geo.tone }}" d="{{ f.geo.line }}" fill="none"/><circle class="mv-dot" cx="{{ f.geo.dot_x }}" cy="{{ f.geo.dot_y }}" r="3.5"/>
+    </svg>
+  </section>
+  {% else %}<p class="mv-calm">The NAV history for this fund is still being gathered.</p>{% endif %}
+
+  <p class="fine tight">{{ note }} Past performance does not tell you what happens next. This is information only, not advice.</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script>{% endblock %}

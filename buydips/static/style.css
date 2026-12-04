@@ -1190,3 +1190,6 @@ html, body { overflow-x: clip; }
 
 .st-share, .large-head .btn-sm { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .large-head .btn-sm { margin-top: 10px; }
+
+.gs-kind { flex: none; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; padding: 0 10px; order: 2; }
+.gs { align-items: center; }

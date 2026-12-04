@@ -1,12 +1,19 @@
 {% extends "base.html" %}
 {% from "_gsearch.html" import gsearch %}
-{% block title %}Find a stock · buyDips{% endblock %}
+{% block title %}{{ "Find a mutual fund" if kind == "funds" else "Find a stock" }} · buyDips{% endblock %}
 {% block body %}
 <div class="container narrow app-page">
   {% if user %}<a class="backlink" href="/movers">Explore</a>{% endif %}
   <header class="large-head tight"><h1>Find a stock</h1><p>Search any company on the NSE, BSE or the Nasdaq-100, or a gold or silver ETF. Open it to see its chart, moves and news.</p></header>
-  {{ gsearch(q=q, autofocus=True, id="gp") }}
-  {% if q and q|length >= 2 %}
+  {{ gsearch(q=q, autofocus=True, id="gp", kind=kind) }}
+  {% if kind == "funds" and q and q|length >= 2 %}
+    {% if fhits %}
+    <ul class="gs-page">
+      {% for f in fhits %}<li><a href="/fund/{{ f.code }}">{{ icon(None, f.name) }}<span class="gs-t"><b>{{ f.name }}</b><small>{{ f.amc }} &middot; {{ f.plan }} &middot; NAV &#8377;{{ "{:,.2f}".format(f.nav) }}</small></span></a></li>{% endfor %}
+    </ul>
+    {% else %}<p class="mv-calm">No mutual fund matches &ldquo;{{ q }}&rdquo;. Try the fund house and the fund's name, e.g. &ldquo;axis bluechip&rdquo;.</p>{% endif %}
+  {% elif kind == "funds" and q %}<p class="mv-calm">Type at least two letters.</p>
+  {% elif q and q|length >= 2 %}
     {% if hits %}
     <ul class="gs-page">
       {% for i in hits %}<li><a href="/stock/{{ i.symbol }}">{{ icon(i.symbol) }}<span class="gs-t"><b>{{ i.name }}</b><small>{{ i.symbol }} &middot; {{ i.group }}{% if i.type == "etf" %} &middot; ETF{% endif %}</small></span><span class="gs-go-arrow" aria-hidden="true">&rsaquo;</span></a></li>{% endfor %}

@@ -25,8 +25,32 @@
   function el(tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   forms.forEach(function (form) {
-    var input = form.querySelector("input[name=q]"), list = form.querySelector(".gs-list");
-    var active = -1, shown = [];
+    var input = form.querySelector("input[name=q]"), list = form.querySelector(".gs-list"), kindSel = form.querySelector("[data-gs-kind]");
+    var active = -1, shown = [], fundHits = [], fundTimer = null, fundSeq = 0;
+    function funds() { return kindSel && kindSel.value === "funds"; }
+    function renderFunds() {
+      var q = input.value.trim();
+      list.innerHTML = ""; fundHits = [];
+      if (q.length < 2) { close(); return; }
+      var mine = ++fundSeq;
+      fetch("/api/funds?q=" + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (rows) {
+        if (mine !== fundSeq || !funds()) return;                                   // a newer keystroke or the other kind took over
+        list.innerHTML = ""; fundHits = rows;
+        if (!rows.length) { var none = el("li", "gs-none", "No fund matches. Try the fund house and name, e.g. axis bluechip."); none.setAttribute("role", "presentation"); list.appendChild(none); }
+        rows.forEach(function (f, k) {
+          var li = el("li"); li.id = form.id + "-f" + k; li.setAttribute("role", "option");
+          var a = el("a"); a.href = "/fund/" + encodeURIComponent(f.c);
+          var t = el("span", "gs-t"); t.appendChild(el("b", "", f.n)); t.appendChild(el("small", "", (f.a || "") + " \u00b7 " + f.p + " \u00b7 NAV \u20b9" + Number(f.v).toFixed(2)));
+          a.appendChild(t); li.appendChild(a); list.appendChild(li);
+        });
+        list.hidden = false; input.setAttribute("aria-expanded", "true"); active = -1;
+      }).catch(function () {});
+    }
+    if (kindSel) kindSel.addEventListener("change", function () {
+      input.placeholder = funds() ? "Find a mutual fund, e.g. Axis Bluechip, Parag Parikh" : "Find a stock, e.g. Airtel, Reliance, Apple";
+      list.innerHTML = ""; close(); if (input.value.trim().length >= 2) { if (funds()) renderFunds(); else load(render); }
+    });
+    if (funds()) input.placeholder = "Find a mutual fund, e.g. Axis Bluechip, Parag Parikh";
     function close() { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; }
     function mark(n) {
       var lis = list.children;
@@ -52,15 +76,21 @@
       });
       list.hidden = false; input.setAttribute("aria-expanded", "true"); active = -1;
     }
-    input.addEventListener("focus", function () { load(render); });
-    input.addEventListener("input", function () { load(render); });
+    input.addEventListener("focus", function () { if (!funds()) load(render); });
+    input.addEventListener("input", function () {
+      if (funds()) { clearTimeout(fundTimer); fundTimer = setTimeout(renderFunds, 220); } else load(render);
+    });
     input.addEventListener("keydown", function (e) {
-      var n = shown.length;
+      var n = funds() ? fundHits.length : shown.length;
       if (e.key === "ArrowDown" && n) { e.preventDefault(); mark((active + 1) % n); }
       else if (e.key === "ArrowUp" && n) { e.preventDefault(); mark((active - 1 + n) % n); }
       else if (e.key === "Escape") { close(); }
     });
     form.addEventListener("submit", function (e) {
+      if (funds()) {                                                               // a fund: jump to the highlighted one (or the first), else the search page answers
+        if (list.hidden || !fundHits.length) return;
+        e.preventDefault(); location.href = "/fund/" + encodeURIComponent(fundHits[active >= 0 ? active : 0].c); return;
+      }
       if (!items || !shown.length || list.hidden) return;                          // nothing to jump to: the search page answers
       e.preventDefault();
       location.href = "/stock/" + encodeURIComponent(shown[active >= 0 ? active : 0].s);
