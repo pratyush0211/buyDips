@@ -84,6 +84,17 @@ def test_a_shared_stock_link_has_a_preview_card(client, no_net):
     assert client.get("/stock/TCS.NS/link.png").status_code == 200                      # a stock with no stored prices still gets a card
 
 
+def test_the_preview_card_draws_the_chart_for_a_stock_nobody_follows(client, no_net, monkeypatch):
+    stored()                                                                            # prices only in the nightly list, none in anyone's followed figures
+    seen = {}
+    from buydips import card
+    real = card.render_stock
+    monkeypatch.setattr(card, "render_stock", lambda m: seen.update(m) or real(m))
+    assert db.perf_for(["BHARTIARTL.NS"]).get("BHARTIARTL.NS") is None
+    assert client.get("/stock/BHARTIARTL.NS/link.png").status_code == 200
+    assert len(seen["series"]) >= 200 and seen["moves"] and seen["read"] and seen["news"][0] == "Airtel raises tariffs"
+
+
 def test_signed_in_people_can_add_it_to_the_watchlist_and_remove_it(client, no_net):
     stored()
     sign_in(client)

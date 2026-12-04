@@ -1246,17 +1246,26 @@ def create_app() -> Flask:
         perf, cap_by, lq_all = db.parallel(lambda: db.perf_for([symbol]), db.all_caps, lambda: live.get([symbol], refresh=False))
         own = perf.get(symbol)
         closes = charts.closes(own["series"]) if own and own.get("series") else []
+        last_day = str(own.get("last_date") or "")[:10] if own else ""
+        if len(closes) < 60:                                                            # not followed by anyone: the nightly list holds a year of closes for it
+            hit = tracker.load().get(symbol)
+            if hit and len(hit["closes"]) >= 20:
+                closes, last_day = [float(x) for x in hit["closes"]], str(hit["as_of"])[:10]
         cur = catalog.currency_symbol(symbol)
         day = stockpage.day_change(closes) if closes else None
         px, lq, live_on = (f"{cur}{closes[-1]:,.2f}" if closes else None), lq_all.get(symbol), False
-        if lq and (not closes or lq["session"] >= str(own.get("last_date") or "")[:10]):
+        if lq and (not closes or lq["session"] >= last_day):
             px, day, live_on = f"{cur}{lq['price']:,.2f}", lq["chg"], lq["open"]
         read = None
         if len(closes) >= 60:
             row = tech.from_closes(symbol, closes)
-            read = "Chart: " + tech.TREND_WORDS[row["trend"]][0].lower() if row else None
+            read = tech.TREND_WORDS[row["trend"]][0] if row else None
         cap = cap_by.get(symbol)
-        png = card.render_stock({"name": item["name"], "symbol": symbol, "market": "IN" if symbol.endswith((".NS", ".BO")) else "US", "price": px, "day": day,
+        try:
+            heads = [t for t, _ in stockpage.headlines(symbol)[0]][:2]                  # saved for six hours, so only the first card for a stock waits on it
+        except Exception:  # noqa: BLE001  (a card without news is better than no card)
+            heads = []
+        png = card.render_stock({"news": heads, "name": item["name"], "symbol": symbol, "market": "IN" if symbol.endswith((".NS", ".BO")) else "US", "price": px, "day": day,
                                  "live": live_on, "moves": [(m["label"], m["pct"]) for m in stockpage.moves(closes)] if closes else [], "series": closes[-252:],
                                  "size": (movers.SIZE_LABELS[movers.size_of(cap)] + " company") if cap else None, "read": read})
         resp = Response(png, mimetype="image/png")
