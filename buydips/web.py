@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -663,12 +663,39 @@ def create_app() -> Flask:
             results = [i for i in catalog.ITEMS if i["type"] in catalog.TRADED and i["symbol"] not in have
                        and q in catalog.search_text(i)][:12]
         popular = [catalog.BY_SYMBOL[x] for x in _POPULAR if x in catalog.BY_SYMBOL and x not in have] if not items and not q else []
-        return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=bucketmath.view(items, quotes),
+        view = bucketmath.view(items, quotes)
+        story = _bucket_story(b, items, view, request.args.get("view"), request.args.get("x"))
+        return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=view, story=story,
                                synced=_synced_text(quotes), q=q, results=results, flag_pct=f"{config.BUCKET_FLAG_PCT:g}",
                                full=len(items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
                                changed=request.args.get("changed"), n_added=request.args.get("n", type=int), skipped=request.args.get("skipped", type=int),
                                watch_limit=config.MAX_WATCHLIST_ITEMS,
                                share_url=f"{config.BASE_URL}/b/{b['share_token']}" if b.get("share_token") else None)
+
+    def _bucket_story(b: dict, items: list, view: dict, mode_arg, amount_arg) -> dict:
+        """The bucket's own history for its page: created date, the chart, a small line per stock, "if you had put in X" and the saved news. Built
+        from stored daily closes and quotes only, so opening the page never waits on a data provider."""
+        syms = [i["symbol"] for i in items]
+        perf = db.perf_for(syms) if syms else {}
+        by_sym = {i["symbol"]: i for i in items}
+        series = {s: bucketstory.series_of(perf.get(s)) for s in syms}
+        since = {s: bucketstory.path_since(series[s], by_sym[s]["added_at"]) for s in syms}
+        avg_since = bucketstory.average(since)
+        mode = mode_arg if mode_arg in ("since", "3m") else ("since" if len(avg_since) >= bucketstory.MIN_POINTS else "3m")
+        paths = since if mode == "since" else {s: bucketstory.path_window(series[s]) for s in syms}
+        points = avg_since if mode == "since" else bucketstory.average(paths)
+        for r in view["rows"]:
+            vals = [p for _, p in paths.get(r["symbol"], [])]
+            r["spark"] = charts.geometry(vals, 72, 26, 3) if len(vals) >= bucketstory.MIN_POINTS else None
+        try:
+            amount = float(amount_arg) if amount_arg else 10000.0
+        except ValueError:
+            amount = 10000.0
+        amount = min(max(amount, 100.0), 1e9)
+        brief_rows = db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()) if syms else []
+        return {"created": bucketstory.age_text(b["created_at"]), "mode": mode, "chart": bucketstory.chart(points) if points else None,
+                "since_ok": len(avg_since) >= bucketstory.MIN_POINTS, "amount": int(amount) if amount == int(amount) else amount,
+                "invest": bucketstory.invested(amount, [r["pct"] for r in view["rows"]]), "news": _news_cards(set(syms), brief_rows)}
 
     def _sync_bucket_watch(user, bucket_id: int) -> dict:
         """Make every stock in the bucket also a watchlist stock (dip alerts), at the usual alert level for that stock."""
@@ -1205,7 +1232,7 @@ def create_app() -> Flask:
             "stock.html", user=user, tab=None, item=item, symbol=symbol, price=px, day=day, px_note=px_note, px_t=px_t, px_open=px_open,
             as_of=datetime.fromisoformat(as_of).strftime("%d %b"), moves=stockpage.moves(closes) if closes else [],
             from_high=(1 - closes[-1] / max(closes[-252:])) * 100 if len(closes) >= 200 else None,
-            size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of) if row else None,
+            size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of, lq["price"] if (lq and lq["open"] and closes) else None) if row else None,
             info=tech.INFO, news=[{"title": t, "ago": stockpage.ago(w)} for t, w in news], news_busy=news_busy, watching=symbol in subs,
             alert=subs.get(symbol), alert_default=catalog.default_threshold(symbol), offered=catalog.offered(item), my_buckets=my_buckets, in_buckets=in_buckets,
             saved=saved, ai_on=bool(config.ANTHROPIC_API_KEY and user), why_left=max(0, config.WHY_PER_USER_DAILY - why_used), why_total=config.WHY_PER_USER_DAILY,
@@ -1362,10 +1389,10 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 
-    def _tech_open_view(r: dict, as_of: str) -> dict:
+    def _tech_open_view(r: dict, as_of: str, latest: Optional[float] = None) -> dict:
         """What the opened part of a technical row (and a stock page) needs: the clear chart, the plain-word states and the details."""
         word, why = tech.TREND_WORDS[r["trend"]]
-        return {**{k: v for k, v in r.items() if k != "closes"}, "d": tech.detail(r, as_of), "word": word, "why": why, "tone": r["trend"],
+        return {**{k: v for k, v in r.items() if k != "closes"}, "d": tech.detail(r, as_of, latest), "word": word, "why": why, "tone": r["trend"],
                 "macd_state": "rising" if "rising" in r["macd"] else "falling" if "falling" in r["macd"] else None,
                 "rsi_word": {"high": "Stretched up", "low": "Stretched down", "calm": "Calm", None: ""}[r["rsi"]]}
 
@@ -1419,8 +1446,12 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         cache = tracker.load()
         own = {s: charts.closes(p["series"]) for s, p in perf.items() if p.get("series")}
+        quotes = None
+        if per["key"] == "today":                                                         # today's move needs today's prices: the saved live ones, freshened for your stocks
+            live.get(sorted(watch | buck))
+            quotes = db.quotes_all()
         res = tracker.build(cache, direction=direction, n=per["n"], sizes=set(sizes), markets=set(markets), themed=set(themed), q=q, sort=sort,
-                            watch=watch, buckets=buck, own_closes=own, cap_by=cap_by, only_mine=only)
+                            watch=watch, buckets=buck, own_closes=own, cap_by=cap_by, only_mine=only, quotes=quotes)
         saved = {}
         for b in brief_rows:
             if b["day"] >= movers.since(datetime.now(timezone.utc).date().isoformat()):

@@ -5,6 +5,7 @@
   var boxes = [].slice.call(document.querySelectorAll("[data-live]"));
   if (!boxes.length || !window.fetch) return;
   var syms = boxes.map(function (b) { return b.getAttribute("data-live"); });
+  var tags = [].slice.call(document.querySelectorAll("[data-live-px]"));                      // the "Now" tag on a chart
   var timer = null, anyOpen = true, last = 0, quick = 0;
 
   function money(cur, n) { return cur + n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
@@ -20,7 +21,9 @@
     var n = box.querySelector("[data-live-note]");
     if (n && n.getAttribute("data-open") && n.getAttribute("data-t")) n.textContent = "Updated " + ago(n.getAttribute("data-t"));
   }
+  function tagText(cur, n) { return cur + n.toLocaleString("en-US", n < 1000 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }); }
   function apply(box, q) {
+    tags.forEach(function (t) { if (t.getAttribute("data-live-px") === box.getAttribute("data-live")) t.textContent = tagText(q.cur, q.p); });
     var price = box.querySelector("[data-live-price]"), chg = box.querySelector("[data-live-chg]"), n = box.querySelector("[data-live-note]");
     if (price) price.textContent = money(q.cur, q.p);
     if (chg) {

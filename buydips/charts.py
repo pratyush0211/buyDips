@@ -78,7 +78,7 @@ def _bday_back(end: str, n: int) -> list:
 
 
 def clear_geometry(ch: dict, money, as_of: str, w: int = 350, h: int = 214, pr: int = 76, pl: int = 52, top: int = 14, bottom: int = 30,
-                   mh: int = 70) -> Optional[dict]:
+                   mh: int = 70, tag=None, latest: Optional[float] = None) -> Optional[dict]:
     """The picture for a stock's page: price up the left-hand axis (three marked prices), months along the bottom, the 50 and 200-day averages and
     today's price labelled right at the end of their lines, and a momentum (MACD) panel of plain up/down bars underneath. `money(v)` writes a price."""
     cl = ch.get("closes") or []
@@ -86,6 +86,11 @@ def clear_geometry(ch: dict, money, as_of: str, w: int = 350, h: int = 214, pr: 
     if n < 20:
         return None
     a50, a200 = ch.get("sma50") or [], ch.get("sma200") or []
+    last50, last200 = (a50[-1] if a50 else None), (a200[-1] if a200 else None)
+    if latest and latest > 0:                                           # a newer price than the last close: one more point on the line, the averages stay as they were
+        cl = cl + [float(latest)]
+        a50, a200 = (a50 + [None] if a50 else a50), (a200 + [None] if a200 else a200)
+        n = len(cl)
     vals = [v for v in cl + a50 + a200 if v is not None]
     lo, hi = min(vals), max(vals)
     pad = (hi - lo) * 0.06 or 1.0
@@ -94,8 +99,9 @@ def clear_geometry(ch: dict, money, as_of: str, w: int = 350, h: int = 214, pr: 
     xs = [pl + pw * i / (n - 1) for i in range(n)]
     y = lambda v: None if v is None else top + ph * (1 - (v - lo) / (hi - lo))   # noqa: E731
     # labels at the end of the lines, kept clear of each other
-    want = [("price", "Now", cl[-1]), ("a50", "50-day", a50[-1] if a50 else None), ("a200", "200-day", a200[-1] if a200 else None)]
-    labels = [{"kind": k, "name": nm, "text": money(v), "line_y": round(y(v), 1), "y": y(v)} for k, nm, v in want if v is not None]
+    want = [("price", "Now", cl[-1]), ("a50", "50-day", last50), ("a200", "200-day", last200)]
+    labels = [{"kind": k, "name": nm, "text": (tag(v) if (tag and k == "price") else money(v)),
+               "line_y": round(y(v), 1), "y": y(v)} for k, nm, v in want if v is not None]
     labels.sort(key=lambda lab: lab["y"])
     gap, half = 40.0, 20.0
     for i, lab in enumerate(labels):

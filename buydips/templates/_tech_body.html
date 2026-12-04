@@ -1,4 +1,4 @@
-{% macro info(key, title) %}
+{% macro explain(key, title) %}
   <details class="tx-i"><summary aria-label="What is {{ title }}?"><span aria-hidden="true">i</span></summary><p>{{ info[key] }}</p></details>
 {% endmacro %}
 {% set d = r.d %}{% set g = d.geo %}{% set n = r.nums %}
@@ -18,30 +18,30 @@
             <path class="tx-lead tx-lead-{{ lab.kind }}" d="M{{ g.dot_x if lab.kind == 'price' else g.plot_r }} {{ lab.line_y }} L{{ g.plot_r + 12 }} {{ lab.y }}" fill="none"/>
             <rect class="tx-pill tx-pill-{{ lab.kind }}{% if lab.kind == 'price' %}-{{ g.tone }}{% endif %}" x="{{ g.plot_r + 12 }}" y="{{ lab.y - 19 }}" width="{{ g.pr - 14 }}" height="38" rx="9"/>
             <text class="tx-pn tx-pn-{{ lab.kind }}" x="{{ g.plot_r + 12 + (g.pr - 14) / 2 }}" y="{{ lab.y - 3 }}" text-anchor="middle">{{ lab.name }}</text>
-            <text class="tx-pv tx-pv-{{ lab.kind }}" x="{{ g.plot_r + 12 + (g.pr - 14) / 2 }}" y="{{ lab.y + 13 }}" text-anchor="middle">{{ lab.text }}</text>
+            <text class="tx-pv tx-pv-{{ lab.kind }}" x="{{ g.plot_r + 12 + (g.pr - 14) / 2 }}" y="{{ lab.y + 13 }}" text-anchor="middle"{% if lab.kind == "price" and g.live %} data-live-px="{{ r.symbol }}"{% endif %}>{{ lab.text }}</text>
             {% endfor %}
             {% for m in g.months %}<text class="tx-tick" x="{{ m.x }}" y="{{ g.month_y }}">{{ m.text }}</text>{% endfor %}
             <text class="tx-tick" x="{{ g.plot_r }}" y="{{ g.month_y }}" text-anchor="end">Today</text>
           </svg>
-          <figcaption>Last 6 months. The thick line is the price. The dashed lines are the average price over the last 50 and 200 days.</figcaption>
+          <figcaption>Last 6 months. The thick line is the price, and the tag at its end is the latest price. The dashed lines are the average price over the last 50 and 200 days.</figcaption>
         </figure>
         {% endif %}
         <div class="tx-cards">
-          <section class="tx-card"><header><h3>MACD</h3>{{ info("macd", "MACD") }}</header>
+          <section class="tx-card"><header><h3>MACD</h3>{{ explain("macd", "MACD") }}</header>
             {% if r.macd_state %}<p class="tx-big tx-{{ 'up' if r.macd_state == 'rising' else 'down' }}">{{ r.macd_state|capitalize }}</p>
             <p class="tx-small">{{ "Recent moves are picking up." if r.macd_state == "rising" else "Recent moves are fading." }}{% if "turned_up" in r.macd %} It turned up {{ n.cross - 1 }} day{{ "" if n.cross == 2 else "s" }} ago.{% elif "turned_down" in r.macd %} It turned down {{ -n.cross - 1 }} day{{ "" if n.cross == -2 else "s" }} ago.{% endif %}</p>
             {% if g and g.panel %}<svg class="tx-macd" viewBox="{{ g.pl }} 0 {{ g.plot_r - g.pl }} {{ g.mh }}" role="img" aria-label="Momentum bars for six months: bars above the middle line mean recent moves were picking up, below mean fading"><line class="tx-grid" x1="0" x2="{{ g.plot_r }}" y1="{{ g.panel.zero }}" y2="{{ g.panel.zero }}"/>{% for b in g.panel.bars %}<rect class="{{ 'tx-bu' if b.up else 'tx-bd' }}" x="{{ b.x }}" y="{{ b.y }}" width="{{ b.w }}" height="{{ b.h }}"/>{% endfor %}</svg>
             <p class="tx-legend"><i class="tx-k-up"></i>Picking up <i class="tx-k-down"></i>Fading</p>{% endif %}
             {% else %}<p class="tx-small">Not enough history yet.</p>{% endif %}
           </section>
-          <section class="tx-card"><header><h3>RSI</h3>{{ info("rsi", "RSI") }}</header>
+          <section class="tx-card"><header><h3>RSI</h3>{{ explain("rsi", "RSI") }}</header>
             {% if n.rsi is not none %}<p class="tx-big">{{ n.rsi|round|int }} <span class="tx-word">{{ r.rsi_word }}</span></p>
             <svg class="tx-gauge" viewBox="0 0 100 22" preserveAspectRatio="none" role="img" aria-label="RSI {{ n.rsi|round|int }} on a scale of 0 to 100"><rect class="tx-zl" x="0" y="5" width="30" height="12" rx="3"/><rect class="tx-zm" x="30" y="5" width="40" height="12"/><rect class="tx-zh" x="70" y="5" width="30" height="12" rx="3"/><rect class="tx-gm" x="{{ [[n.rsi, 1.5]|max, 98.5]|min - 1.2 }}" y="0" width="2.4" height="22" rx="1"/></svg>
             <p class="tx-scale"><span>0</span><span>30</span><span>70</span><span>100</span></p>
             <p class="tx-small">{{ "It has risen a lot lately." if r.rsi == "high" else "It has fallen a lot lately." if r.rsi == "low" else "Neither stretched up nor down." }}</p>
             {% else %}<p class="tx-small">Not enough history yet.</p>{% endif %}
           </section>
-          <section class="tx-card"><header><h3>Averages</h3>{{ info("avg", "an average line") }}</header>
+          <section class="tx-card"><header><h3>Averages</h3>{{ explain("avg", "an average line") }}</header>
             <p class="tx-big tx-{{ r.tone }}">{{ {"up": "Above both", "down": "Below both", "mixed": "In between"}[r.tone] }}</p>
             <ul class="tx-avg">
               {% if d.a50 %}<li><i class="tx-k-50"></i><span>50-day</span><b>{{ d.a50 }}</b><small>price is {{ n.d50|abs|round(1) }}% {{ "above" if n.d50 >= 0 else "below" }}</small></li>{% endif %}

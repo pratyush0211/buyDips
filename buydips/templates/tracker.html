@@ -104,7 +104,8 @@
   <p class="sr-only" id="tr-live" aria-live="polite"></p>
   <div id="tr-rest">
     <div class="tr-tools">
-      <p class="tr-summary" role="status"><b>{{ n_yours + n_rest }}</b> {{ "stock" if n_yours + n_rest == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} over {{ per.label }}{% if n_yours %} &middot; <b>{{ n_yours }}</b> yours{% endif %}</p>
+      {% if per.key == "today" %}<p class="tr-note">Today shows stocks that have a live price from today's session. Those are the ones people follow on buyDips, not the whole market. For every stock, pick <b>1D</b>, which compares the last two closes.</p>{% endif %}
+      <p class="tr-summary" role="status"><b>{{ n_yours + n_rest }}</b> {{ "stock" if n_yours + n_rest == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} {{ "today" if per.key == "today" else "over " ~ per.label }}{% if n_yours %} &middot; <b>{{ n_yours }}</b> yours{% endif %}</p>
       <details class="ios-menu" data-menu>
         <summary aria-label="Sort the lists"><span>Sort</span><b>{{ sorts[st.sort] }}</b></summary>
         <ul role="menu" aria-label="Sort the lists">
@@ -147,7 +148,7 @@
       {% elif not n_followed %}
       <p class="tr-empty">You aren't following any stocks yet. <a href="/watchlist">Choose some</a> and they show up here first.</p>
       {% else %}
-      <p class="tr-empty">None of your {{ n_followed }} {{ "stock" if n_followed == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} over {{ per.label }}{% if picked or have_q %} with these filters{% endif %}.</p>
+      <p class="tr-empty">None of your {{ n_followed }} {{ "stock" if n_followed == 1 else "stocks" }} {{ "rose" if st.dir == "up" else "fell" }} {{ "today" if per.key == "today" else "over " ~ per.label }}{% if picked or have_q %} with these filters{% endif %}.</p>
       {% endif %}
     </section>
 

@@ -149,12 +149,20 @@ def money_fn(sym: str):
     return (lambda v: f"{cur}{v:,.0f}" if abs(v) >= 100 else f"{cur}{v:,.2f}"), (lambda v: f"{cur}{v:,.2f}")
 
 
-def detail(r: dict, as_of: str) -> dict:
+def tag_fn(sym: str):
+    """The latest price as written on the chart's "Now" tag: exact to the paisa under 1,000, whole units above (so it always fits)."""
+    cur = catalog.currency_symbol(sym)
+    return lambda v: f"{cur}{v:,.2f}" if abs(v) < 1000 else f"{cur}{v:,.0f}"
+
+
+def detail(r: dict, as_of: str, latest: Optional[float] = None) -> dict:
     """What an opened row shows: the clear chart, the three plain cards (MACD, RSI, averages) and the written details."""
     sym, c = r["symbol"], [float(x) for x in r["closes"]]
     short, full = money_fn(sym)
     read = patterns.read(c, fmt=full) or {}
-    geo = charts.clear_geometry(read["chart"], short, as_of) if read else None
+    geo = charts.clear_geometry(read["chart"], short, as_of, tag=tag_fn(sym), latest=latest) if read else None
+    if geo:
+        geo["live"] = bool(latest)
     n = r["nums"]
     facts = list(read.get("facts", []))
     hl = next((x for x in read.get("patterns", []) if x["k"] in ("breakout", "breakdown")), None)

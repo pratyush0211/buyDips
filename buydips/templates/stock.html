@@ -41,10 +41,14 @@
         <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="symbol" value="{{ symbol }}"><input type="hidden" name="back" value="/stock/{{ symbol }}">
         <p><b>Add to a bucket</b><small>A bucket is a basket of stocks you track together.</small></p>
         <label class="sr-only" for="st-b">Choose a bucket</label>
+        {% set free = [] %}{% for b in my_buckets if not in_buckets.get(b.id) %}{% set _ = free.append(b) %}{% endfor %}
+        {% if free %}
         <select id="st-b" name="bucket">
-          {% for b in my_buckets %}<option value="{{ b.id }}"{% if in_buckets.get(b.id) %} disabled{% endif %}>{{ b.name }}{% if in_buckets.get(b.id) %} (already in){% endif %}</option>{% endfor %}
+          {% for b in free %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}
         </select>
-        <button class="btn btn-primary">Add</button>
+        {% else %}<span class="st-in">Already in {% for b in my_buckets %}<a href="/buckets/{{ b.id }}">{{ b.name }}</a>{{ ", " if not loop.last }}{% endfor %}</span>{% endif %}
+        {% if free %}<button class="btn btn-primary">Add</button>{% endif %}
+        {% if free and my_buckets|length > free|length %}<small class="st-in">Also in {% for b in my_buckets if in_buckets.get(b.id) %}<a href="/buckets/{{ b.id }}">{{ b.name }}</a>{{ ", " if not loop.last }}{% endfor %}</small>{% endif %}
       </form>
       {% else %}
       <p class="st-bucket"><span><b>Add to a bucket</b><small>You have no buckets yet.</small></span><a class="btn btn-ghost" href="/buckets">Create a bucket</a></p>

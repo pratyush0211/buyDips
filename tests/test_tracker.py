@@ -301,3 +301,38 @@ def test_first_visit_guide_matches_the_buttons_on_the_page(client, market, monke
     assert "tm-why" in on and "<b>Why?</b>" in on and 'class="n n5">5</em>' in on
     js = (__import__("pathlib").Path(__file__).parent.parent / "buydips/static/tracker.js").read_text()
     assert "buydips.trackerGuide" in js and "localStorage" in js
+
+
+# ---------------------------------------------------------------- 1D and Today
+
+def test_one_day_ranks_every_stock_by_the_last_close_against_the_one_before(market):
+    assert [p[0] for p in tracker.PERIODS][:3] == ["today", "1d", "1w"] and tracker.parse_period({"p": "1d"})["n"] == 1
+    res = build(market, n=1)
+    got = {r["symbol"]: r["ret"] for r in res["rest"]}
+    assert set(got) == {"TCS.NS", "HDFCBANK.NS", "SUNPHARMA.NS", "AAPL", "NVDA"}                    # the risers: all of them, from stored closes
+    c = [float(x) for x in market["TCS.NS"]["closes"]]
+    assert got["TCS.NS"] == pytest.approx(tracker.change(c, 1))
+
+
+def test_today_uses_live_prices_from_todays_session_and_leaves_out_the_rest(market):
+    q = lambda price, prev, session="2026-12-04": {"price": price, "prev_close": prev, "session": session}        # noqa: E731
+    quotes = {"TCS.NS": q(110.0, 100.0), "INFY.NS": q(95.0, 100.0), "HDFCBANK.NS": q(105.0, 100.0, "2026-12-03"), "AAPL": q(190.0, 200.0, "2026-12-03")}
+    up = build(market, quotes=quotes, n=1)
+    assert names(up["rest"]) == ["TCS.NS"] and up["rest"][0]["ret"] == pytest.approx(10.0)         # HDFC's price is from an older session, NVDA has none
+    down = build(market, quotes=quotes, n=1, direction="down")
+    assert names(down["rest"]) == ["INFY.NS", "AAPL"]                  # each market counts its own newest session: AAPL's 3 Dec is the latest US price we hold
+    mine = build(market, quotes=quotes, n=1, watch={"TCS.NS"}, own_closes={"TCS.NS": [100.0] * 30})
+    assert names(mine["yours"]) == ["TCS.NS"] and mine["rest"] == []
+
+
+def test_the_today_page_says_what_it_covers_and_lists_followed_stocks(client, market):
+    from buydips.data import Quote
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0})
+    today = "2026-12-04"
+    db.save_quotes([Quote("TCS.NS", 110.0, 100.0, 10.0, today), Quote("HDFCBANK.NS", 104.0, 100.0, 4.0, today)])
+    html = client.get("/movers/tracker?p=today").get_data(as_text=True)
+    assert "Today shows stocks that have a live price" in html and "+10.0%" in html and "+4.0%" in html and "HDFC" in html
+    assert 'aria-current="true">Today<' in html and ">1D<" in html
+    assert "Today shows stocks that have a live price" not in client.get("/movers/tracker?p=1d").get_data(as_text=True)

@@ -116,6 +116,8 @@ def test_the_page_has_tags_with_counts_the_trend_control_and_a_clear_open_row(cl
     assert 'style=' not in html.replace('style.css', '')
     body = client.get("/movers/patterns/row?sym=INFY.NS").get_data(as_text=True)
     assert ">MACD<" in body and "What is MACD?" in body and "What is RSI?" in body and "What is an average line?" in body
+    from buydips import tech as _t
+    assert all(_t.INFO[k] in body for k in ("macd", "rsi", "avg"))                     # the explainers carry their words, not an empty box
     assert "Now" in body and "50-day" in body and "Today" in body and "Fading" in body and "The details" in body and "Downtrend" in body
     assert 'style=' not in body and "tx-gm" in body
     assert client.get("/movers/patterns").headers["Cache-Control"] == "private, no-store"
@@ -155,3 +157,16 @@ def test_the_opened_row_fragment_needs_sign_in_and_handles_unknown_or_unreadable
 def test_the_page_script_loads_the_row_when_it_is_opened():
     js = (__import__("pathlib").Path(__file__).parent.parent / "buydips/static/tracker.js").read_text()
     assert '"toggle"' in js and "data-src" in js and "data-loaded" in js and "Couldn" in js
+
+
+def test_the_chart_tag_shows_the_exact_latest_price_and_a_newer_price_extends_the_line():
+    from buydips import charts, patterns
+    c = [100 + i * 0.5 for i in range(260)]
+    read = patterns.read(c)
+    short, full = tech.money_fn("TCS.NS")
+    plain = charts.clear_geometry(read["chart"], short, "2026-12-02", tag=tech.tag_fn("TCS.NS"))
+    assert next(l for l in plain["labels"] if l["kind"] == "price")["text"] == "\u20b9229.50"
+    newer = charts.clear_geometry(read["chart"], short, "2026-12-02", tag=tech.tag_fn("TCS.NS"), latest=240.0)
+    assert next(l for l in newer["labels"] if l["kind"] == "price")["text"] == "\u20b9240.00" and newer["dot_x"] == newer["plot_r"]
+    assert next(l for l in newer["labels"] if l["kind"] == "a50")["text"] == next(l for l in plain["labels"] if l["kind"] == "a50")["text"]   # averages are not moved
+    assert tech.tag_fn("TCS.NS")(12345.6) == "\u20b912,346"

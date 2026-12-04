@@ -1065,8 +1065,8 @@ html, body { overflow-x: clip; }
 .tx-body { padding: 4px 0 18px; }
 .tx-verdict { margin: 0 0 12px; padding: 10px 14px; border-radius: 12px; background: var(--surface-2); font-size: 16px; }
 .tx-verdict.tx-up { background: var(--ok-soft); } .tx-verdict.tx-down { background: var(--down-soft); }
-.tx-fig { margin: 0; }
-.tx-chart { display: block; width: 100%; height: auto; max-width: 640px; background: var(--surface); border-radius: 14px; overflow: visible; }
+.tx-fig { margin: 0; max-width: 430px; }
+.tx-chart { display: block; width: 100%; height: auto; max-width: 430px; background: var(--surface); border-radius: 14px; overflow: visible; }
 .tx-fig figcaption, .tx-legend { margin: 8px 0 14px; color: var(--muted); font-size: 14px; }
 .tx-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; } .tx-axis { stroke: var(--line); stroke-width: 1.5; }
 .tx-tick { fill: var(--muted); font-size: 14px; }
@@ -1157,3 +1157,33 @@ html, body { overflow-x: clip; }
 .tx-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 4px 54px; font-size: 15px; }
 .tx-more a { font-weight: 600; color: var(--brand); text-decoration: none; }
 .tx-more small { color: var(--muted); font-size: 14px; }
+
+/* a bucket's own page: created date, how it has moved, "if you had put in X", a small line per stock, news */
+.bcreated { margin: 4px 0 0; color: var(--muted); font-size: 15px; }
+.bchart, .binv, .bnews { margin-top: 22px; }
+.bch-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.bch-head .lgroup-title { margin: 0; }
+.bch-tabs { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--surface-2); }
+.bch-tabs a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 99px; color: var(--muted); font-size: 14.5px; font-weight: 600; text-decoration: none; }
+.bch-tabs a[aria-current="true"] { background: var(--surface); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.bch-tabs a.off { opacity: .65; }
+.bch-fig { margin: 10px 0 0; padding: 12px 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; }
+.bch-fig figcaption { margin: 6px 8px 0; color: var(--muted); font-size: 14px; line-height: 1.45; }
+.bch { display: block; width: 100%; height: auto; overflow: visible; }
+.bch-grid { stroke: var(--line); stroke-width: 1; stroke-dasharray: 2 4; } .bch-zero { stroke: var(--muted); stroke-width: 1.3; opacity: .6; }
+.bch-tick { fill: var(--muted); font: 500 14px var(--sans); }
+.bch-line { stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; } .bch-dot { stroke: var(--surface); stroke-width: 2; }
+.bch-up.bch-line { stroke: var(--ok); } .bch-down.bch-line { stroke: var(--down); } .bch-up.bch-dot { fill: var(--ok); } .bch-down.bch-dot { fill: var(--down); }
+.bch-up.bch-area { fill: var(--ok); opacity: .12; } .bch-down.bch-area { fill: var(--down); opacity: .12; }
+.binv-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 8px 0 12px; }
+.binv-form label { font-weight: 600; font-size: 15px; }
+.binv-form input[type=number] { width: 9.5em; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--text); font-size: 16px; font-variant-numeric: tabular-nums; }
+.binv-line { margin: 0 0 8px; font-size: 17px; line-height: 1.5; }
+.binv-line b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.bspark { width: 72px; height: 26px; flex: none; } .bspark path { stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.bspark.tone-up { color: var(--ok); } .bspark.tone-down { color: var(--down); }
+.bnews-none { margin: 4px 0 0; }
+
+.st-in { color: var(--muted); font-size: 15px; } .st-in a { color: var(--brand); font-weight: 600; text-decoration: none; }
+
+.tr-note { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--brand-soft); color: var(--text); font-size: 14.5px; line-height: 1.45; }

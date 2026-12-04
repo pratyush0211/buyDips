@@ -102,7 +102,8 @@ def test_signed_in_people_can_add_it_to_a_bucket_and_come_back_to_the_page(clien
     r = client.post("/stock/BHARTIARTL.NS/bucket", data={"csrf": csrf(client, "/stock/BHARTIARTL.NS"), "bucket": str(bid), "symbol": "BHARTIARTL.NS", "back": "/stock/BHARTIARTL.NS"})
     assert r.status_code == 302 and r.headers["Location"].endswith("/stock/BHARTIARTL.NS?saved=bucket")
     assert any(i["symbol"] == "BHARTIARTL.NS" for i in db.bucket_items_for([bid])[bid])
-    assert "(already in)" in client.get("/stock/BHARTIARTL.NS").get_data(as_text=True)
+    again = client.get("/stock/BHARTIARTL.NS").get_data(as_text=True)
+    assert "Already in" in again and f'href="/buckets/{bid}"' in again and "<select" not in again.split("st-bucket")[1].split("</form>")[0]   # no empty drop-down, and no Add button
     evil = client.post("/stock/BHARTIARTL.NS/bucket", data={"csrf": csrf(client, "/stock/BHARTIARTL.NS"), "bucket": str(bid), "symbol": "TCS.NS", "back": "https://evil.example/x"})
     assert "evil.example" not in evil.headers.get("Location", "")
 

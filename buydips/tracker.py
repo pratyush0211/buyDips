@@ -10,7 +10,7 @@ from typing import Dict, Iterable, List, Optional, Set
 
 from . import catalog, config, db, movers, screener, themes
 
-PERIODS = (("1w", 5, "1W", "1 week"), ("2w", 10, "2W", "2 weeks"), ("3w", 15, "3W", "3 weeks"), ("1m", 21, "1M", "1 month"),
+PERIODS = (("today", 1, "Today", "today"), ("1d", 1, "1D", "1 day"), ("1w", 5, "1W", "1 week"), ("2w", 10, "2W", "2 weeks"), ("3w", 15, "3W", "3 weeks"), ("1m", 21, "1M", "1 month"),
            ("2m", 42, "2M", "2 months"), ("3m", 63, "3M", "3 months"), ("6m", 126, "6M", "6 months"))
 UNITS = {"days": 1, "weeks": 5, "months": 21}
 MAX_DAYS = 250
@@ -109,8 +109,8 @@ def synth_mover(sym: str, n: int, closes) -> Optional[dict]:
 
 
 def _label(n: int) -> str:
-    for _, k, _, label in PERIODS:
-        if k == n:
+    for key, k, _, label in PERIODS:
+        if k == n and key != "today":
             return label
     return f"{n} trading days"
 
@@ -131,16 +131,25 @@ for _t in themes.THEMES:
 
 
 def build(cache: Dict[str, dict], *, direction: str, n: int, sizes: Set[str], markets: Set[str], themed: Set[str], q: str, sort: str, watch: Set[str],
-          buckets: Set[str], own_closes: Dict[str, list], cap_by: dict, only_mine: bool = False) -> dict:
+          buckets: Set[str], own_closes: Dict[str, list], cap_by: dict, only_mine: bool = False, quotes: Optional[dict] = None) -> dict:
     """Rank the stocks that moved the chosen way over `n` trading days.
 
     Returns {"yours": [...], "rest": [...], "facets": {...}}. A row is {symbol, name, group, ret, size, size_label, sized, watch, bucket, themes, closes}.
     Four filter groups combine with AND between groups and OR within one: your lists only, size, market, theme. `facets` holds, for every tag, how
-    many stocks would be listed if that tag were chosen with the other groups left as they are, so a count is always what the person would get."""
+    many stocks would be listed if that tag were chosen with the other groups left as they are, so a count is always what the person would get.
+
+    With `quotes` ({symbol: {price, prev_close, session}}) the move is today's: the live price against the last close, for the stocks that have a price
+    from today's session. Only stocks someone follows have one, so this is a shorter list than the market-wide ones."""
     q = q.strip().lower()
+    newest: Dict[str, str] = {}
+    if quotes is not None:
+        for sym, qt in quotes.items():
+            g = (catalog.BY_SYMBOL.get(sym) or {}).get("group")
+            if g and qt["session"] > newest.get(g, ""):
+                newest[g] = qt["session"]
     mine = watch | buckets
     cand: List[dict] = []
-    for sym in (set(cache) | mine):
+    for sym in ((set(quotes) & (set(cache) | mine)) if quotes is not None else (set(cache) | mine)):
         item = catalog.BY_SYMBOL.get(sym)
         if not item or item["type"] != "stock":
             continue
@@ -151,7 +160,13 @@ def build(cache: Dict[str, dict], *, direction: str, n: int, sizes: Set[str], ma
             c = hit["closes"] if hit else None
         if not c:
             continue
-        ret = change(c, n)
+        if quotes is not None:
+            qt = quotes[sym]
+            if qt["session"] != newest.get(item["group"]) or not qt["prev_close"]:
+                continue
+            ret = (qt["price"] / qt["prev_close"] - 1) * 100
+        else:
+            ret = change(c, n)
         if ret is None or (direction == "up" and ret <= 0) or (direction == "down" and ret >= 0):
             continue
         group = item["group"]
@@ -161,7 +176,7 @@ def build(cache: Dict[str, dict], *, direction: str, n: int, sizes: Set[str], ma
                 continue
         if q and not search_hit(q, item["name"], sym):
             continue
-        jump = biggest_day(c, n) > JUMP
+        jump = abs(ret) / 100 > JUMP if quotes is not None else biggest_day(c, n) > JUMP
         if jump and not is_mine:                                     # likely a split or demerger: not ranked, so it cannot fake a move
             continue
         size = movers.size_of(cap_by.get(sym)) if sym in cap_by else "unknown"

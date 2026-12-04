@@ -69,6 +69,7 @@
   <a class="backlink" href="/buckets">Buckets</a>
   <header class="large-head tight">
     <h1>{{ b.name }}</h1>
+    <p class="bcreated">{{ story.created }}</p>
   </header>
 
   {% if changed == "watch_on" %}<div class="notice" role="status">Done. {% if n_added %}{{ n_added }} {{ "stock was" if n_added == 1 else "stocks were" }} added to your Watchlist.{% else %}They were all on your Watchlist already.{% endif %}{% if skipped %} {{ skipped }} didn't fit, because your Watchlist holds up to {{ watch_limit }} stocks.{% endif %}</div>{% endif %}
@@ -94,6 +95,48 @@
   </section>
   {% endif %}
 
+
+  {% if v.n_priced and story.chart %}
+  {% set g = story.chart %}
+  <section class="bchart" aria-labelledby="bch-h">
+    <div class="bch-head">
+      <h2 id="bch-h" class="lgroup-title">How it has moved</h2>
+      <div class="bch-tabs" role="group" aria-label="Period">
+        <a href="?view=since&amp;x={{ story.amount }}"{% if story.mode == "since" %} aria-current="true"{% endif %}{% if not story.since_ok %} class="off"{% endif %}>Since added</a>
+        <a href="?view=3m&amp;x={{ story.amount }}"{% if story.mode == "3m" %} aria-current="true"{% endif %}>Last 3 months</a>
+      </div>
+    </div>
+    <figure class="bch-fig">
+      <svg class="bch" viewBox="0 0 {{ g.w }} {{ g.h }}" role="img" aria-label="The bucket's average move from {{ g.start }} to {{ g.end }}: {{ g.end_text }} so far.">
+        {% for t in g.ticks %}<line class="bch-grid" x1="{{ g.pl }}" x2="{{ g.plot_r }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="bch-tick" x="{{ g.pl - 6 }}" y="{{ t.y + 5 }}" text-anchor="end">{{ t.text }}</text>{% endfor %}
+        <line class="bch-zero" x1="{{ g.pl }}" x2="{{ g.plot_r }}" y1="{{ g.zero_y }}" y2="{{ g.zero_y }}"/>
+        <path class="bch-area bch-{{ g.tone }}" d="{{ g.area }}"/>
+        <path class="bch-line bch-{{ g.tone }}" d="{{ g.line }}" fill="none"/>
+        <circle class="bch-dot bch-{{ g.tone }}" cx="{{ g.dot_x }}" cy="{{ g.dot_y }}" r="4.5"/>
+        {% for l in g.x_labels %}<text class="bch-tick" x="{{ l.x }}" y="{{ g.label_y }}" text-anchor="{{ l.anchor }}">{{ l.text }}</text>{% endfor %}
+      </svg>
+      <figcaption>The average move of the stocks in this bucket, each counted from the day you added it{% if story.mode == "3m" %}. This view shows the last 3 months of each stock instead{% endif %}. Daily closing prices.</figcaption>
+    </figure>
+  </section>
+  {% endif %}
+
+  {% if v.n_priced and story.invest %}
+  {% set iv = story.invest %}
+  <section class="binv" aria-labelledby="binv-h">
+    <h2 id="binv-h" class="lgroup-title">If you had put money in</h2>
+    <form method="get" action="/buckets/{{ b.id }}" class="binv-form">
+      <input type="hidden" name="view" value="{{ story.mode }}">
+      <label for="binv-x">Amount, &#8377;</label>
+      <input id="binv-x" name="x" type="number" inputmode="numeric" min="100" max="1000000000" step="100" value="{{ story.amount }}">
+      <button class="btn btn-ghost btn-sm">Show</button>
+    </form>
+    <p class="binv-line">&#8377;{{ "{:,.0f}".format(iv.amount) }} split equally across {{ iv.n }} {{ "stock" if iv.n == 1 else "stocks" }} on the days you added them would now be about
+      <b class="tone-{{ 'up' if iv.gain >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(iv.value) }}</b>
+      (<span class="tone-{{ 'up' if iv.gain >= 0 else 'down' }}">{{ "+" if iv.gain >= 0 else "−" }}&#8377;{{ "{:,.0f}".format(iv.gain|abs) }}, {{ "%+.1f"|format(iv.pct) }}%</span>).</p>
+    <p class="fine tight">A look back at past prices, before fees, tax and dividends. Dollar stocks ignore currency moves. It describes what already happened and is not advice or a prediction.</p>
+  </section>
+  {% endif %}
+
   {% if v.n_flagged %}
   <div class="flagbanner" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg>
     {{ v.n_flagged }} {{ "stock is" if v.n_flagged == 1 else "stocks are" }} down {{ flag_pct }}% or more since you added {{ "it" if v.n_flagged == 1 else "them" }}.</div>
@@ -110,6 +153,7 @@
       </div>
       </div>
       <div class="lside">
+        {% if r.spark %}<svg class="bspark tone-{{ r.tone }}" viewBox="0 0 {{ r.spark.w }} {{ r.spark.h }}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="{{ r.spark.line }}" fill="none"/></svg>{% endif %}
         <span class="bpct tone-{{ r.tone }}">{{ r.pct_text }}</span>
         <form method="post" action="/buckets/{{ b.id }}/remove" class="rm" data-confirm="Remove {{ r.name }} from this bucket?">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="symbol" value="{{ r.symbol }}">
@@ -119,6 +163,20 @@
     </li>
     {% endfor %}
   </ul>
+  {% endif %}
+
+
+  {% if v.n %}
+  <section class="bnews" aria-labelledby="bnews-h">
+    <h2 id="bnews-h" class="lgroup-title">News on these stocks</h2>
+    {% if story.news %}
+    <ul class="lrows">
+      {% for n in story.news %}
+      <li class="lrow bnews-row"><div class="lmain"><span class="lname"><a class="sl" href="{{ n.path }}">{{ n.headline }}</a></span><span class="lsub">{{ stock_link(n.symbol, n.name, "") }} &middot; {{ n.when }}</span></div></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="lsub bnews-none">Nothing notable this week. We only show news we have checked and found worth a mention. Open a stock to see its latest headlines.</p>{% endif %}
+  </section>
   {% endif %}
 
   {% if v.n %}

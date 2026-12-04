@@ -936,6 +936,13 @@ def quotes_for(symbols) -> Dict[str, dict]:
     return {r["symbol"]: dict(r) for r in rows}
 
 
+def quotes_all() -> Dict[str, dict]:
+    """Every saved latest price (a few hundred to a few thousand rows: only stocks somebody follows have one)."""
+    with _auto() as conn:
+        rows = conn.execute(select(quotes_cache)).mappings().all()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
 def save_quotes(quotes) -> None:
     """Remember the latest price per symbol: one read, then one bulk insert and one bulk update, however many
     symbols there are. `quotes` are objects with symbol, price, prev_close, session."""
