@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% from "_mover_ai.html" import ai %}
-{% from "_mover_card.html" import sparkle_icon %}
+{% from "_mover_card.html" import sparkle_icon, share_icon %}
 {% from "_gsearch.html" import gsearch %}
 {% block title %}{{ item.name }} ({{ item.symbol }}) · buyDips{% endblock %}
 {% block canonical %}<link rel="canonical" href="{{ base_url }}/stock/{{ symbol }}">{% endblock %}
@@ -20,7 +20,9 @@
       <p>{{ symbol }} &middot; {{ item.group }}{% if item.type == "etf" %} &middot; ETF{% endif %}{% if size %} &middot; {{ size }} company{% endif %}</p>
     </div>
     {% if price %}<div class="st-px" data-live="{{ symbol }}"><b data-live-price>{{ price or "" }}</b>{% if day is not none %}<span data-live-chg class="tone-{{ 'up' if day >= 0 else 'down' }}">{{ "%+.2f"|format(day) }}% today</span>{% else %}<span data-live-chg hidden></span>{% endif %}<small data-live-note{% if px_t %} data-t="{{ px_t }}"{% endif %}{% if px_open %} data-open="1"{% endif %}>{{ px_note or ("Close of " ~ as_of) }}</small></div>{% endif %}
+    <button type="button" class="btn btn-ghost btn-sm st-share" data-share data-url="{{ base_url }}/stock/{{ symbol }}" data-title="{{ item.name }}" aria-label="Share {{ item.name }}">{{ share_icon() }} Share</button>
   </header>
+  <p class="fine" data-share-status role="status"></p>
 
   <section class="st-act" aria-label="Add this stock">
     {% if user %}

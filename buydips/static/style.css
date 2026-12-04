@@ -1187,3 +1187,6 @@ html, body { overflow-x: clip; }
 .st-in { color: var(--muted); font-size: 15px; } .st-in a { color: var(--brand); font-weight: 600; text-decoration: none; }
 
 .tr-note { margin: 0 0 10px; padding: 10px 12px; border-radius: 12px; background: var(--brand-soft); color: var(--text); font-size: 14.5px; line-height: 1.45; }
+
+.st-share, .large-head .btn-sm { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.large-head .btn-sm { margin-top: 10px; }

@@ -64,6 +64,16 @@ def test_a_visitor_sees_the_stock_page_with_moves_chart_news_and_a_signup(client
     assert client.get("/stock/NOT-A-STOCK").status_code == 404 and client.get("/stock/%5ENSEI").status_code == 404      # indexes have no page
 
 
+def test_the_stock_page_has_a_share_button_and_the_chart_ends_at_a_price_newer_than_the_last_close(client, no_net):
+    stored()
+    html = client.get("/stock/BHARTIARTL.NS").get_data(as_text=True)
+    assert 'data-share data-url="' in html and "/stock/BHARTIARTL.NS" in html.split("data-share data-url=")[1][:120]
+    from types import SimpleNamespace as NS
+    db.save_quotes([NS(symbol="BHARTIARTL.NS", price=999.0, prev_close=140.0, session="2026-12-03")])
+    after = client.get("/stock/BHARTIARTL.NS").get_data(as_text=True)
+    assert "999" in after.split("tx-chart")[1].split("</svg>")[0]                                  # the chart's "Now" label carries the newer price even though the market is closed
+
+
 def test_signed_in_people_can_add_it_to_the_watchlist_and_remove_it(client, no_net):
     stored()
     sign_in(client)

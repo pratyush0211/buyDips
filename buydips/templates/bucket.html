@@ -70,6 +70,8 @@
   <header class="large-head tight">
     <h1>{{ b.name }}</h1>
     <p class="bcreated">{{ story.created }}</p>
+    {% if share_url %}<button type="button" class="btn btn-ghost btn-sm" data-share data-url="{{ share_url }}" data-title="{{ b.name }}" data-image="/b/{{ b.share_token }}/story.png">Share this bucket</button>
+    {% elif v.n %}<a class="btn btn-ghost btn-sm" href="#share">Share this bucket</a>{% endif %}
   </header>
 
   {% if changed == "watch_on" %}<div class="notice" role="status">Done. {% if n_added %}{{ n_added }} {{ "stock was" if n_added == 1 else "stocks were" }} added to your Watchlist.{% else %}They were all on your Watchlist already.{% endif %}{% if skipped %} {{ skipped }} didn't fit, because your Watchlist holds up to {{ watch_limit }} stocks.{% endif %}</div>{% endif %}
@@ -194,7 +196,7 @@
   {% endif %}
 
   {% if v.n or share_url %}
-  <h2 class="lgroup-title">Share</h2>
+  <h2 class="lgroup-title" id="share">Share</h2>
   {% endif %}
   {% if share_url %}
   <div class="sharebox">

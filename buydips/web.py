@@ -1228,7 +1228,7 @@ def create_app() -> Flask:
             "stock.html", user=user, tab=None, item=item, symbol=symbol, price=px, day=day, px_note=px_note, px_t=px_t, px_open=px_open,
             as_of=datetime.fromisoformat(as_of).strftime("%d %b"), moves=stockpage.moves(closes) if closes else [],
             from_high=(1 - closes[-1] / max(closes[-252:])) * 100 if len(closes) >= 200 else None,
-            size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of, lq["price"] if (lq and lq["open"] and closes) else None) if row else None,
+            size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of, lq["price"] if (lq and closes and (lq["open"] or lq["session"] > as_of[:10])) else None) if row else None,
             info=tech.INFO, watching=symbol in subs,
             alert=subs.get(symbol), alert_default=catalog.default_threshold(symbol), offered=catalog.offered(item), my_buckets=my_buckets, in_buckets=in_buckets,
             saved=saved, ai_on=bool(config.ANTHROPIC_API_KEY and user), why_left=max(0, config.WHY_PER_USER_DAILY - why_used), why_total=config.WHY_PER_USER_DAILY,
