@@ -78,8 +78,8 @@
       <span class="hub-title">Technical patterns</span>
       {% if c.reads %}
       <span class="hub-big">{{ c.reads_new }}</span>
-      <span class="hub-line">{{ "of your stock has" if c.followed == 1 else "of your " ~ c.followed ~ " stocks have" }} something new on {{ "its" if c.followed == 1 else "their" }} chart</span>
-      <span class="hub-sub">MACD, RSI, averages and 52-week range. Facts, not advice</span>
+      <span class="hub-line">{{ "of your stock has" if c.reads == 1 else "of your " ~ c.reads ~ " stocks have" }} something new on {{ "its" if c.reads == 1 else "their" }} chart</span>
+      <span class="hub-sub">{% if c.followed > c.reads %}{{ c.followed - c.reads }} too new to read &middot; {% endif %}MACD, RSI, averages and 52-week range. Facts, not advice</span>
       {% else %}
       <span class="hub-big hub-soft">&mdash;</span>
       <span class="hub-line">{{ "Charts appear once your stocks have about three months of prices" if c.followed else "Follow stocks to read their charts" }}</span>

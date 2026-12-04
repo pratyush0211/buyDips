@@ -18,6 +18,14 @@ FRIDAY = date(2026, 11, 27)
 SATURDAY = date(2026, 11, 28)
 
 
+@pytest.fixture(autouse=True)
+def pinned_today(monkeypatch):
+    """The sample prices end on a fixed Friday, so the page works out "today" as that weekend; otherwise they go stale as real time passes."""
+    from buydips import movers as _movers
+    real = _movers.live_results
+    monkeypatch.setattr(_movers, "live_results", lambda perf, symbols, today=None: real(perf, symbols, today or SATURDAY))
+
+
 def series(a1, a2, a3, base=100.0, vol=1_000_000.0, end=FRIDAY, days=300):
     """Daily rows ending on `end` (a Friday): flat at `base`, then weekly closes a3 (two weeks before the latest week), a2, a1."""
     c3 = base
@@ -1373,7 +1381,7 @@ def test_the_cards_show_live_headlines_from_stored_results(client):
     assert "1 rising" in html and "2 falling" in html
     assert "1</span>\n      <span class=\"hub-line\">bucket, 2 stocks" in html or "bucket, 2 stocks" in html
     assert 'href="/movers/tracker?only=1"' in html and "of 3</small>" in html                                    # two watched plus one more from the bucket
-    assert "of your 3 stocks have something new on their chart" in html
+    assert "of your stock has something new on its chart" in html and "2 too new to read" in html     # only TCS has a year of prices; the other two are named as too new
 
 
 def test_welcome_and_email_notes_are_forwarded_from_the_hub_to_the_tracker(client):
