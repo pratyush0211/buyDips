@@ -19,7 +19,7 @@
       <h1>{{ item.name }}</h1>
       <p>{{ symbol }} &middot; {{ item.group }}{% if item.type == "etf" %} &middot; ETF{% endif %}{% if size %} &middot; {{ size }} company{% endif %}</p>
     </div>
-    {% if price %}<div class="st-px"><b>{{ price }}</b>{% if day is not none %}<span class="tone-{{ 'up' if day >= 0 else 'down' }}">{{ "%+.2f"|format(day) }}% today</span>{% endif %}<small>Close of {{ as_of }}</small></div>{% endif %}
+    {% if price %}<div class="st-px" data-live="{{ symbol }}"><b data-live-price>{{ price or "" }}</b>{% if day is not none %}<span data-live-chg class="tone-{{ 'up' if day >= 0 else 'down' }}">{{ "%+.2f"|format(day) }}% today</span>{% else %}<span data-live-chg hidden></span>{% endif %}<small data-live-note{% if px_t %} data-t="{{ px_t }}"{% endif %}{% if px_open %} data-open="1"{% endif %}>{{ px_note or ("Close of " ~ as_of) }}</small></div>{% endif %}
   </header>
 
   <section class="st-act" aria-label="Add this stock">
@@ -98,4 +98,4 @@
   <p class="fine">Information only. It is not advice to buy or sell. Charts describe what already happened; when we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move. Prices come from a third-party source and may be delayed.</p>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script><script src="{{ static('live.js') }}" defer></script>{% endblock %}

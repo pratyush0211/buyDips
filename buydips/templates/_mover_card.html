@@ -5,7 +5,7 @@
 {% macro mover_card(r, ai_on) %}
 <li class="mv-card tone-{{ r.tone }}" id="s-{{ r.symbol|replace('.', '-') }}">
   <div class="mv-top">
-    <div class="lident">{{ icon(r.symbol) }}<div class="lmain"><span class="lname">{{ r.name }}</span><span class="lsub">{{ r.symbol }} &middot; {{ r.market }}{% if r.mine %} <b class="mv-yours">Yours</b>{% endif %}</span></div></div>
+    <div class="lident">{{ icon(r.symbol) }}<div class="lmain">{{ stock_link(r.symbol, r.name, "lname", stretch=True) }}<span class="lsub">{{ r.symbol }} &middot; {{ r.market }}{% if r.mine %} <b class="mv-yours">Yours</b>{% endif %}</span></div></div>
     <div class="mv-fig"><span class="mv-big">{{ r.move_text }}</span><span class="mv-over">{{ r.over }}</span></div>
   </div>
   {% if r.chart %}

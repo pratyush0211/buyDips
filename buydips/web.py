@@ -14,9 +14,9 @@ from typing import List, Optional
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from flask import Flask, Response, abort, g, redirect, render_template, request, send_from_directory, session, url_for
+from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import briefs, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -66,6 +66,17 @@ def _fetch_quotes(symbols: list) -> dict:
 
 
 from . import icons  # noqa: E402
+from markupsafe import Markup, escape  # noqa: E402
+
+
+def _stock_link(symbol: str, name: str, cls: str = "", stretch: bool = False, blank: bool = False):
+    """A stock's name as a link to its own page (the whole card when `stretch`), or plain text for anything without a page, like an index."""
+    item = catalog.BY_SYMBOL.get(symbol)
+    if not item or item["type"] not in catalog.TRADED:
+        return Markup('<span class="%s">%s</span>') % (cls, name)
+    extra = ' target="_blank" rel="noopener"' if blank else ""
+    return Markup('<a class="%s sl%s" href="/stock/%s"%s>%s</a>') % (cls, " sl-card" if stretch else "", symbol, Markup(extra), name)
+
 
 
 def _build_catalog_json() -> bytes:
@@ -255,7 +266,7 @@ def create_app() -> Flask:
 
     app.jinja_env.globals.update(
         static=static, csrf_token=csrf_token, contact_email=config.CONTACT_EMAIL,
-        base_url=config.BASE_URL, icon=icons.badge
+        base_url=config.BASE_URL, icon=icons.badge, stock_link=_stock_link
     )
 
     _img_hits: list = []
@@ -1184,9 +1195,14 @@ def create_app() -> Flask:
         cap = cap_by.get(symbol)
         cur = catalog.currency_symbol(symbol)
         day = stockpage.day_change(closes) if closes else None
+        px, px_note, px_t, px_open = (f"{cur}{closes[-1]:,.2f}" if closes else None), None, None, False
+        lq = live.get([symbol], refresh=False).get(symbol)                       # a saved price newer than the close, if there is one
+        if lq and (not closes or lq["session"] >= as_of[:10]):
+            px, day, px_t, px_open = f"{cur}{lq['price']:,.2f}", lq["chg"], lq["t"], lq["open"]
+            px_note = f"Close of {datetime.fromisoformat(lq['session']).strftime('%d %b')}" if not lq["open"] else "Updating"
         saved = request.args.get("saved") if request.args.get("saved") in ("watch", "unwatch", "bucket") else None
         page = render_template(
-            "stock.html", user=user, tab=None, item=item, symbol=symbol, price=(f"{cur}{closes[-1]:,.2f}" if closes else None), day=day,
+            "stock.html", user=user, tab=None, item=item, symbol=symbol, price=px, day=day, px_note=px_note, px_t=px_t, px_open=px_open,
             as_of=datetime.fromisoformat(as_of).strftime("%d %b"), moves=stockpage.moves(closes) if closes else [],
             from_high=(1 - closes[-1] / max(closes[-252:])) * 100 if len(closes) >= 200 else None,
             size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of) if row else None,
@@ -1853,6 +1869,18 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "public, max-age=86400"
         resp.add_etag()
         return resp.make_conditional(request)
+
+    @app.route("/api/quotes")
+    def api_quotes():
+        """Saved prices for up to a few dozen stocks, for the pages' live-price script. Answers from the shared table; an open market's stale price is
+        refreshed in the background for the next call, so no visitor ever waits on Yahoo and the load on Yahoo does not grow with visitors."""
+        syms = [x for x in request.args.get("s", "").split(",") if x][:config.LIVE_MAX_SYMBOLS]
+        got = live.get(syms)
+        out = {sym: {"p": round(v["price"], 2), "c": round(v["chg"], 2), "t": v["t"], "o": int(v["open"]), "a": int(v["age"]), "d": v["session"], "cur": catalog.currency_symbol(sym)}
+               for sym, v in got.items()}
+        resp = jsonify(out)
+        resp.headers["Cache-Control"] = "private, max-age=15"
+        return resp
 
     @app.route("/readyz")
     def readyz():

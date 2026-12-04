@@ -30,6 +30,9 @@ def no_live_prices(monkeypatch):
     """No test reaches Yahoo by accident: opening the Movers page tries to refresh followed stocks' prices, which here finds none."""
     from buydips.data import YahooProvider
     monkeypatch.setattr(YahooProvider, "history", lambda self, symbols, *a, **k: {})
+    monkeypatch.setattr(YahooProvider, "fetch", lambda self, symbols: {})                   # nor are live prices
+    from buydips import live
+    live.forget()
     from buydips import data
     monkeypatch.setattr(data, "market_caps", lambda symbols, **k: {})                # nor are company sizes looked up
     monkeypatch.setattr(data, "stock_facts", lambda symbols, **k: {})                # nor stock details

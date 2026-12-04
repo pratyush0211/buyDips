@@ -1,7 +1,7 @@
 {% macro brief_card(b, full=False) %}
 <article class="bcard">
   <div class="bc-top">
-    <div class="lident">{{ icon(b.symbol) }}<div class="lmain"><span class="lname">{{ b.name }}</span><span class="lsub">{{ b.symbol }} &middot; {{ b.day_label }}</span></div></div>
+    <div class="lident">{{ icon(b.symbol) }}<div class="lmain"><span class="lname">{{ stock_link(b.symbol, b.name, "") }}</span><span class="lsub">{{ b.symbol }} &middot; {{ b.day_label }}</span></div></div>
     {% if b.move %}<div class="lside"><span class="bpct tone-{{ b.tone }}">{{ b.move }}</span><span class="lsub">past year</span></div>{% endif %}
   </div>
   {% if b.signals %}<div class="chips">{% for s in b.signals[:3] %}<span class="chip">{{ s }}</span>{% endfor %}</div>{% endif %}

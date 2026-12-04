@@ -17,7 +17,7 @@
       <li class="lrow">
         <div class="lident">{{ icon(r.symbol) }}
         <div class="lmain">
-          <span class="lname">{{ r.name }}</span>
+          <span class="lname">{{ stock_link(r.symbol, r.name, "") }}</span>
           <span class="lsub">{% if r.detail %}{{ r.detail }}{% else %}{{ r.symbol }}{% endif %}{% if r.level %} &middot; level {{ r.level }}{% endif %}</span>
         </div>
         </div>

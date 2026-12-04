@@ -1014,7 +1014,7 @@ def test_the_lists_can_be_ordered_best_first_by_biggest_move_or_a_to_z_and_the_c
     sign_in(client)
     db.save_movers("2026-11-28", [{**result("INFY.NS", score=20.0), "move": 9.0}, {**result("TCS.NS", score=5.0), "move": 14.0}, {**result("WIPRO.NS", score=12.0), "move": 11.0}])
     names = lambda html: [n for n in ("Infosys", "Tata Consultancy", "Wipro") if n in html]
-    pos = lambda html: sorted(names(html), key=lambda n: html.index(f'class="lname">{n}'))
+    pos = lambda html: sorted(names(html), key=lambda n: re.search(rf'class="lname[^"]*"[^>]*>{n}', html).start())
     page = lambda q="": client.get("/movers/streaks" + q).get_data(as_text=True)
     assert pos(page()) == ["Infosys", "Wipro", "Tata Consultancy"]                             # best first: the existing order
     assert pos(page("?sort=move")) == ["Tata Consultancy", "Wipro", "Infosys"]                 # biggest move first
@@ -1452,3 +1452,20 @@ def test_settings_links_to_the_terms_and_the_hub_names_match_where_cards_go(clie
     assert 'href="/terms"' in client.get("/settings").get_data(as_text=True)
     hub = client.get("/movers").get_data(as_text=True)
     assert "Your stocks" in hub and "See the charts" in hub and "chart read" not in hub
+
+
+def test_stock_cards_lead_to_the_stock_page_and_indexes_stay_plain_text(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_subscriptions(uid, {"TCS.NS": 3.0, "^NSEI": 3.0})
+    bid = db.create_bucket(uid, "Dips", limit=10)
+    db.add_bucket_items(bid, [("TCS.NS", 100.0)], limit=25)
+    _store_closes("TCS.NS", [100 + i * 0.5 for i in range(260)])
+    db.save_movers("2026-11-28", [result("INFY.NS", "up", 2, 6.0)])
+    for path in ("/movers/streaks", "/movers/tracker", "/movers/patterns", f"/buckets/{bid}", "/watchlist"):
+        html = client.get(path).get_data(as_text=True)
+        assert 'href="/stock/TCS.NS"' in html or 'href="/stock/INFY.NS"' in html, path
+    assert 'href="/stock/^NSEI"' not in client.get("/watchlist").get_data(as_text=True)
+    from buydips.web import _stock_link
+    assert 'href="/stock/AAPL"' in str(_stock_link("AAPL", "Apple", "x", stretch=True)) and "sl-card" in str(_stock_link("AAPL", "Apple", "x", stretch=True))
+    assert "href" not in str(_stock_link("^NSEI", "Nifty 50", "x"))

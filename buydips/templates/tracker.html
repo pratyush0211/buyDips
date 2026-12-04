@@ -22,7 +22,7 @@
     <div class="tr-main">
       {{ icon(r.symbol) }}
       <div class="tr-id">
-        <span class="tr-name">{{ r.name }}</span>
+        {{ stock_link(r.symbol, r.name, "tr-name", stretch=True) }}
         <span class="tr-meta">{{ r.symbol }} &middot; {{ r.group }}
           {% if r.watch %}<b class="tr-pill tr-pill-w">Watchlist</b>{% endif %}{% if r.bucket %}<b class="tr-pill tr-pill-b">Bucket</b>{% endif %}
           {% if r.size == "small" %}<b class="tr-pill tr-pill-s">Small company</b>{% elif r.sized %}<b class="tr-pill">{{ r.size_label }}</b>{% endif %}{% if r.dvr %}<b class="tr-pill">Differential voting share</b>{% endif %}{% if r.jump %}<b class="tr-pill tr-pill-s" title="One day moved by more than a third, which is usually a split or demerger, so the percentage may not be a real gain or loss">May include a split</b>{% endif %}</span>

@@ -4,7 +4,7 @@
   <label class="item-main">
     <input type="checkbox" class="switch" name="sym" value="{{ it.symbol }}" {% if on %}checked{% endif %}>
     {{ icon(it.symbol) }}
-    <span class="item-text"><span class="item-name">{{ it.name }}</span><span class="item-sym">{{ it.symbol }}{% if it.retired %} &middot; no longer offered to new followers{% endif %}</span></span>
+    <span class="item-text">{{ stock_link(it.symbol, it.name, "item-name", blank=True) }}<span class="item-sym">{{ it.symbol }}{% if it.retired %} &middot; no longer offered to new followers{% endif %}</span></span>
   </label>
   <button type="button" class="thr-chip" aria-expanded="false" aria-label="Change the alert level for {{ it.name }}">Alert &minus;<span class="thr-val">{{ '%g' % (subs[it.symbol] if on else (lvl if (lvl and it.type != 'index') else default_threshold(it.symbol))) }}</span>%</button>
   <div class="thr">

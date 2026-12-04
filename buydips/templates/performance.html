@@ -38,7 +38,7 @@
   <ul class="lrows perf">
     {% for r in m.rows %}
     <li class="lrow">
-      <div class="lident">{{ icon(r.symbol) }}<div class="lmain"><span class="lname">{{ r.name }}</span>
+      <div class="lident">{{ icon(r.symbol) }}<div class="lmain"><span class="lname">{{ stock_link(r.symbol, r.name, "") }}</span>
         <span class="lsub">{% if r.r1w is none and r.r1m is none %}Not enough history yet{% else %}1W {{ pct(r.r1w) }} &middot; 3M {{ pct(r.r3m) }} &middot; 1Y {{ pct(r.r1y) }}{% endif %}</span>
         {% if r.from_high is not none and r.from_high < -0.05 %}<span class="lsub">{{ "%.0f"|format(-r.from_high) }}% below its 1-year high</span>{% endif %}
       </div></div>

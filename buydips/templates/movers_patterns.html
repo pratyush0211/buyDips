@@ -23,7 +23,7 @@
         <div class="tr-main">
           {{ icon(r.symbol) }}
           <div class="tr-id">
-            <span class="tr-name">{{ r.name }}</span>
+            {{ stock_link(r.symbol, r.name, "tr-name") }}
             <span class="tr-meta">{{ r.symbol }} &middot; {{ r.group }}{% if r.watch %}<b class="tr-pill tr-pill-w">Watchlist</b>{% endif %}{% if r.bucket %}<b class="tr-pill tr-pill-b">Bucket</b>{% endif %}</span>
           </div>
           <div class="tr-fig">
@@ -40,6 +40,7 @@
         <span class="tx-open" aria-hidden="true"></span>
       </summary>
       <div class="tx-body" data-src="/movers/patterns/row?sym={{ r.symbol }}"><p class="tx-small">Loading the chart&hellip;</p><noscript><p class="tx-small"><a href="/movers/patterns/row?sym={{ r.symbol }}">Open the chart for {{ r.name }}</a></p></noscript></div>
+      <p class="tx-more"><a href="/stock/{{ r.symbol }}">Open the {{ r.name }} page <i aria-hidden="true">&rsaquo;</i></a> <small>Price, moves, news and your lists</small></p>
     </details>
   </li>
 {% endmacro %}

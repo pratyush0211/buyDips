@@ -1146,3 +1146,14 @@ html, body { overflow-x: clip; }
 .st-news { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
 .st-news li { display: flex; flex-direction: column; gap: 2px; padding: 12px 16px; font-size: 16px; line-height: 1.4; } .st-news li + li { border-top: .5px solid var(--line); } .st-news small { color: var(--muted); font-size: 14px; }
 .st .tx-body-in { padding-top: 0; }
+
+/* a stock's name is a link to its own page; on list cards the link covers the whole card, and buttons and links inside stay tappable above it */
+.sl { color: inherit; text-decoration: none; }
+.sl:hover { text-decoration: underline; text-underline-offset: 3px; }
+.sl:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 4px; }
+.sl-card::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.tr-row:has(.sl-card), .mv-card:has(.sl-card) { cursor: pointer; }
+.tr-row .tr-actions, .tr-row .mv-ai, .mv-card button, .mv-card .mv-ai, .mv-card a:not(.sl-card), .tr-row button, .tr-row .mv-ai a { position: relative; z-index: 1; }
+.tx-more { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 6px 0 4px 54px; font-size: 15px; }
+.tx-more a { font-weight: 600; color: var(--brand); text-decoration: none; }
+.tx-more small { color: var(--muted); font-size: 14px; }
