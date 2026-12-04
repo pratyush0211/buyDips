@@ -325,9 +325,34 @@ def _auto():
     return engine().connect().execution_options(isolation_level="AUTOCOMMIT")
 
 
+_ttl: Dict[str, tuple] = {}
+_ttl_lock = threading.Lock()
+
+
+def cached(key: str, seconds: float, fn):
+    """fn()'s result, kept in this process for `seconds`. For reads that change rarely and cost a long round trip to fetch (company sizes, saved briefs).
+    A write that changes the data calls forget_cache with the key's prefix, so this process never serves its own stale write."""
+    now = time.monotonic()
+    with _ttl_lock:
+        hit = _ttl.get(key)
+    if hit and now - hit[0] < seconds:
+        return hit[1]
+    value = fn()
+    with _ttl_lock:
+        _ttl[key] = (now, value)
+    return value
+
+
+def forget_cache(prefix: str = "") -> None:
+    with _ttl_lock:
+        for k in [k for k in _ttl if k.startswith(prefix)]:
+            del _ttl[k]
+
+
 def reset_engine(url: Optional[str] = None) -> None:
     """Point at a different database (used by tests)."""
     global _engine
+    forget_cache()
     if _engine is not None:
         _engine.dispose()
     _engine = _make_engine(url or config.DATABASE_URL)
@@ -583,6 +608,7 @@ def get_subscriptions(user_id: int) -> Dict[str, float]:
 
 
 def set_subscriptions(user_id: int, items: Dict[str, float]) -> None:
+    forget_cache("followed")
     with engine().begin() as conn:
         conn.execute(delete(subscriptions).where(subscriptions.c.user_id == user_id))
         if items:
@@ -818,6 +844,7 @@ def set_also_watch(bucket_id: int, on: bool) -> None:
 def watch_missing(user_id: int, symbols, threshold_for, limit: int) -> Dict[str, list]:
     """Put each of `symbols` the person does not already watch on their watchlist at `threshold_for(symbol)`, up to `limit`
     stocks in all. Stocks already watched keep their own alert level. Returns {"added": [...], "full": [...]}."""
+    forget_cache("followed")
     out = {"added": [], "full": []}
     with engine().begin() as conn:
         conn.execute(select(users.c.id).where(users.c.id == user_id).with_for_update())
@@ -870,6 +897,7 @@ def rename_bucket(bucket_id: int, name: str) -> None:
 
 
 def delete_bucket(bucket_id: int) -> None:
+    forget_cache("followed")
     with engine().begin() as conn:
         conn.execute(delete(bucket_items).where(bucket_items.c.bucket_id == bucket_id))
         conn.execute(delete(buckets).where(buckets.c.id == bucket_id))
@@ -891,6 +919,7 @@ def add_bucket_items(bucket_id: int, items, limit: Optional[int] = None) -> Dict
     """Add several stocks in ONE transaction. `items` is [(symbol, added_price)]. Returns {symbol: "added" | "exists" |
     "full"}. Each limit and duplicate check is part of its INSERT statement, and the bucket row is locked first on
     Postgres, so simultaneous requests can't overshoot the limit or double up."""
+    forget_cache("followed")
     cap = limit if limit is not None else 10 ** 9
     mine = bucket_items.c.bucket_id == bucket_id
     out: Dict[str, str] = {}
@@ -923,6 +952,7 @@ def add_bucket_item(bucket_id: int, symbol: str, added_price: Optional[float], l
 
 
 def remove_bucket_item(bucket_id: int, symbol: str) -> None:
+    forget_cache("followed")
     with _auto() as conn:
         conn.execute(delete(bucket_items).where((bucket_items.c.bucket_id == bucket_id) & (bucket_items.c.symbol == symbol)))
 
@@ -979,9 +1009,20 @@ def _followed_by(user_id: int):
 
 
 def perf_for_followed(user_id: int) -> Dict[str, dict]:
-    """perf_for for everything this person follows, in one statement."""
+    """perf_for for everything this person follows, in one statement. The rows carry a year of prices each, so a person's set is kept for 45 seconds in
+    this process (cleared when prices or their lists are written here) rather than fetched again by every page they open."""
+    def read():
+        with _auto() as conn:
+            rows = conn.execute(select(perf_cache).where(perf_cache.c.symbol.in_(_followed_by(user_id).scalar_subquery()))).mappings().all()
+        return {r["symbol"]: dict(r) for r in rows}
+    return dict(cached(f"followed:{user_id}", 45, read))
+
+
+def perf_for_bucket(bucket_id: int) -> Dict[str, dict]:
+    """perf_for the stocks in one bucket, in one statement (so a page can ask for it at the same time as the bucket itself)."""
     with _auto() as conn:
-        rows = conn.execute(select(perf_cache).where(perf_cache.c.symbol.in_(_followed_by(user_id).scalar_subquery()))).mappings().all()
+        syms = select(bucket_items.c.symbol).where(bucket_items.c.bucket_id == bucket_id).scalar_subquery()
+        rows = conn.execute(select(perf_cache).where(perf_cache.c.symbol.in_(syms))).mappings().all()
     return {r["symbol"]: dict(r) for r in rows}
 
 
@@ -997,9 +1038,12 @@ def perf_stale_in(perf: Dict[str, dict], symbols, max_age_hours: int = 20) -> li
 
 
 def all_caps() -> Dict[str, float]:
-    """{symbol: market value in US dollars} for every stock whose size we know. A few thousand small rows at most."""
-    with _auto() as conn:
-        return {r[0]: r[1] for r in conn.execute(select(caps.c.symbol, caps.c.cap_usd))}
+    """{symbol: market value in US dollars} for every stock whose size we know. A few thousand small rows, changed only by the nightly run, so
+    each web process keeps them for ten minutes instead of fetching them (half a second) on every page."""
+    def read():
+        with _auto() as conn:
+            return {r[0]: r[1] for r in conn.execute(select(caps.c.symbol, caps.c.cap_usd))}
+    return dict(cached("caps", 600, read))
 
 
 def caps_missing(symbols, max_age_days: int) -> list:
@@ -1017,6 +1061,7 @@ def caps_missing(symbols, max_age_days: int) -> list:
 
 def save_caps(found: Dict[str, float]) -> None:
     """Remember sizes: replaces any older figure for the same symbols, in one transaction."""
+    forget_cache("caps")
     if not found:
         return
     now = _now()
@@ -1151,6 +1196,7 @@ def perf_stale(symbols, max_age_hours: int = 20) -> list:
 def save_perf(rows: Dict[str, Optional[dict]]) -> None:
     """Replace the figures for each symbol. A symbol with no usable history is stored empty, so it isn't retried every
     hour. One delete and one bulk insert."""
+    forget_cache("followed")
     if not rows:
         return
     keys = ("last_date", "last_price", "r1w", "r1m", "r3m", "r1y", "from_high", "series", "signals")
@@ -1167,6 +1213,7 @@ RUN_MARK = "_run"
 
 
 def save_brief(symbol: str, day: str, worthy: bool, material: int, headline: Optional[str], body: Optional[dict]) -> None:
+    forget_cache("briefs")
     with engine().begin() as conn:
         conn.execute(delete(briefs).where(briefs.c.created_at < _now() - timedelta(days=30)))   # tidy up
         conn.execute(delete(briefs).where((briefs.c.symbol == symbol) & (briefs.c.day == day)))
@@ -1299,10 +1346,13 @@ def movers_latest(span: str, user_id: int) -> List[dict]:
 
 
 def briefs_since(since_day: str) -> List[dict]:
-    """Every saved brief (notable or not) from `since_day` on, oldest first. A few hundred rows at most, and the same for everyone."""
-    with _auto() as conn:
-        rows = conn.execute(select(briefs).where((briefs.c.day >= since_day) & (briefs.c.symbol != "_run")).order_by(briefs.c.day)).mappings().all()
-    return [_brief_row(r) for r in rows]
+    """Every saved brief (notable or not) from `since_day` on, oldest first. A few hundred rows at most, and the same for everyone, so each web
+    process keeps them for two minutes."""
+    def read():
+        with _auto() as conn:
+            rows = conn.execute(select(briefs).where((briefs.c.day >= since_day) & (briefs.c.symbol != "_run")).order_by(briefs.c.day)).mappings().all()
+        return [_brief_row(r) for r in rows]
+    return list(cached(f"briefs:{since_day}", 120, read))
 
 
 def bucket_items_for_user(user_id: int) -> Dict[int, List[dict]]:

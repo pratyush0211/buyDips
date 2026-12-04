@@ -1,0 +1,5 @@
+{% if news %}
+<ul class="st-news">{% for n in news %}<li><span>{{ n.title }}</span>{% if n.ago %}<small>{{ n.ago }}</small>{% endif %}</li>{% endfor %}</ul>
+<p class="st-sub">Headlines from Google News. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">See them all</a></p>
+{% elif news_busy %}<p class="mv-calm">News is busy right now. Try again in a few minutes, or <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">search Google News</a>.</p>
+{% else %}<p class="mv-calm">No headlines in the last two weeks. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">Search Google News</a></p>{% endif %}

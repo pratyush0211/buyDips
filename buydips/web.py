@@ -194,6 +194,7 @@ def create_app() -> Flask:
     )
     db.init_db()
     db.keep_warm()
+    tracker.preload()                                                       # the market list loads in the background, before the first visitor needs it
 
     # ---------- helpers ----------
 
@@ -646,12 +647,14 @@ def create_app() -> Flask:
     def bucket_page(bucket_id):
         uid = session.get("uid")
         if not uid or not 0 < bucket_id < 2**31:
-            user, rest = (current_user(), [None, {}, {}]) if uid else (None, [])
+            user, rest = (current_user(), [None, {}, {}, {}, []]) if uid else (None, [])
         else:
-            user, rest = _load(lambda: db.get_bucket(uid, bucket_id), lambda: db.bucket_items_for([bucket_id]), lambda: db.quotes_for_buckets(uid, bucket_id))
+            since7 = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
+            user, rest = _load(lambda: db.get_bucket(uid, bucket_id), lambda: db.bucket_items_for([bucket_id]), lambda: db.quotes_for_buckets(uid, bucket_id),
+                               lambda: db.perf_for_bucket(bucket_id), lambda: db.briefs_since(since7))      # all at once: each is a round trip to a far database
         if not user:
             return redirect(url_for("index"))
-        b, by_bucket, quotes = rest
+        b, by_bucket, quotes, bucket_perf, brief_rows = rest
         if not b:
             abort(404)
         _seen("buckets")
@@ -664,7 +667,7 @@ def create_app() -> Flask:
                        and q in catalog.search_text(i)][:12]
         popular = [catalog.BY_SYMBOL[x] for x in _POPULAR if x in catalog.BY_SYMBOL and x not in have] if not items and not q else []
         view = bucketmath.view(items, quotes)
-        story = _bucket_story(b, items, view, request.args.get("view"), request.args.get("x"))
+        story = _bucket_story(b, items, view, request.args.get("view"), request.args.get("x"), bucket_perf, brief_rows)
         return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=view, story=story,
                                synced=_synced_text(quotes), q=q, results=results, flag_pct=f"{config.BUCKET_FLAG_PCT:g}",
                                full=len(items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
@@ -672,11 +675,10 @@ def create_app() -> Flask:
                                watch_limit=config.MAX_WATCHLIST_ITEMS,
                                share_url=f"{config.BASE_URL}/b/{b['share_token']}" if b.get("share_token") else None)
 
-    def _bucket_story(b: dict, items: list, view: dict, mode_arg, amount_arg) -> dict:
+    def _bucket_story(b: dict, items: list, view: dict, mode_arg, amount_arg, perf: dict, brief_rows: list) -> dict:
         """The bucket's own history for its page: created date, the chart, a small line per stock, "if you had put in X" and the saved news. Built
         from stored daily closes and quotes only, so opening the page never waits on a data provider."""
         syms = [i["symbol"] for i in items]
-        perf = db.perf_for(syms) if syms else {}
         by_sym = {i["symbol"]: i for i in items}
         series = {s: bucketstory.series_of(perf.get(s)) for s in syms}
         since = {s: bucketstory.path_since(series[s], by_sym[s]["added_at"]) for s in syms}
@@ -692,7 +694,6 @@ def create_app() -> Flask:
         except ValueError:
             amount = 10000.0
         amount = min(max(amount, 100.0), 1e9)
-        brief_rows = db.briefs_since((datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()) if syms else []
         return {"created": bucketstory.age_text(b["created_at"]), "mode": mode, "chart": bucketstory.chart(points) if points else None,
                 "since_ok": len(avg_since) >= bucketstory.MIN_POINTS, "amount": int(amount) if amount == int(amount) else amount,
                 "invest": bucketstory.invested(amount, [r["pct"] for r in view["rows"]]), "news": _news_cards(set(syms), brief_rows)}
@@ -1003,15 +1004,14 @@ def create_app() -> Flask:
         user = current_user()
         if not user:
             return redirect(url_for("index"))
-        subs = db.get_subscriptions(user["id"])
-        model = performance.build(subs, db.perf_for(list(subs) + list(performance.BENCH.values())))
-        text = performance.template_summary(model) if subs else ""
-        found = db.worthy_briefs(list(subs), briefs.since_day())
-        perf = db.perf_for(list(found))
-        cards = sorted((briefs.view(s, b, perf.get(s)) for s, b in found.items()), key=lambda v: (-v["material"], v["name"]))
         today = datetime.now(timezone.utc).date().isoformat()
-        looked = db.briefs_on(subs, today)
-        status = {"ran": db.brief_run_done(today), "followed": len([s for s in subs if catalog.BY_SYMBOL.get(s, {}).get("type") != "index"]),
+        subs, own_perf, bench_perf = db.parallel(lambda: db.get_subscriptions(user["id"]), lambda: db.perf_for_followed(user["id"]), lambda: db.perf_for(list(performance.BENCH.values())))
+        found, looked, ran = db.parallel(lambda: db.worthy_briefs(list(subs), briefs.since_day()), lambda: db.briefs_on(subs, today), lambda: db.brief_run_done(today))
+        perf = {**own_perf, **bench_perf}
+        model = performance.build(subs, perf)
+        text = performance.template_summary(model) if subs else ""
+        cards = sorted((briefs.view(s, b, perf.get(s)) for s, b in found.items()), key=lambda v: (-v["material"], v["name"]))
+        status = {"ran": ran, "followed": len([s for s in subs if catalog.BY_SYMBOL.get(s, {}).get("type") != "index"]),
                   "researched": len(looked)}
         token = user.get("perf_share_token")
         return render_template("performance.html", user=user, tab="watchlist", m=model, summary=text, cards=cards, pct=performance.pct, status=status,
@@ -1193,10 +1193,12 @@ def create_app() -> Flask:
             abort(404)
         uid = session.get("uid")
         if uid:
-            user, (subs, my_buckets, perf, cap_by, why_used) = _load(
-                lambda: db.get_subscriptions(uid), lambda: db.list_buckets(uid), lambda: db.perf_for([symbol]), db.all_caps, lambda: db.reads_used_today(uid, "why"))
+            user, (subs, my_buckets, perf, cap_by, why_used, bucket_rows, lq_all) = _load(
+                lambda: db.get_subscriptions(uid), lambda: db.list_buckets(uid), lambda: db.perf_for([symbol]), db.all_caps, lambda: db.reads_used_today(uid, "why"),
+                lambda: db.bucket_items_for_user(uid), lambda: live.get([symbol], refresh=False))          # one round of reads, not one after another
         else:
-            user, (subs, my_buckets, perf, cap_by, why_used) = None, ({}, [], db.perf_for([symbol]), db.all_caps(), 0)
+            perf, cap_by, lq_all = db.parallel(lambda: db.perf_for([symbol]), db.all_caps, lambda: live.get([symbol], refresh=False))
+            user, subs, my_buckets, why_used, bucket_rows = None, {}, [], 0, {}
         own = perf.get(symbol) if perf else None
         closes = charts.closes(own["series"]) if own and own.get("series") else []
         as_of = None
@@ -1213,17 +1215,12 @@ def create_app() -> Flask:
                 closes, as_of = stockpage.live_closes(symbol)
         as_of = as_of or datetime.now(timezone.utc).date().isoformat()
         row = tech.from_closes(symbol, closes) if len(closes) >= 60 else None
-        in_buckets = {}
-        if my_buckets:
-            for bid, rows_ in db.bucket_items_for([b["id"] for b in my_buckets]).items():
-                if any(x["symbol"] == symbol for x in rows_):
-                    in_buckets[bid] = True
-        news, news_busy = stockpage.headlines(symbol)
+        in_buckets = {bid: True for bid, rows_ in bucket_rows.items() if any(x["symbol"] == symbol for x in rows_)}
         cap = cap_by.get(symbol)
         cur = catalog.currency_symbol(symbol)
         day = stockpage.day_change(closes) if closes else None
         px, px_note, px_t, px_open = (f"{cur}{closes[-1]:,.2f}" if closes else None), None, None, False
-        lq = live.get([symbol], refresh=False).get(symbol)                       # a saved price newer than the close, if there is one
+        lq = lq_all.get(symbol)                                                  # a saved price newer than the close, if there is one
         if lq and (not closes or lq["session"] >= as_of[:10]):
             px, day, px_t, px_open = f"{cur}{lq['price']:,.2f}", lq["chg"], lq["t"], lq["open"]
             px_note = f"Close of {datetime.fromisoformat(lq['session']).strftime('%d %b')}" if not lq["open"] else "Updating"
@@ -1233,12 +1230,24 @@ def create_app() -> Flask:
             as_of=datetime.fromisoformat(as_of).strftime("%d %b"), moves=stockpage.moves(closes) if closes else [],
             from_high=(1 - closes[-1] / max(closes[-252:])) * 100 if len(closes) >= 200 else None,
             size=movers.SIZE_LABELS[movers.size_of(cap)] if cap else None, r=_tech_open_view(row, as_of, lq["price"] if (lq and lq["open"] and closes) else None) if row else None,
-            info=tech.INFO, news=[{"title": t, "ago": stockpage.ago(w)} for t, w in news], news_busy=news_busy, watching=symbol in subs,
+            info=tech.INFO, watching=symbol in subs,
             alert=subs.get(symbol), alert_default=catalog.default_threshold(symbol), offered=catalog.offered(item), my_buckets=my_buckets, in_buckets=in_buckets,
             saved=saved, ai_on=bool(config.ANTHROPIC_API_KEY and user), why_left=max(0, config.WHY_PER_USER_DAILY - why_used), why_total=config.WHY_PER_USER_DAILY,
             news_url="https://news.google.com/search?q=" + quote(f"{item['name']} stock"), cur=cur)
         resp = app.make_response(page)
         resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/stock/<symbol>/news")
+    def stock_news(symbol):
+        """The headlines box of a stock page. Looking them up can take a second or two, so the page loads first and fetches this after."""
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item["type"] not in catalog.TRADED:
+            abort(404)
+        news, busy = stockpage.headlines(symbol)
+        resp = app.make_response(render_template("_stock_news.html", news=[{"title": t, "ago": stockpage.ago(w)} for t, w in news], news_busy=busy,
+                                                 news_url="https://news.google.com/search?q=" + quote(f"{item['name']} stock")))
+        resp.headers["Cache-Control"] = "private, max-age=300"
         return resp
 
     @app.route("/stock/<symbol>/bucket", methods=["POST"])

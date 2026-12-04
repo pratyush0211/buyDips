@@ -91,15 +91,11 @@
   <p class="mv-calm">This stock is too new for a chart read: it needs about three months of prices.</p>
   {% endif %}
 
-  <section class="st-sec" aria-labelledby="st-news">
+  <section class="st-sec" aria-labelledby="st-news" data-lazy="/stock/{{ symbol }}/news">
     <h2 id="st-news">Recent news</h2>
-    {% if news %}
-    <ul class="st-news">{% for n in news %}<li><span>{{ n.title }}</span>{% if n.ago %}<small>{{ n.ago }}</small>{% endif %}</li>{% endfor %}</ul>
-    <p class="st-sub">Headlines from Google News. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">See them all</a></p>
-    {% elif news_busy %}<p class="mv-calm">News is busy right now. Try again in a few minutes, or <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">search Google News</a>.</p>
-    {% else %}<p class="mv-calm">No headlines in the last two weeks. <a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">Search Google News</a></p>{% endif %}
+    <div data-lazy-box><p class="mv-calm">Loading headlines&hellip; <noscript><a href="{{ news_url }}" target="_blank" rel="noopener noreferrer">Search Google News</a></noscript></p></div>
   </section>
   <p class="fine">Information only. It is not advice to buy or sell. Charts describe what already happened; when we tested these signals on five years of Nifty 50 prices, they did not predict the next month's move. Prices come from a third-party source and may be delayed.</p>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script><script src="{{ static('live.js') }}" defer></script>{% endblock %}
+{% block scripts %}<script src="{{ static('gsearch.js') }}" defer></script><script src="{{ static('movers.js') }}" defer></script><script src="{{ static('live.js') }}" defer></script><script src="{{ static('lazy.js') }}" defer></script>{% endblock %}

@@ -126,6 +126,7 @@ FACTS_MAX_AGE_DAYS = int(os.getenv("FACTS_MAX_AGE_DAYS", "14"))                 
 FACTS_PER_RUN = int(os.getenv("FACTS_PER_RUN", "300"))                            # stocks whose details are gathered per nightly run (about 2 s each, six at a time)
 FACTS_TIME_BUDGET_SECONDS = int(os.getenv("FACTS_TIME_BUDGET_SECONDS", "600"))
 MOVERS_MIN_SCAN = int(os.getenv("MOVERS_MIN_SCAN", "40"))     # a saved list shorter than this is treated as "the market scan has not really run"
+BACKGROUND_REFRESH = os.getenv("BACKGROUND_REFRESH", "1") == "1"            # the market list is reloaded in the background when it changes, so nobody waits on it; tests turn this off
 LIVE_TTL_SECONDS = int(os.getenv("LIVE_TTL_SECONDS", "180"))                     # an open market's price is refreshed when someone looks and it is older than this
 LIVE_BUDGET = int(os.getenv("LIVE_BUDGET", "150"))                               # most symbols this server fetches from Yahoo for live prices per window
 LIVE_WINDOW_SECONDS = int(os.getenv("LIVE_WINDOW_SECONDS", "300"))

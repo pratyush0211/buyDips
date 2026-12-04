@@ -22,6 +22,7 @@ def fresh_db(tmp_path, monkeypatch):
 def no_background_threads(monkeypatch):
     """The connection keep-alive is for the live server; tests start no background threads."""
     monkeypatch.setattr(config, "DB_KEEPALIVE_SECONDS", 0)
+    monkeypatch.setattr(config, "BACKGROUND_REFRESH", False)   # tests want a changed list at the very next look, not one visit later
     monkeypatch.setattr(config, "MOVERS_MIN_SCAN", 1)          # tests save short lists; the "not built yet" rule has its own test
 
 

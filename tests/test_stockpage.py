@@ -54,7 +54,11 @@ def test_a_visitor_sees_the_stock_page_with_moves_chart_news_and_a_signup(client
     for label in ("1W", "2W", "1M", "3M", "6M", "1Y"):
         assert f"<span>{label}</span>" in html
     assert "Its chart in plain words" in html and "tx-chart" in html and "What is MACD?" in html and "Now" in html
-    assert "Airtel raises tariffs" in html and "Google News" in html
+    assert "Loading headlines" in html and 'data-lazy="/stock/BHARTIARTL.NS/news"' in html and "lazy.js" in html      # the page does not wait for the lookup
+    news = client.get("/stock/BHARTIARTL.NS/news")
+    body = news.get_data(as_text=True)
+    assert news.status_code == 200 and "Airtel raises tariffs" in body and "Google News" in body and "<html" not in body
+    assert client.get("/stock/NOT-A-STOCK/news").status_code == 404 and client.get("/stock/%5ENSEI/news").status_code == 404
     assert "Follow Bharti Airtel for free" in html and 'action="/login"' in html and "Add to watchlist" not in html
     assert client.get("/stock/BHARTIARTL.NS").headers["Cache-Control"] == "private, no-store"
     assert client.get("/stock/NOT-A-STOCK").status_code == 404 and client.get("/stock/%5ENSEI").status_code == 404      # indexes have no page

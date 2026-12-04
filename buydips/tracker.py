@@ -3,6 +3,7 @@
 Periods count trading days back from the latest close (a week is 5, a month 21), the same convention the weekly lists use. Rows for the
 person's own stocks (watchlist and buckets) are built from their fresher prices and skip the liquidity bar, because they asked to see them."""
 
+import logging
 import threading
 import time
 from array import array
@@ -41,29 +42,61 @@ def parse_period(args) -> dict:
 
 
 # ---- the stored closes, kept in memory (about 5 MB) and reloaded only when the nightly run has saved something new ----
+log = logging.getLogger("buyDips.tracker")
 _cache: Dict[str, object] = {"sig": None, "checked": 0.0, "rows": {}}
 _lock = threading.Lock()
 CHECK_EVERY = 30.0
 
 
+def _read_all(sig) -> Dict[str, dict]:
+    """The whole market list from the database. A few seconds (a few MB of stored prices over a long link), so it is never done while a visitor waits
+    if there is an older copy to show; see load()."""
+    rows = {}
+    for r in db.screen_all():
+        c = screener.unpack_closes(r["closes"])
+        if c:
+            rows[r["symbol"]] = {"market": r["market"], "liq": r["liq"], "closes": array("f", c), "as_of": r["as_of"],
+                                 "nums": {k: r[k] for k in ("macd", "signal", "cross", "rsi", "d50", "d200", "from_high", "from_low")}}
+    return rows
+
+
+def _refresh(blocking: bool = False) -> None:
+    """Check whether the stored list changed and, if so, reload it; one at a time per process."""
+    if not _lock.acquire(blocking):
+        return
+    try:
+        sig = db.screen_signature()
+        if sig != _cache["sig"] or not _cache["rows"]:
+            rows = _read_all(sig)
+            _cache.update(sig=sig, rows=rows)
+        _cache["checked"] = time.monotonic()
+    except Exception as exc:  # noqa: BLE001  (keep serving the copy we have; try again at the next look)
+        log.warning("Market list refresh failed: %s", exc)
+    finally:
+        _lock.release()
+
+
 def load() -> Dict[str, dict]:
-    """{symbol: {market, liq, closes (array of floats, oldest first)}} for every stock with stored closes."""
+    """{symbol: {market, liq, closes (array of floats, oldest first), as_of, nums}} for every stock with stored closes.
+
+    A copy is kept in this process. Once it is older than CHECK_EVERY seconds the database is asked whether it changed, but in the background: the
+    visitor gets the copy we already have and the next one gets the new one. Only the very first call after a start has to wait (and preload()
+    makes that happen before anyone arrives)."""
     now = time.monotonic()
     if _cache["rows"] and now - float(_cache["checked"]) < CHECK_EVERY:
         return _cache["rows"]                                       # type: ignore[return-value]
-    with _lock:
-        sig = db.screen_signature()
-        if sig == _cache["sig"] and _cache["rows"]:
-            _cache["checked"] = now
-            return _cache["rows"]                                   # type: ignore[return-value]
-        rows = {}
-        for r in db.screen_all():
-            c = screener.unpack_closes(r["closes"])
-            if c:
-                rows[r["symbol"]] = {"market": r["market"], "liq": r["liq"], "closes": array("f", c), "as_of": r["as_of"],
-                                     "nums": {k: r[k] for k in ("macd", "signal", "cross", "rsi", "d50", "d200", "from_high", "from_low")}}
-        _cache.update(sig=sig, checked=now, rows=rows)
-        return rows
+    if _cache["rows"] and config.BACKGROUND_REFRESH:
+        _cache["checked"] = now                                     # one background check per interval, not one per visitor
+        threading.Thread(target=_refresh, daemon=True).start()
+        return _cache["rows"]                                       # type: ignore[return-value]
+    _refresh(blocking=True)
+    return _cache["rows"]                                           # type: ignore[return-value]
+
+
+def preload() -> None:
+    """Start loading the market list now, in the background, so the first visitor after a start or a deploy does not wait for it."""
+    if config.BACKGROUND_REFRESH and config.DATABASE_URL.startswith("postgres"):
+        threading.Thread(target=_refresh, kwargs={"blocking": True}, daemon=True).start()
 
 
 def forget() -> None:
