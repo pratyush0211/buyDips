@@ -194,7 +194,6 @@ def create_app() -> Flask:
     )
     db.init_db()
     db.keep_warm()
-    tracker.preload()                                                       # the market list loads in the background, before the first visitor needs it
 
     # ---------- helpers ----------
 

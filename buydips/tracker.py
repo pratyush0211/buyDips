@@ -67,8 +67,8 @@ def _refresh(blocking: bool = False) -> None:
     try:
         sig = db.screen_signature()
         if sig != _cache["sig"] or not _cache["rows"]:
-            rows = _read_all(sig)
-            _cache.update(sig=sig, rows=rows)
+            _cache.update(sig=None, rows={})                       # drop the old copy first: two at once is too much memory for a small server
+            _cache.update(sig=sig, rows=_read_all(sig))
         _cache["checked"] = time.monotonic()
     except Exception as exc:  # noqa: BLE001  (keep serving the copy we have; try again at the next look)
         log.warning("Market list refresh failed: %s", exc)
