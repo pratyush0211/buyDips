@@ -278,7 +278,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -1235,6 +1235,32 @@ def create_app() -> Flask:
             news_url="https://news.google.com/search?q=" + quote(f"{item['name']} stock"), cur=cur)
         resp = app.make_response(page)
         resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/stock/<symbol>/link.png")
+    def stock_card(symbol):
+        """The picture WhatsApp, X and others show when a stock link is shared. Built from stored figures only, never a live lookup."""
+        item = catalog.BY_SYMBOL.get(symbol)
+        if not item or item["type"] not in catalog.TRADED:
+            abort(404)
+        perf, cap_by, lq_all = db.parallel(lambda: db.perf_for([symbol]), db.all_caps, lambda: live.get([symbol], refresh=False))
+        own = perf.get(symbol)
+        closes = charts.closes(own["series"]) if own and own.get("series") else []
+        cur = catalog.currency_symbol(symbol)
+        day = stockpage.day_change(closes) if closes else None
+        px, lq, live_on = (f"{cur}{closes[-1]:,.2f}" if closes else None), lq_all.get(symbol), False
+        if lq and (not closes or lq["session"] >= str(own.get("last_date") or "")[:10]):
+            px, day, live_on = f"{cur}{lq['price']:,.2f}", lq["chg"], lq["open"]
+        read = None
+        if len(closes) >= 60:
+            row = tech.from_closes(symbol, closes)
+            read = "Chart: " + tech.TREND_WORDS[row["trend"]][0].lower() if row else None
+        cap = cap_by.get(symbol)
+        png = card.render_stock({"name": item["name"], "symbol": symbol, "market": "IN" if symbol.endswith((".NS", ".BO")) else "US", "price": px, "day": day,
+                                 "live": live_on, "moves": [(m["label"], m["pct"]) for m in stockpage.moves(closes)] if closes else [], "series": closes[-252:],
+                                 "size": (movers.SIZE_LABELS[movers.size_of(cap)] + " company") if cap else None, "read": read})
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         return resp
 
     @app.route("/stock/<symbol>/news")

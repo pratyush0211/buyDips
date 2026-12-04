@@ -512,3 +512,55 @@ def render_brief(model: dict, kind: str = "story") -> bytes:
             _cache.clear()
         _cache[key] = data
     return data
+
+
+def _stock_link(m: dict) -> Image.Image:
+    """The preview a shared stock link shows: name, price, the year's chart, the moves, and a reason to open the app."""
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 44, 48)
+    _wordmark(d, 120, 84, 46)
+    _chip(d, W - 60, 46, m["market"])
+    f, nm = _name_fit(d, m["name"], "Geist-Bold.ttf", 54, 640, 34)
+    _t(d, (60, 190), nm, f, INK, anchor="lm")
+    _t(d, (60, 236), m["symbol"] + ("  \u00b7  " + m["size"] if m.get("size") else ""), font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+    day = m.get("day")
+    tone = UP if (day is None or day >= 0) else DOWN
+    _t(d, (60, 340), m["price"] or "", font("Geist-Bold.ttf", 84), INK, anchor="ls")
+    if day is not None:
+        _t(d, (60, 392), f"{day:+.2f}% today" if m.get("live") else f"{day:+.2f}% on the day", font("Geist-Bold.ttf", 34), tone, anchor="ls")
+    x = 60
+    for label, pct in m["moves"][:4]:                                               # the 1W / 1M / 3M / 1Y chips
+        _box(d, x, 430, x + 140, 500, 18, WHITE, LINE)
+        _t(d, (x + 70, 452), label, font("Geist-Bold.ttf", 20), MUTED, anchor="mm")
+        _t(d, (x + 70, 481), f"{pct:+.1f}%", font("Geist-Bold.ttf", 28), UP if pct >= 0 else DOWN, anchor="mm")
+        x += 154
+    if m.get("read"):
+        _t(d, (60, 540), m["read"], font("Geist-Medium.ttf", 26), INK, anchor="lm")
+    _box(d, 740, 120, W - 48, H - 120, 30, WHITE, LINE)
+    _t(d, (780, 168), "THE PAST YEAR", font("Geist-Bold.ttf", 20), MUTED, spacing=3)
+    if len(m["series"]) >= 10:
+        _series_chart(d, (780, 210, W - 90, H - 230), m["series"], "up" if m["series"][-1] >= m["series"][0] else "down", width=5)
+    _t(d, (780, H - 172), "Its chart in plain words", font("Geist-Bold.ttf", 24), TEAL)
+    _t(d, (60, H - 30), "buydips.in  \u00b7  Information only, not advice", font("Geist-Medium.ttf", 20), MUTED, anchor="lm")
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_stock(model: dict) -> bytes:
+    """PNG link preview for a stock page. `model`: name, symbol, market (IN/US), price (text), day (percent or None), live, moves [(label, pct)],
+    series (closes), size, read (one plain-word line). Drawn once per distinct content, then served from memory."""
+    key = repr(("stock", model["symbol"], model["price"], model.get("day"), tuple(model["moves"]), len(model["series"]), model.get("read"), model.get("size")))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    clean = lambda t: printable(t.replace("\u20b9", "Rs "), "Geist-Regular.ttf") if t else t   # noqa: E731
+    model = {**model, "name": printable(model["name"], "Geist-Bold.ttf"), "price": clean(model["price"]), "read": clean(model.get("read")), "size": clean(model.get("size"))}
+    buf = io.BytesIO()
+    _stock_link(model).save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data
