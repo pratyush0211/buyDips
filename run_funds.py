@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 import requests
 
-from buydips import db, funds
+from buydips import db, fundalerts, funds
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 HEADERS = {"User-Agent": "buyDips/1.0 (+https://buydips.in)"}
@@ -19,7 +19,7 @@ def fetch_text(url: str) -> str:
     return r.text
 
 
-def backfill(wanted: set, windows: int = 4) -> dict:
+def backfill(wanted: set, windows: int = 5) -> dict:
     """{code: {date: nav}} for `wanted` over the last windows x 90 days, one streamed download per window."""
     got: dict = {}
     end = date.today()
@@ -49,6 +49,11 @@ def main(do_backfill: bool) -> int:
         series = {**old.get(r["code"], {}), **history.get(r["code"], {}), r["nav_date"]: r["nav"]}
         out.append({**r, "series": funds.pack(series)})
     print({"funds": db.funds_save(out), "backfill": do_backfill})
+    try:                                    # alerts are an extra: a problem here must not fail the NAV load that already succeeded
+        from buydips.mailer import send_email
+        print({"fund_alerts": fundalerts.run(send_email, newest=funds.modal_date(r["nav_date"] for r in rows))})
+    except Exception as exc:  # noqa: BLE001
+        logging.error("fund alerts failed: %s", exc)
     return 0
 
 

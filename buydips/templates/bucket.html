@@ -132,7 +132,7 @@
       <input id="binv-x" name="x" type="number" inputmode="numeric" min="100" max="1000000000" step="100" value="{{ story.amount }}">
       <button class="btn btn-ghost btn-sm">Show</button>
     </form>
-    <p class="binv-line">&#8377;{{ "{:,.0f}".format(iv.amount) }} split equally across {{ iv.n }} {{ "stock" if iv.n == 1 else "stocks" }} on the days you added them would now be about
+    <p class="binv-line">&#8377;{{ "{:,.0f}".format(iv.amount) }} split equally across {{ iv.n }} {% if v.fund_rows %}{{ "holding" if iv.n == 1 else "holdings" }}{% else %}{{ "stock" if iv.n == 1 else "stocks" }}{% endif %} on the days you added them would now be about
       <b class="tone-{{ 'up' if iv.gain >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(iv.value) }}</b>
       (<span class="tone-{{ 'up' if iv.gain >= 0 else 'down' }}">{{ "+" if iv.gain >= 0 else "−" }}&#8377;{{ "{:,.0f}".format(iv.gain|abs) }}, {{ "%+.1f"|format(iv.pct) }}%</span>).</p>
     <p class="fine tight">A look back at past prices, before fees, tax and dividends. Dollar stocks ignore currency moves. It describes what already happened and is not advice or a prediction.</p>
@@ -167,6 +167,31 @@
   </ul>
   {% endif %}
 
+  {% if v.fund_rows %}
+  <h2 class="lgroup-title">Mutual funds <span class="cap">{{ v.fund_rows|length }}</span></h2>
+  <ul class="lrows brows">
+    {% for r in v.fund_rows %}
+    <li class="lrow brow">
+      <div class="lident">{{ icon(None, r.name) }}
+      <div class="lmain">
+        <span class="lname"><a class="sl" href="/fund/{{ r.code }}">{{ r.name }}</a></span>
+        <span class="lsub">{{ r.added }} NAV when added &middot; {{ r.now }} NAV now &middot; {{ r.plan }}</span>
+      </div>
+      </div>
+      <div class="lside">
+        {% if r.spark %}<svg class="bspark tone-{{ r.tone }}" viewBox="0 0 {{ r.spark.w }} {{ r.spark.h }}" preserveAspectRatio="none" aria-hidden="true" focusable="false"><path d="{{ r.spark.line }}" fill="none"/></svg>{% endif %}
+        <span class="bpct tone-{{ r.tone }}">{{ r.pct_text }}</span>
+        <form method="post" action="/buckets/{{ b.id }}/fund/{{ r.code }}/remove" class="rm" data-confirm="Remove {{ r.name }} from this bucket?">
+          <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+          <button class="linkbtn" aria-label="Remove {{ r.name }}">Remove</button>
+        </form>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="fine">A fund's NAV is published once a day, so it lags a stock's price by up to a day. <a href="/search?type=funds">Add a fund</a></p>
+  {% elif v.n %}<p class="fine"><a href="/search?type=funds">Add a mutual fund</a> to this bucket from its page.</p>
+  {% endif %}
 
   {% if v.n %}
   <section class="bnews" aria-labelledby="bnews-h">

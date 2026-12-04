@@ -449,7 +449,7 @@ a.lval { color: var(--brand); }
 .shared .kicker { font: 650 13px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--brand); }
 .shared .large-head h1.serif-title { font-family: var(--serif, "Instrument Serif", Georgia, serif); font-weight: 400; font-size: clamp(40px, 11vw, 64px); line-height: 1.02; letter-spacing: -.01em; margin: 10px 0 0; }
 .mkt { font: 700 14px/1 var(--sans); padding: 6px 9px; border-radius: 99px; background: var(--brand-soft, #e1f1ed); color: var(--brand); }
-.mkt-US { background: #eceaf6; color: #4b4a8a; }
+.mkt-US, .mkt-MF { background: #eceaf6; color: #4b4a8a; }
 .sharecta { text-align: center; margin: 28px 0 8px; padding: 26px 20px; background: var(--surface); border: 1px solid var(--line); border-radius: 18px; }
 .sharecta h2 { margin: 0 0 6px; font: 650 20px var(--sans); letter-spacing: -.01em; }
 .sharecta p { margin: 0 auto 16px; max-width: 420px; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
@@ -1193,3 +1193,13 @@ html, body { overflow-x: clip; }
 
 .gs-kind { flex: none; min-height: 44px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; padding: 0 10px; order: 2; }
 .gs { align-items: center; }
+
+.wl-fund-list { list-style: none; margin: 8px 0; padding: 4px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; }
+.wl-fund-list li { display: flex; align-items: center; gap: 8px; }
+.wl-fund { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px; min-height: 52px; color: var(--text); text-decoration: none; border-radius: 12px; }
+.wl-fund:hover { background: var(--surface-2); }
+.wl-fund-px { display: flex; flex-direction: column; align-items: flex-end; flex: none; } .wl-fund-px b { font-variant-numeric: tabular-nums; } .wl-fund-px small { font-weight: 700; font-size: 14px; }
+.gs-group { padding: 8px 12px 2px; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.gs-chips { display: flex; gap: 8px; margin: 4px 0 8px; } .gs-chips a { min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; color: var(--text); text-decoration: none; font-weight: 600; } .gs-chips a[aria-current=true] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.hub-sec { margin: 22px 0 8px; font-size: 20px; }
+.gs-page li a .gs-t { flex: 1; } .gs-page li a .bpct { margin-left: auto; white-space: nowrap; }

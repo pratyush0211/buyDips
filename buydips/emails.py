@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
@@ -30,6 +30,22 @@ def signin(url: str, minutes: int, pin: str = "") -> Tuple[str, str, str]:
 BRIEF_DISCLAIMER = ("For information only. This is not investment advice or a recommendation to buy or sell anything, and buyDips is "
                     "not a SEBI-registered investment adviser or research analyst. Prices and news come from third-party sources "
                     "and may be delayed or inaccurate.")
+
+
+def fund_alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
+    """(subject, plain text, html) for fund NAV alerts. `items` need name, plan, change_pct, nav, prev_nav, nav_date (YYYY-MM-DD), threshold, code."""
+    items = sorted(items, key=lambda i: i["change_pct"])
+    n = len(items)
+    subject = f"buyDips: {items[0]['name']} NAV is down {abs(items[0]['change_pct']):.2f}%" if n == 1 else f"buyDips: {n} of your funds are down"
+    rows = [{"name": i["name"], "plan": i["plan"], "drop": f"{abs(i['change_pct']):.2f}%", "day": datetime.fromisoformat(i["nav_date"]).strftime("%a %d %b"),
+             "nav": f"\u20b9{i['nav']:,.2f}", "prev": f"\u20b9{i['prev_nav']:,.2f}", "level": f"{i['threshold']:g}%", "url": f"{config.BASE_URL}/fund/{i['code']}"} for i in items]
+    lines = ["These mutual funds on your watchlist have a NAV that fell past your alert level:", ""]
+    for r in rows:
+        lines.append(f"- {r['name']} ({r['plan']}): NAV down {r['drop']} on {r['day']} ({r['nav']} vs previous NAV {r['prev']}; your alert level: {r['level']})")
+        lines.append(f"  {r['url']}")
+    lines += ["", "A fund's NAV is published once a day, after the market closes.", f"Change your watchlist: {config.BASE_URL}/watchlist", f"Unsubscribe: {unsubscribe_url}", "", config.DISCLAIMER]
+    html = _env.get_template("fund_alert.html").render(rows=rows, watchlist_url=f"{config.BASE_URL}/watchlist", unsubscribe_url=unsubscribe_url, disclaimer=config.DISCLAIMER)
+    return subject, "\n".join(lines), html
 
 
 def brief(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
@@ -101,14 +117,16 @@ def alert(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
     return subject, "\n".join(lines), html
 
 
-def weekly(rows: List[dict], day_label: str, unsubscribe_url: str) -> Tuple[str, str, str]:
+def weekly(rows: List[dict], day_label: str, unsubscribe_url: str, fund_rows: Optional[List[dict]] = None) -> Tuple[str, str, str]:
     """(subject, plain text, html) for the weekly movers email. `rows` need name, symbol, kind ("up"/"down"), line (a
     factual sentence), url, and optionally headline and points from the saved explanation. Movers and dips are grouped."""
     ups = [r for r in rows if r["kind"] == "up"]
     downs = [r for r in rows if r["kind"] == "down"]
     n = len(rows)
-    subject = f"buyDips week: {rows[0]['name']} is moving" if n == 1 else f"buyDips week: {len(ups)} moving up, {len(downs)} falling in your lists"
-    lines = [f"Your week in stocks, for the week ending {day_label}", ""]
+    fund_rows = fund_rows or []
+    subject = (f"buyDips week: {rows[0]['name']} is moving" if n == 1 else f"buyDips week: {len(ups)} moving up, {len(downs)} falling in your lists" if n
+               else "buyDips week: how your funds did")
+    lines = [f"Your week in {'stocks and funds' if rows and fund_rows else 'funds' if fund_rows else 'stocks'}, for the week ending {day_label}", ""]
     for title, group in (("Moving up", ups), ("Falling", downs)):
         if not group:
             continue
@@ -120,10 +138,15 @@ def weekly(rows: List[dict], day_label: str, unsubscribe_url: str) -> Tuple[str,
                 lines += [f"    * {p['t']} ({p['d']}: {p['u']})" for p in r.get("points", [])[:2]]
             lines.append(f"  {r['url']}")
         lines.append("")
+    if fund_rows:
+        lines += ["YOUR FUNDS", ""]
+        for r in fund_rows:
+            lines += [f"- {r['name']}: {r['text']} this week (NAV {r['nav']} on {r['nav_on']})", f"  {r['url']}"]
+        lines.append("")
     lines += [f"Everything that moved this week, yours first: {config.BASE_URL}/movers", "",
               "The price moves are worked out from weekly closing prices. Any news is written by AI from the sources linked above.",
               BRIEF_DISCLAIMER, "", f"Stop brief emails: {config.BASE_URL}/settings", f"Unsubscribe from everything: {unsubscribe_url}"]
-    html = _env.get_template("weekly.html").render(ups=ups, downs=downs, day=day_label, movers_url=f"{config.BASE_URL}/movers",
+    html = _env.get_template("weekly.html").render(ups=ups, downs=downs, funds=fund_rows, day=day_label, movers_url=f"{config.BASE_URL}/movers",
                                                    unsubscribe_url=unsubscribe_url, settings_url=f"{config.BASE_URL}/settings",
                                                    disclaimer=BRIEF_DISCLAIMER)
     return subject, "\n".join(lines), html

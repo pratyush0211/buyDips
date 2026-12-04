@@ -1,15 +1,11 @@
 {# The find-any-stock box. With JavaScript it answers as you type; without, it opens the search page. #}
-{% macro gsearch(q="", autofocus=False, id="gs", kind="stocks") %}
+{% macro gsearch(q="", autofocus=False, id="gs", kind="all") %}
 <form class="gs" role="search" method="get" action="/search" data-gsearch data-kind="{{ kind }}">
-  <label class="sr-only" for="{{ id }}-k">Search in</label>
-  <select class="gs-kind" id="{{ id }}-k" name="type" data-gs-kind>
-    <option value="stocks"{% if kind != "funds" %} selected{% endif %}>Stocks</option>
-    <option value="funds"{% if kind == "funds" %} selected{% endif %}>Mutual funds</option>
-  </select>
   <label class="sr-only" for="{{ id }}-q">Find a stock, ETF or mutual fund</label>
+  {% if kind != "all" %}<input type="hidden" name="type" value="{{ kind }}">{% endif %}
   <svg class="gs-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>
-  <input id="{{ id }}-q" type="search" name="q" value="{{ q }}" placeholder="Find a stock, e.g. Airtel, Reliance, Apple" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="{{ id }}-list" aria-autocomplete="list"{% if autofocus %} autofocus{% endif %}>
+  <input id="{{ id }}-q" type="search" name="q" value="{{ q }}" placeholder="Find a stock or fund, e.g. Airtel, Apple, Parag Parikh" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search" role="combobox" aria-expanded="false" aria-controls="{{ id }}-list" aria-autocomplete="list"{% if autofocus %} autofocus{% endif %}>
   <button class="btn btn-primary gs-go nojs-only">Search</button>
-  <ul class="gs-list" id="{{ id }}-list" role="listbox" aria-label="Matching stocks" hidden></ul>
+  <ul class="gs-list" id="{{ id }}-list" role="listbox" aria-label="Matching stocks and funds" hidden></ul>
 </form>
 {% endmacro %}

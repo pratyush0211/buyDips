@@ -192,6 +192,38 @@ funds_t = Table(
     Column("series", Text), Column("updated_at", DateTime),
 )
 
+# The mutual funds a person follows, kept apart from `subscriptions` (which holds stocks) so nothing that assumes a stock ticker ever meets a fund code.
+# threshold_pct is the alert level: the percent the NAV may fall from the previous NAV before an email; NULL means no alert.
+fund_subs = Table(
+    "fund_subs", metadata,
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("code", String(12), nullable=False),
+    Column("threshold_pct", Float),
+    PrimaryKeyConstraint("user_id", "code"),
+    Index("ix_fund_subs_code", "code"),
+)
+
+# Fund alerts already emailed: one per person, fund and NAV date, so a fund is alerted at most once per published NAV.
+fund_alerts_sent = Table(
+    "fund_alerts_sent", metadata,
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("code", String(12), nullable=False),
+    Column("nav_date", String(10), nullable=False),
+    Column("sent_at", DateTime, nullable=False),
+    Column("change_pct", Float), Column("nav", Float), Column("prev_nav", Float), Column("threshold_pct", Float),
+    PrimaryKeyConstraint("user_id", "code", "nav_date"),
+)
+
+# Mutual funds inside a bucket, apart from bucket_items (stocks) for the same reason as fund_subs. added_nav is the NAV on the day it was added.
+bucket_funds = Table(
+    "bucket_funds", metadata,
+    Column("bucket_id", Integer, ForeignKey("buckets.id", ondelete="CASCADE"), nullable=False),
+    Column("code", String(12), nullable=False),
+    Column("added_nav", Float, nullable=False),
+    Column("added_at", DateTime, nullable=False),
+    PrimaryKeyConstraint("bucket_id", "code"),
+)
+
 # What the AI features actually used each day: one row per day and kind ("research" for briefs and Why?, "photo" for photo reading).
 ai_usage = Table(
     "ai_usage", metadata,
@@ -469,11 +501,14 @@ def get_user_with_badges(user_id: int) -> Optional[dict]:
     a = (select(func.count()).select_from(alerts_sent)
          .where((alerts_sent.c.user_id == users.c.id) & (alerts_sent.c.sent_at > func.coalesce(users.c.alerts_seen_at, _EPOCH)))
          .scalar_subquery())
+    fa = (select(func.count()).select_from(fund_alerts_sent)
+          .where((fund_alerts_sent.c.user_id == users.c.id) & (fund_alerts_sent.c.sent_at > func.coalesce(users.c.alerts_seen_at, _EPOCH)))
+          .scalar_subquery())
     f = (select(func.count()).select_from(bucket_items.join(buckets, buckets.c.id == bucket_items.c.bucket_id))
          .where((buckets.c.user_id == users.c.id) & (bucket_items.c.flagged_at > func.coalesce(users.c.buckets_seen_at, _EPOCH)))
          .scalar_subquery())
     with _auto() as conn:
-        row = conn.execute(select(users, a.label("bell_n"), f.label("flag_n")).where(users.c.id == user_id)).mappings().first()
+        row = conn.execute(select(users, (a + fa).label("bell_n"), f.label("flag_n")).where(users.c.id == user_id)).mappings().first()
     return dict(row) if row else None
 
 
@@ -531,9 +566,12 @@ def delete_user(user_id: int) -> None:
         ids = [r[0] for r in conn.execute(select(buckets.c.id).where(buckets.c.user_id == user_id))]
         if ids:
             conn.execute(delete(bucket_items).where(bucket_items.c.bucket_id.in_(ids)))
+            conn.execute(delete(bucket_funds).where(bucket_funds.c.bucket_id.in_(ids)))
         conn.execute(delete(buckets).where(buckets.c.user_id == user_id))
         conn.execute(delete(alerts_sent).where(alerts_sent.c.user_id == user_id))
         conn.execute(delete(subscriptions).where(subscriptions.c.user_id == user_id))
+        conn.execute(delete(fund_subs).where(fund_subs.c.user_id == user_id))
+        conn.execute(delete(fund_alerts_sent).where(fund_alerts_sent.c.user_id == user_id))
         conn.execute(delete(reads).where(reads.c.user_id == user_id))
         conn.execute(delete(users).where(users.c.id == user_id))
 
@@ -719,6 +757,14 @@ def alerts_for_user(user_id: int, limit: int = 100) -> List[dict]:
             select(alerts_sent).where(alerts_sent.c.user_id == user_id)
             .order_by(alerts_sent.c.sent_at.desc()).limit(limit)
         ).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def fund_alerts_for_user(user_id: int, limit: int = 100) -> List[dict]:
+    """This person's fund alert history, newest first, with each fund's name."""
+    with _auto() as conn:
+        rows = conn.execute(select(fund_alerts_sent, funds_t.c.name, funds_t.c.plan).select_from(fund_alerts_sent.outerjoin(funds_t, funds_t.c.code == fund_alerts_sent.c.code))
+                            .where(fund_alerts_sent.c.user_id == user_id).order_by(fund_alerts_sent.c.sent_at.desc()).limit(limit)).mappings().all()
     return [dict(r) for r in rows]
 
 
@@ -910,6 +956,7 @@ def delete_bucket(bucket_id: int) -> None:
     forget_cache("followed")
     with engine().begin() as conn:
         conn.execute(delete(bucket_items).where(bucket_items.c.bucket_id == bucket_id))
+        conn.execute(delete(bucket_funds).where(bucket_funds.c.bucket_id == bucket_id))
         conn.execute(delete(buckets).where(buckets.c.id == bucket_id))
 
 
@@ -1105,6 +1152,112 @@ def funds_save(rows: List[dict]) -> int:
             conn.execute(delete(funds_t).where(funds_t.c.code.in_([r["code"] for r in chunk])))
             conn.execute(funds_t.insert(), [{**r, "updated_at": now} for r in chunk])
     return len(rows)
+
+
+def fund_subs_get(user_id: int) -> Dict[str, Optional[float]]:
+    """{fund code: alert level or None} for the funds this person follows."""
+    with _auto() as conn:
+        return {c: t for c, t in conn.execute(select(fund_subs.c.code, fund_subs.c.threshold_pct).where(fund_subs.c.user_id == user_id))}
+
+
+def fund_sub_set(user_id: int, code: str, pct: Optional[float]) -> None:
+    with engine().begin() as conn:
+        conn.execute(delete(fund_subs).where((fund_subs.c.user_id == user_id) & (fund_subs.c.code == code)))
+        conn.execute(insert(fund_subs), [{"user_id": user_id, "code": code, "threshold_pct": pct}])
+
+
+def fund_sub_remove(user_id: int, code: str) -> None:
+    with engine().begin() as conn:
+        conn.execute(delete(fund_subs).where((fund_subs.c.user_id == user_id) & (fund_subs.c.code == code)))
+
+
+def fund_subs_view(user_id: int) -> List[dict]:
+    """The followed funds with their latest NAV and packed history, in the order they were saved: one statement."""
+    with _auto() as conn:
+        rows = conn.execute(select(funds_t.c.code, funds_t.c.name, funds_t.c.amc, funds_t.c.category, funds_t.c.plan, funds_t.c.nav, funds_t.c.nav_date, funds_t.c.series, fund_subs.c.threshold_pct)
+                            .select_from(fund_subs.join(funds_t, funds_t.c.code == fund_subs.c.code)).where(fund_subs.c.user_id == user_id)
+                            .order_by(funds_t.c.name)).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def fund_alert_candidates() -> List[dict]:
+    """Every followed fund with an alert level, for active people: user_id, email, code, name, plan, nav, nav_date, series, threshold_pct."""
+    with _auto() as conn:
+        rows = conn.execute(select(users.c.id.label("user_id"), users.c.email, funds_t.c.code, funds_t.c.name, funds_t.c.plan, funds_t.c.nav, funds_t.c.nav_date,
+                                   funds_t.c.series, fund_subs.c.threshold_pct)
+                            .select_from(fund_subs.join(users, users.c.id == fund_subs.c.user_id).join(funds_t, funds_t.c.code == fund_subs.c.code))
+                            .where(users.c.active.is_(True) & fund_subs.c.threshold_pct.isnot(None))).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def fund_alerts_sent_for(user_ids) -> set:
+    """{(user_id, code, nav_date)} already emailed to these people."""
+    ids = list(user_ids)
+    out = set()
+    with _auto() as conn:
+        for k in range(0, len(ids), 500):
+            out |= {(u, c, d) for u, c, d in conn.execute(select(fund_alerts_sent.c.user_id, fund_alerts_sent.c.code, fund_alerts_sent.c.nav_date)
+                                                           .where(fund_alerts_sent.c.user_id.in_(ids[k:k + 500])))}
+    return out
+
+
+def fund_alerts_record(user_id: int, items: List[dict]) -> None:
+    now = _now()
+    with engine().begin() as conn:
+        for i in items:
+            conn.execute(delete(fund_alerts_sent).where((fund_alerts_sent.c.user_id == user_id) & (fund_alerts_sent.c.code == i["code"]) & (fund_alerts_sent.c.nav_date == i["nav_date"])))
+            conn.execute(insert(fund_alerts_sent), [{"user_id": user_id, "code": i["code"], "nav_date": i["nav_date"], "sent_at": now, "change_pct": i["change_pct"],
+                                                     "nav": i["nav"], "prev_nav": i["prev_nav"], "threshold_pct": i["threshold"]}])
+
+
+def bucket_funds_for(bucket_ids) -> Dict[int, List[dict]]:
+    """{bucket_id: [fund rows]} with each fund's name, plan, latest NAV and packed history, and the NAV and time it was added at."""
+    ids = list(bucket_ids)
+    out: Dict[int, List[dict]] = {i: [] for i in ids}
+    if not ids:
+        return out
+    with _auto() as conn:
+        rows = conn.execute(select(bucket_funds.c.bucket_id, bucket_funds.c.code, bucket_funds.c.added_nav, bucket_funds.c.added_at, funds_t.c.name, funds_t.c.amc, funds_t.c.plan,
+                                   funds_t.c.nav, funds_t.c.nav_date, funds_t.c.series)
+                            .select_from(bucket_funds.join(funds_t, funds_t.c.code == bucket_funds.c.code)).where(bucket_funds.c.bucket_id.in_(ids))
+                            .order_by(bucket_funds.c.added_at, funds_t.c.name)).mappings().all()
+    for r in rows:
+        out[r["bucket_id"]].append(dict(r))
+    return out
+
+
+def bucket_funds_for_user(user_id: int) -> Dict[int, List[dict]]:
+    """bucket_funds_for for all of one person's buckets, without first asking which buckets they have."""
+    with _auto() as conn:
+        ids = [r[0] for r in conn.execute(select(buckets.c.id).where(buckets.c.user_id == user_id))]
+    return bucket_funds_for(ids)
+
+
+def add_bucket_fund(bucket_id: int, code: str) -> bool:
+    """Put a fund in a bucket at its latest NAV. False if it is unknown or already there."""
+    with engine().begin() as conn:
+        f = conn.execute(select(funds_t.c.nav).where(funds_t.c.code == code)).first()
+        if not f or conn.execute(select(bucket_funds.c.code).where((bucket_funds.c.bucket_id == bucket_id) & (bucket_funds.c.code == code))).first():
+            return False
+        conn.execute(insert(bucket_funds), [{"bucket_id": bucket_id, "code": code, "added_nav": f[0], "added_at": _now()}])
+    return True
+
+
+def remove_bucket_fund(bucket_id: int, code: str) -> None:
+    with engine().begin() as conn:
+        conn.execute(delete(bucket_funds).where((bucket_funds.c.bucket_id == bucket_id) & (bucket_funds.c.code == code)))
+
+
+def funds_all() -> List[dict]:
+    """Every stored fund with its packed history (about 3,600 rows: used by the rankings, which cache the result)."""
+    with _auto() as conn:
+        return [dict(r) for r in conn.execute(select(funds_t.c.code, funds_t.c.name, funds_t.c.amc, funds_t.c.category, funds_t.c.plan, funds_t.c.nav, funds_t.c.nav_date, funds_t.c.series, funds_t.c.updated_at)).mappings()]
+
+
+def funds_signature() -> tuple:
+    """(how many funds, when the newest was saved): changes whenever the nightly job saves, so a cache knows to reload."""
+    with _auto() as conn:
+        return tuple(conn.execute(select(func.count(), func.max(funds_t.c.updated_at)).select_from(funds_t)).one())
 
 
 def funds_series() -> Dict[str, str]:

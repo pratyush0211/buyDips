@@ -8,6 +8,7 @@
     <p>Find any stock, or see what's moving.</p>
   </header>
   {{ gsearch(id="ex") }}
+  <h2 class="hub-sec">Stocks</h2>
   <ul class="hub">
     <li><a class="hub-card hub-tracker" href="/movers/tracker">
       <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
@@ -85,6 +86,54 @@
       <span class="hub-line">{{ "Charts appear once your stocks have about three months of prices" if c.followed else "Follow stocks to read their charts" }}</span>
       {% endif %}
       <span class="hub-go">See the charts <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+  </ul>
+  <h2 class="hub-sec">Mutual funds</h2>
+  <ul class="hub">
+    <li><a class="hub-card hub-tracker" href="/funds/movers">
+      <span class="hub-title">Funds on the move</span>
+      {% if f.built and f.top %}
+      <span class="hub-big">{{ "%+.1f"|format(f.top.move) }}%</span>
+      <span class="hub-line">{{ f.top.name }} led equity funds this month</span>
+      <span class="hub-sub">Ranked within each kind of fund &middot; NAV of {{ f.newest }}</span>
+      {% else %}<span class="hub-big hub-soft">Soon</span><span class="hub-line">Fund prices are being loaded</span>{% endif %}
+      <span class="hub-go">See the biggest moves <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-tech" href="/funds/dips">
+      <span class="hub-title">Funds in a dip</span>
+      {% if f.built %}
+      <span class="hub-big">{{ f.dips }}</span>
+      <span class="hub-line">equity funds are 5% or more below their highest price of the year</span>
+      <span class="hub-sub">Measured from each fund's own peak NAV</span>
+      {% else %}<span class="hub-big hub-soft">Soon</span><span class="hub-line">Fund prices are being loaded</span>{% endif %}
+      <span class="hub-go">See which <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-watch" href="/funds/leaders">
+      <span class="hub-title">Beating its category</span>
+      {% if f.built and f.lead %}
+      <span class="hub-big">{{ "%+.1f"|format(f.lead.edge) }}<small> pts</small></span>
+      <span class="hub-line">{{ f.lead.name }} is ahead of the middle {{ f.lead.sub }} over a year</span>
+      <span class="hub-sub">Past results, not a forecast</span>
+      {% else %}<span class="hub-big hub-soft">Soon</span><span class="hub-line">Needs a year of fund prices</span>{% endif %}
+      <span class="hub-go">See leaders and laggards <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-buckets" href="/funds/plans">
+      <span class="hub-title">Direct vs Regular</span>
+      {% if f.built and f.gap is not none %}
+      <span class="hub-big">{{ "%.1f"|format(f.gap) }}<small> pts</small></span>
+      <span class="hub-line">a year: what the typical Direct plan earned over its Regular twin</span>
+      <span class="hub-sub">Across {{ f.gap_n }} schemes</span>
+      {% else %}<span class="hub-big hub-soft">Soon</span><span class="hub-line">Needs a year of fund prices</span>{% endif %}
+      <span class="hub-go">See the gap <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
+    <li><a class="hub-card hub-tracker" href="/watchlist">
+      <span class="hub-title">Your funds</span>
+      {% if f.mine %}
+      <span class="hub-big">{{ f.mine }}</span>
+      <span class="hub-line">{{ "fund" if f.mine == 1 else "funds" }} on your watchlist</span>
+      {% if f.built %}<span class="hub-sub">{{ f.mine_up }} up &middot; {{ f.mine_down }} down on the latest NAV</span>{% endif %}
+      {% else %}<span class="hub-big hub-soft">0</span><span class="hub-line">You aren't following any funds yet</span>{% endif %}
+      <span class="hub-go">{{ "See your funds" if f.mine else "Find a fund" }} <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
   </ul>
   <p class="fine tight">This is information only. It is not advice to buy or sell.</p>

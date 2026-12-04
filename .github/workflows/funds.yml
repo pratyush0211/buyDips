@@ -31,5 +31,9 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           SECRET_KEY: ${{ secrets.SECRET_KEY }}
           BACKFILL: ${{ inputs.backfill }}
+          BASE_URL: ${{ vars.BASE_URL }}
+          EMAIL_PROVIDER: resend
+          EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+          MAIL_FROM: alerts@buydips.in
         run: |
           if [ "$BACKFILL" = "true" ]; then python run_funds.py --backfill; else python run_funds.py; fi

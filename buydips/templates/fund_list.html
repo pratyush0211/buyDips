@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% set titles = {"movers": "Funds on the move", "dips": "Funds in a dip", "leaders": "Beating its category", "plans": "Direct vs Regular"} %}
+{% block title %}{{ titles[kind] }} · buyDips{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>{{ titles[kind] }}</h1>
+    <p>{% if kind == "movers" %}Mutual funds whose NAV moved most, compared within each kind of fund.
+      {% elif kind == "dips" %}Funds furthest below their own highest NAV of the past year.
+      {% elif kind == "leaders" %}Over one year, funds against the middle fund of their own category.
+      {% else %}The same scheme's Direct and Regular plans over one year. The gap is mostly the fee Regular plans pay for distribution.{% endif %}
+      {% if newest %}NAVs of {{ newest }}.{% endif %}</p>
+  </header>
+  {% if not built %}<p class="mv-calm">Fund prices are still being loaded. Check back soon.</p>{% else %}
+  {% if kind != "plans" %}
+  <nav class="gs-chips" aria-label="Kind of fund">{% for k, label in groups %}<a href="/funds/{{ kind }}?g={{ k }}&amp;p={{ p }}&amp;d={{ d }}"{% if g == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% endif %}
+  {% if kind == "movers" %}
+  <nav class="gs-chips" aria-label="Period">{% for k, label in periods %}<a href="/funds/movers?g={{ g }}&amp;p={{ k }}&amp;d={{ d }}"{% if p == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+    <a href="/funds/movers?g={{ g }}&amp;p={{ p }}&amp;d={{ 'down' if d == 'up' else 'up' }}">{{ "Biggest falls" if d == "up" else "Biggest rises" }}</a></nav>
+  {% endif %}
+  {% if kind == "leaders" %}
+    {% for title, rows in (("Furthest ahead", data.top), ("Furthest behind", data.bottom)) if rows %}
+    <h2 class="lgroup-title">{{ title }}</h2>
+    <ul class="gs-page">{% for r in rows %}<li><a href="/fund/{{ r.code }}"><span class="gs-t"><b>{{ r.name }}</b><small>{{ r.amc }} &middot; {{ r.sub }} &middot; {{ "%+.1f"|format(r.r1y) }}% in a year vs {{ "%+.1f"|format(r.median) }}% for the middle of {{ r.peers }} funds</small></span><span class="bpct tone-{{ 'up' if r.edge >= 0 else 'down' }}">{{ "%+.1f"|format(r.edge) }} pts</span></a></li>{% endfor %}</ul>
+    {% else %}<p class="mv-calm">There isn't a full year of prices for enough funds yet.</p>{% endfor %}
+  {% elif kind == "plans" %}
+    {% if data.median is not none %}<p class="st-sub">Across {{ data.count }} schemes the typical Direct plan earned <b>{{ "%.1f"|format(data.median) }} points</b> more than its Regular twin over a year. Biggest gaps:</p>
+    <ul class="gs-page">{% for r in data.rows %}<li><a href="/fund/{{ r.code }}"><span class="gs-t"><b>{{ r.name }}</b><small>{{ r.amc }} &middot; Direct {{ "%+.1f"|format(r.direct) }}% &middot; Regular {{ "%+.1f"|format(r.regular) }}%</small></span><span class="bpct tone-up">{{ "%.1f"|format(r.gap) }} pts</span></a></li>{% endfor %}</ul>
+    {% else %}<p class="mv-calm">There isn't a full year of prices for enough funds yet.</p>{% endif %}
+  {% else %}
+    {% if data %}
+    <ul class="gs-page">{% for r in data %}{% set v = (r.move if kind == "movers" else r.dd) %}<li><a href="/fund/{{ r.code }}"><span class="gs-t"><b>{{ r.name }}</b><small>{{ r.amc }} &middot; {{ r.sub }}{% if kind == "dips" and r.r1m is not none %} &middot; {{ "%+.1f"|format(r.r1m) }}% in a month{% endif %}</small></span><span class="bpct tone-{{ 'up' if v >= 0 else 'down' }}">{{ "%+.1f"|format(v) }}%</span></a></li>{% endfor %}</ul>
+    {% else %}<p class="mv-calm">{% if kind == "dips" %}No {{ g }} funds are 3% or more below their yearly peak right now.{% else %}Nothing to show for this period yet.{% endif %}</p>{% endif %}
+  {% endif %}
+  {% endif %}
+  <p class="fine tight">{{ note }} Direct plans only, so each scheme counts once. Past results do not tell you what happens next. Information only, not advice.</p>
+</div>
+{% endblock %}

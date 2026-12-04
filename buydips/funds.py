@@ -131,3 +131,64 @@ def moves(series: Dict[str, float]) -> List[dict]:
         if pct is not None:
             out.append({"label": label, "pct": pct, "text": f"{pct:+.1f}%", "tone": "up" if pct >= 0 else "down"})
     return out
+
+
+def default_alert(category: Optional[str]) -> Optional[float]:
+    """The alert level a newly followed fund starts with: the percent its NAV may fall in a day before an email. Debt, liquid and similar funds
+    barely move, so they start with no alert (a 1% fall would be a crisis)."""
+    c = (category or "").lower()
+    if c.startswith("debt") or any(w in c for w in ("liquid", "overnight", "money market", "gilt", "fmp", "fixed maturity")):
+        return None
+    return 0.75 if c.startswith("hybrid") else 1.0
+
+
+def day_change(series: Dict[str, float]) -> Optional[float]:
+    ordered = sorted(series.items())
+    return (ordered[-1][1] / ordered[-2][1] - 1) * 100 if len(ordered) >= 2 and ordered[-2][1] > 0 else None
+
+
+def _add_months(d: date, n: int) -> date:
+    m = d.month - 1 + n
+    y, m = d.year + m // 12, m % 12 + 1
+    from calendar import monthrange
+    return date(y, m, min(d.day, monthrange(y, m)[1]))
+
+
+def _nav_on_or_after(ordered: List[Tuple[str, float]], day: str) -> Optional[Tuple[str, float]]:
+    return next(((d, v) for d, v in ordered if d >= day), None)
+
+
+def what_if(series: Dict[str, float], amount: float, months: int) -> Optional[dict]:
+    """What `amount` would be worth now had it been put in `months` months ago, as one lump sum and as a monthly SIP of the same amount (each instalment on
+    the first NAV on or after that day of the month). None if the stored history does not reach back that far. Percent figures are plain gains on money in,
+    not yearly rates, and no fees, taxes or exit loads are taken off."""
+    ordered = sorted(series.items())
+    if len(ordered) < 2 or amount <= 0:
+        return None
+    end_day, end_nav = ordered[-1]
+    start = _add_months(date.fromisoformat(end_day), -months)
+    first = _nav_on_or_after(ordered, start.isoformat())
+    if first is None or (date.fromisoformat(first[0]) - start).days > 7 or first[1] <= 0:
+        return None
+    lump_value = amount * end_nav / first[1]
+    units, put = 0.0, 0.0
+    for k in range(months):
+        buy = _nav_on_or_after(ordered, _add_months(start, k).isoformat())
+        if buy is None or buy[1] <= 0:
+            continue
+        units += amount / buy[1]
+        put += amount
+    sip_value = units * end_nav
+    return {"months": months, "from": first[0], "lump_in": amount, "lump_value": lump_value, "lump_pct": (lump_value / amount - 1) * 100,
+            "sip_in": put, "sip_value": sip_value, "sip_pct": (sip_value / put - 1) * 100 if put else 0.0, "sip_months": months}
+
+
+WHAT_IF_PERIODS = [(6, "6 months"), (12, "1 year"), (24, "2 years"), (36, "3 years")]
+
+
+def modal_date(dates: Iterable[str]) -> Optional[str]:
+    """The NAV date most funds share. Not the newest date in the data: a few fund houses publish early, or carry a stray future date, and comparing every
+    fund on those would leave out nearly all of them."""
+    from collections import Counter
+    c = Counter(d for d in dates if d)
+    return c.most_common(1)[0][0] if c else None

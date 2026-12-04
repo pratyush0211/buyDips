@@ -18,6 +18,12 @@ def series_of(perf_row: Optional[dict]) -> List[Tuple[str, float]]:
         return []
 
 
+def series_of_fund(packed: Optional[str]) -> List[Tuple[str, float]]:
+    """[(YYYY-MM-DD, NAV)] from a fund's stored history, oldest first."""
+    from . import funds
+    return sorted(funds.unpack(packed).items())
+
+
 def path_since(series: List[Tuple[str, float]], added: Optional[datetime]) -> List[Point]:
     """The stock's move in percent from its first close on or after the day it was added."""
     if not series or added is None:

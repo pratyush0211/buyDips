@@ -42,3 +42,20 @@ def view(items: List[dict], quotes: Dict[str, dict]) -> dict:
     avg = sum(moves) / len(moves) if moves else None
     return {"rows": rows, "average": avg, "average_text": fmt_pct(avg), "tone": tone(avg), "n": len(rows),
             "n_priced": len(moves), "n_flagged": sum(r["flagged"] for r in rows)}
+
+
+def fund_rows(items: List[dict]) -> List[dict]:
+    """Rows for the funds in a bucket: change in NAV since it was added. `items` come from db.bucket_funds_for."""
+    out = []
+    for it in items:
+        pct = since_pct(it["nav"], it.get("added_nav"))
+        out.append({"code": it["code"], "name": it["name"], "amc": it.get("amc"), "plan": it["plan"], "pct": pct, "pct_text": fmt_pct(pct), "tone": tone(pct),
+                    "added": f"\u20b9{it['added_nav']:,.2f}", "now": f"\u20b9{it['nav']:,.2f}", "nav_on": it["nav_date"], "waiting": pct is None})
+    return out
+
+
+def with_funds(v: dict, frows: List[dict]) -> dict:
+    """The stock view with the bucket's funds counted in: the average, the number of holdings and the number priced. Flags stay about stocks."""
+    moves = [r["pct"] for r in v["rows"] if r["pct"] is not None] + [r["pct"] for r in frows if r["pct"] is not None]
+    avg = sum(moves) / len(moves) if moves else None
+    return {**v, "fund_rows": frows, "average": avg, "average_text": fmt_pct(avg), "tone": tone(avg), "n": v["n"] + len(frows), "n_priced": len(moves)}

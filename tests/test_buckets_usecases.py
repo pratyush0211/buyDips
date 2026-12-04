@@ -397,10 +397,10 @@ def test_adding_removing_and_creating_are_a_handful_of_statements(client):
     bid = new_bucket(client)
     with count_queries() as q:
         add(client, bid, "TCS.NS")
-    assert len(q) <= 14, q            # includes the csrf page load, the session user lookup, price cache check and write
+    assert len(q) <= 15, q            # includes the csrf page load, the session user lookup, price cache check and write (and the funds read, which runs alongside the others)
     with count_queries() as q:
         client.post(f"/buckets/{bid}/remove", data={"csrf": csrf(client, f"/buckets/{bid}"), "symbol": "TCS.NS"})
-    assert len(q) <= 14
+    assert len(q) <= 15
 
 
 def test_saving_500_prices_is_a_few_statements_not_a_thousand():

@@ -12,7 +12,7 @@
 {% block body %}
 <div class="container app-page st">
   <a class="backlink" href="/search?type=funds">Mutual funds</a>
-  {{ gsearch(id="gf", kind="funds") }}
+  {{ gsearch(id="gf") }}
   <header class="st-head">
     {{ icon(None, f.name) }}
     <div class="st-id">
@@ -23,6 +23,47 @@
     <button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/fund/{{ f.code }}/link.png" data-url="{{ base_url }}/fund/{{ f.code }}" data-title="{{ f.name }}" aria-label="Share {{ f.name }}">{{ share_icon() }} Share</button>
   </header>
   <p class="fine" data-share-status role="status"></p>
+
+  {% if saved == "bucket" %}<p class="st-note" role="status">Added to your bucket at today's NAV.</p>{% endif %}
+  {% if saved == "watch" %}<p class="st-note" role="status">Added to your watchlist.{% if alert %} We'll email you if its NAV falls {{ alert|round(2) }}% in a day.{% endif %}</p>
+  {% elif saved == "unwatch" %}<p class="st-note" role="status">Removed from your watchlist.</p>{% endif %}
+
+  <section class="st-act" aria-label="Follow this fund">
+    {% if user %}
+    <form method="post" action="/fund/{{ f.code }}/watch" class="st-watch">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      {% if watching %}
+        <input type="hidden" name="on" value="0">
+        <p><b>On your watchlist</b><small>{% if alert %}Alert if its NAV falls {{ alert|round(2) }}% in a day.{% else %}No alert for this kind of fund; it barely moves day to day.{% endif %} <a href="/watchlist">See your list</a></small></p>
+        <button class="btn btn-ghost">Remove</button>
+      {% else %}
+        <input type="hidden" name="on" value="1">
+        <p><b>Follow this fund</b><small>{% if alert_default %}We email you if its NAV falls {{ alert_default|round(2) }}% in a day.{% else %}Keep it on your list. No alerts for this kind of fund, since it barely moves day to day.{% endif %}</small></p>
+        <button class="btn btn-primary">Add to watchlist</button>
+      {% endif %}
+    </form>
+    {% if my_buckets %}
+    <form method="post" action="/fund/{{ f.code }}/bucket" class="st-bucket">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <p><b>Add to a bucket</b><small>Track it with your stocks, measured from today's NAV.</small></p>
+      <label class="sr-only" for="fb">Choose a bucket</label>
+      {% set free = [] %}{% for b in my_buckets if not in_buckets.get(b.id) %}{% set _ = free.append(b) %}{% endfor %}
+      {% if free %}<select id="fb" name="bucket">{% for b in free %}<option value="{{ b.id }}">{{ b.name }}</option>{% endfor %}</select><button class="btn btn-primary">Add</button>
+      {% else %}<span class="st-in">Already in {% for b in my_buckets %}<a href="/buckets/{{ b.id }}">{{ b.name }}</a>{{ ", " if not loop.last }}{% endfor %}</span>{% endif %}
+    </form>
+    {% else %}
+    <p class="st-bucket"><span><b>Add to a bucket</b><small>You have no buckets yet.</small></span><a class="btn btn-ghost" href="/buckets">Create a bucket</a></p>
+    {% endif %}
+    {% else %}
+    <form class="st-signup" method="post" action="/login" data-busy="Sending your link&hellip;" data-autoemail>
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <p><b>Follow {{ f.name }} for free</b><small>Add it to a watchlist or a bucket, and get an email when its NAV falls. No password.</small></p>
+      <label class="sr-only" for="fs-email">Email address</label>
+      <input id="fs-email" type="email" name="email" placeholder="you@example.com" required autocomplete="email" inputmode="email" autocapitalize="off" spellcheck="false">
+      <button class="btn btn-primary">Get started</button>
+    </form>
+    {% endif %}
+  </section>
 
   {% if f.category %}<p class="st-sub"><b>{{ f.category }}</b></p>{% endif %}
 
@@ -42,6 +83,18 @@
     </svg>
   </section>
   {% else %}<p class="mv-calm">The NAV history for this fund is still being gathered.</p>{% endif %}
+
+  {% if whatif %}
+  <section class="st-sec binv" aria-labelledby="fw">
+    <h2 id="fw">If you had invested</h2>
+    <nav class="gs-chips" aria-label="How long ago">{% for m, label in whatif_periods %}<a href="/fund/{{ f.code }}?p={{ m }}&amp;x={{ whatif_amount }}#fw"{% if m == whatif.months %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+    <form method="get" action="/fund/{{ f.code }}#fw" class="binv-form"><input type="hidden" name="p" value="{{ whatif.months }}">
+      <label for="fx">Amount &#8377;</label><input id="fx" name="x" inputmode="numeric" value="{{ whatif_amount }}" size="8"><button class="btn btn-ghost btn-sm">Update</button></form>
+    <p class="binv-line"><b>All at once:</b> &#8377;{{ "{:,.0f}".format(whatif.lump_in) }} put in on {{ whatif.from }} would now be about <b class="tone-{{ 'up' if whatif.lump_pct >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(whatif.lump_value) }}</b> ({{ "%+.1f"|format(whatif.lump_pct) }}%).</p>
+    <p class="binv-line"><b>Every month:</b> &#8377;{{ "{:,.0f}".format(whatif.lump_in) }} a month for {{ whatif.sip_months }} months (&#8377;{{ "{:,.0f}".format(whatif.sip_in) }} in all) would now be about <b class="tone-{{ 'up' if whatif.sip_pct >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(whatif.sip_value) }}</b> ({{ "%+.1f"|format(whatif.sip_pct) }}%).</p>
+    <p class="fine">Past results only. Fees, taxes and exit loads are not taken off, and it is not a forecast.</p>
+  </section>
+  {% endif %}
 
   <p class="fine tight">{{ note }} Past performance does not tell you what happens next. This is information only, not advice.</p>
 </div>

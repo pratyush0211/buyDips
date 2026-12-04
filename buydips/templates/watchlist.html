@@ -54,6 +54,22 @@
   {% if saved %}<div class="notice" role="status">Saved. You'll be emailed when something on your list drops past your level.</div>{% endif %}
   {% if not active %}<div class="warnbox">Alerts are paused because you unsubscribed. Saving your watchlist turns them back on.</div>{% endif %}
 
+  <section class="wl-funds" aria-labelledby="wl-funds-h">
+    <h2 class="lgroup-title" id="wl-funds-h">Mutual funds <span class="cap">{{ fund_rows|length }}</span></h2>
+    {% if fund_rows %}
+    <ul class="wl-fund-list">
+      {% for r in fund_rows %}
+      <li>
+        <a class="wl-fund" href="/fund/{{ r.code }}"><span class="gs-t"><b>{{ r.name }}</b><small>{{ r.amc }} &middot; {{ r.plan }} &middot; NAV on {{ r.nav_on }}</small></span>
+          <span class="wl-fund-px"><b>&#8377;{{ "{:,.2f}".format(r.nav) }}</b>{% if r.day is not none %}<small class="tone-{{ 'up' if r.day >= 0 else 'down' }}">{{ "%+.2f"|format(r.day) }}%</small>{% endif %}</span></a>
+        <form method="post" action="/fund/{{ r.code }}/watch"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="on" value="0"><button class="rowbtn danger" aria-label="Remove {{ r.name }} from your watchlist">Remove</button></form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="mv-calm">No mutual funds yet. <a href="/search?type=funds">Find a fund</a> and tap Add to watchlist.</p>{% endif %}
+    {% if fund_rows %}<p class="fine"><a href="/search?type=funds">Add another fund</a></p>{% endif %}
+  </section>
+
   <form method="post" action="/watchlist" id="wl" data-limit="{{ limit }}" data-start="{{ start }}" data-lvl="{{ '%g' % lvl if lvl else '' }}">
     <input type="hidden" name="csrf" value="{{ csrf_token() }}">
 

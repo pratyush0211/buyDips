@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import fundstats, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -132,21 +132,28 @@ def _synced_text(quotes: dict) -> str:
 
 
 def _alert_groups(user_id: int) -> list:
-    """The user's alert history as [{day, rows}], newest first, with times in Indian Standard Time."""
+    """The user's alert history (stocks and funds together) as [{day, rows}], newest first, with times in Indian Standard Time."""
     now = datetime.now(timezone.utc).astimezone(markets.IST)
-    groups = []
+    entries = []
     for r in db.alerts_for_user(user_id):
-        when = r["sent_at"].replace(tzinfo=timezone.utc).astimezone(markets.IST)
-        gap = (now.date() - when.date()).days
-        day = "Today" if gap == 0 else "Yesterday" if gap == 1 else when.strftime("%a %d %b")
         cur = catalog.currency_symbol(r["symbol"])
-        row = {
-            "name": catalog.name_of(r["symbol"]) + (" (fell further)" if r["session"].startswith("f") else ""), "symbol": r["symbol"],
-            "time": markets._clock(when) + " IST",
+        entries.append((r["sent_at"], {
+            "name": catalog.name_of(r["symbol"]) + (" (fell further)" if r["session"].startswith("f") else ""), "symbol": r["symbol"], "fund": None,
             "drop": None if r["change_pct"] is None else f"\u2212{abs(r['change_pct']):.2f}%",
             "detail": None if r["price"] is None else f"{cur}{r['price']:,.2f} vs {cur}{r['prev_close']:,.2f} close",
-            "level": None if r["threshold_pct"] is None else f"{r['threshold_pct']:g}%",
-        }
+            "level": None if r["threshold_pct"] is None else f"{r['threshold_pct']:g}%"}))
+    for r in db.fund_alerts_for_user(user_id):
+        entries.append((r["sent_at"], {
+            "name": r["name"] or f"Fund {r['code']}", "symbol": None, "fund": r["code"],
+            "drop": None if r["change_pct"] is None else f"\u2212{abs(r['change_pct']):.2f}%",
+            "detail": None if r["nav"] is None else f"NAV \u20b9{r['nav']:,.2f} vs \u20b9{r['prev_nav']:,.2f} previous",
+            "level": None if r["threshold_pct"] is None else f"{r['threshold_pct']:g}%"}))
+    groups = []
+    for sent_at, row in sorted(entries, key=lambda e: e[0], reverse=True)[:100]:
+        when = sent_at.replace(tzinfo=timezone.utc).astimezone(markets.IST)
+        gap = (now.date() - when.date()).days
+        day = "Today" if gap == 0 else "Yesterday" if gap == 1 else when.strftime("%a %d %b")
+        row["time"] = markets._clock(when) + " IST"
         if not groups or groups[-1]["day"] != day:
             groups.append({"day": day, "rows": []})
         groups[-1]["rows"].append(row)
@@ -532,10 +539,11 @@ def create_app() -> Flask:
     def watchlist():
         if request.method == "GET":
             uid = session.get("uid")
-            user, rest = _load(lambda: db.get_subscriptions(uid)) if uid else (None, [])
+            user, rest = _load(lambda: db.get_subscriptions(uid), lambda: db.fund_subs_view(uid)) if uid else (None, [])
             preloaded_subs = rest[0] if rest else None
+            fund_rows = [{**r, "day": funds_mod.day_change(funds_mod.unpack(r["series"])), "nav_on": datetime.fromisoformat(r["nav_date"]).strftime("%d %b")} for r in (rest[1] if rest else [])]
         else:
-            user, preloaded_subs = current_user(), None
+            user, preloaded_subs, fund_rows = current_user(), None, []
         if not user:
             return redirect(url_for("index"))
 
@@ -573,9 +581,9 @@ def create_app() -> Flask:
         except ValueError:
             lvl = None
         lvl = lvl if lvl in config.START_LEVELS else None
-        first_run = not subs and start is None and not request.args.get("saved")   # a brand-new, empty watchlist
+        first_run = not subs and not fund_rows and start is None and not request.args.get("saved")   # a brand-new, empty watchlist
         return render_template(
-            "watchlist.html", first_run=first_run, start=start or "india", lvl=lvl, levels=config.START_LEVELS, user=user, tab="watchlist", sections=catalog.grouped(keep=subs), totals=catalog.tab_totals(), subs=subs,
+            "watchlist.html", fund_rows=fund_rows, first_run=first_run, start=start or "india", lvl=lvl, levels=config.START_LEVELS, user=user, tab="watchlist", sections=catalog.grouped(keep=subs), totals=catalog.tab_totals(), subs=subs,
             default_threshold=catalog.default_threshold, saved=bool(request.args.get("saved")),
             limit=config.MAX_WATCHLIST_ITEMS, active=user["active"],
             mkts=[markets.market_status(m, datetime.now(timezone.utc)) for m in ("India", "US")],
@@ -621,7 +629,7 @@ def create_app() -> Flask:
     def buckets_tab():
         if request.method == "GET":                       # a person, their buckets, the stocks in them and the prices: all at once
             uid = session.get("uid")
-            user, rest = _load(lambda: db.list_buckets(uid), lambda: db.bucket_items_for_user(uid), lambda: db.quotes_for_buckets(uid)) if uid else (None, [])
+            user, rest = _load(lambda: db.list_buckets(uid), lambda: db.bucket_items_for_user(uid), lambda: db.quotes_for_buckets(uid), lambda: db.bucket_funds_for_user(uid)) if uid else (None, [])
             rows_items_quotes = tuple(rest)
         else:
             user = current_user()
@@ -637,8 +645,8 @@ def create_app() -> Flask:
                 return page("Too many buckets", f"You can have up to {config.MAX_BUCKETS} buckets.", 400)
             return redirect(url_for("bucket_page", bucket_id=new_id))
         _seen("buckets")
-        rows, by_bucket, quotes = rows_items_quotes
-        cards = [{**b, **bucketmath.view(by_bucket.get(b["id"], []), quotes)} for b in rows]
+        rows, by_bucket, quotes, funds_by = rows_items_quotes
+        cards = [{**b, **bucketmath.with_funds(bucketmath.view(by_bucket.get(b["id"], []), quotes), bucketmath.fund_rows(funds_by.get(b["id"], [])))} for b in rows]
         return render_template("buckets.html", user=user, tab="buckets", cards=cards,
                                flag_pct=f"{config.BUCKET_FLAG_PCT:g}", limit=config.MAX_BUCKETS)
 
@@ -646,18 +654,20 @@ def create_app() -> Flask:
     def bucket_page(bucket_id):
         uid = session.get("uid")
         if not uid or not 0 < bucket_id < 2**31:
-            user, rest = (current_user(), [None, {}, {}, {}, []]) if uid else (None, [])
+            user, rest = (current_user(), [None, {}, {}, {}, [], {}]) if uid else (None, [])
         else:
             since7 = (datetime.now(timezone.utc).date() - timedelta(days=7)).isoformat()
             user, rest = _load(lambda: db.get_bucket(uid, bucket_id), lambda: db.bucket_items_for([bucket_id]), lambda: db.quotes_for_buckets(uid, bucket_id),
-                               lambda: db.perf_for_bucket(bucket_id), lambda: db.briefs_since(since7))      # all at once: each is a round trip to a far database
+                               lambda: db.perf_for_bucket(bucket_id), lambda: db.briefs_since(since7),
+                               lambda: db.bucket_funds_for([bucket_id]))      # all at once: each is a round trip to a far database
         if not user:
             return redirect(url_for("index"))
-        b, by_bucket, quotes, bucket_perf, brief_rows = rest
+        b, by_bucket, quotes, bucket_perf, brief_rows, funds_by = rest
         if not b:
             abort(404)
         _seen("buckets")
         items = by_bucket.get(b["id"], [])
+        fund_items = funds_by.get(b["id"], []) if funds_by else []
         q = " ".join(request.args.get("q", "").lower().split())[:40]
         have = {i["symbol"] for i in items}
         results = []
@@ -665,25 +675,29 @@ def create_app() -> Flask:
             results = [i for i in catalog.ITEMS if i["type"] in catalog.TRADED and i["symbol"] not in have
                        and q in catalog.search_text(i)][:12]
         popular = [catalog.BY_SYMBOL[x] for x in _POPULAR if x in catalog.BY_SYMBOL and x not in have] if not items and not q else []
-        view = bucketmath.view(items, quotes)
-        story = _bucket_story(b, items, view, request.args.get("view"), request.args.get("x"), bucket_perf, brief_rows)
+        view = bucketmath.with_funds(bucketmath.view(items, quotes), bucketmath.fund_rows(fund_items))
+        story = _bucket_story(b, items, view, request.args.get("view"), request.args.get("x"), bucket_perf, brief_rows, fund_items)
         return render_template("bucket.html", user=user, tab="buckets", b=b, popular=popular, read_ai=reader.ai_ready(), have_symbols=" ".join(sorted(have)), v=view, story=story,
                                synced=_synced_text(quotes), q=q, results=results, flag_pct=f"{config.BUCKET_FLAG_PCT:g}",
-                               full=len(items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
+                               full=len(items) + len(fund_items) >= config.MAX_BUCKET_ITEMS, max_items=config.MAX_BUCKET_ITEMS,
                                changed=request.args.get("changed"), n_added=request.args.get("n", type=int), skipped=request.args.get("skipped", type=int),
                                watch_limit=config.MAX_WATCHLIST_ITEMS,
                                share_url=f"{config.BASE_URL}/b/{b['share_token']}" if b.get("share_token") else None)
 
-    def _bucket_story(b: dict, items: list, view: dict, mode_arg, amount_arg, perf: dict, brief_rows: list) -> dict:
+    def _bucket_story(b: dict, items: list, view: dict, mode_arg, amount_arg, perf: dict, brief_rows: list, fund_items: Optional[list] = None) -> dict:
         """The bucket's own history for its page: created date, the chart, a small line per stock, "if you had put in X" and the saved news. Built
         from stored daily closes and quotes only, so opening the page never waits on a data provider."""
         syms = [i["symbol"] for i in items]
         by_sym = {i["symbol"]: i for i in items}
         series = {s: bucketstory.series_of(perf.get(s)) for s in syms}
         since = {s: bucketstory.path_since(series[s], by_sym[s]["added_at"]) for s in syms}
+        for f in fund_items or []:                                                      # funds count like stocks: their NAV path from the day they were added
+            fs = bucketstory.series_of_fund(f["series"])
+            series["MF:" + f["code"]] = fs
+            since["MF:" + f["code"]] = bucketstory.path_since(fs, f["added_at"])
         avg_since = bucketstory.average(since)
         mode = mode_arg if mode_arg in ("since", "3m") else ("since" if len(avg_since) >= bucketstory.MIN_POINTS else "3m")
-        paths = since if mode == "since" else {s: bucketstory.path_window(series[s]) for s in syms}
+        paths = since if mode == "since" else {s: bucketstory.path_window(series[s]) for s in series}
         points = avg_since if mode == "since" else bucketstory.average(paths)
         for r in view["rows"]:
             vals = [p for _, p in paths.get(r["symbol"], [])]
@@ -693,9 +707,12 @@ def create_app() -> Flask:
         except ValueError:
             amount = 10000.0
         amount = min(max(amount, 100.0), 1e9)
+        for r in view.get("fund_rows", []):
+            vals = [p for _, p in paths.get("MF:" + r["code"], [])]
+            r["spark"] = charts.geometry(vals, 72, 26, 3) if len(vals) >= bucketstory.MIN_POINTS else None
         return {"created": bucketstory.age_text(b["created_at"]), "mode": mode, "chart": bucketstory.chart(points) if points else None,
                 "since_ok": len(avg_since) >= bucketstory.MIN_POINTS, "amount": int(amount) if amount == int(amount) else amount,
-                "invest": bucketstory.invested(amount, [r["pct"] for r in view["rows"]]), "news": _news_cards(set(syms), brief_rows)}
+                "invest": bucketstory.invested(amount, [r["pct"] for r in view["rows"]] + [r["pct"] for r in view.get("fund_rows", [])]), "news": _news_cards(set(syms), brief_rows)}
 
     def _sync_bucket_watch(user, bucket_id: int) -> dict:
         """Make every stock in the bucket also a watchlist stock (dip alerts), at the usual alert level for that stock."""
@@ -859,15 +876,17 @@ def create_app() -> Flask:
         return redirect(url_for("bucket_page", bucket_id=b["id"], changed="shared" if action != "off" else "unshared"))
 
     def _shared_model(b: dict) -> dict:
-        """Exactly what a shared bucket reveals: name, stocks and (only if the owner chose) the average."""
+        """Exactly what a shared bucket reveals: name, holdings (stocks and funds) and (only if the owner chose) the average."""
         items = db.bucket_items_for([b["id"]])[b["id"]]
-        stocks = [{"name": catalog.name_of(i["symbol"]), "market": "IN" if markets.market_of(i["symbol"]) == "India" else "US"}
-                  for i in items]
+        fund_items = db.bucket_funds_for([b["id"]])[b["id"]]
+        stocks = [{"name": catalog.name_of(i["symbol"]), "market": "IN" if markets.market_of(i["symbol"]) == "India" else "US"} for i in items]
+        stocks += [{"name": f["name"], "market": "MF"} for f in fund_items]
         if not stocks:
             abort(404)  # the owner emptied it: there is nothing to show until they add a stock again
-        m = {"name": b["name"], "n": len(stocks), "stocks": stocks}
+        noun = ("holding" if len(stocks) == 1 else "holdings") if fund_items else ("stock" if len(stocks) == 1 else "stocks")
+        m = {"name": b["name"], "n": len(stocks), "stocks": stocks, "noun": noun}
         if b.get("share_perf"):
-            v = bucketmath.view(items, db.quotes_for([i["symbol"] for i in items]))
+            v = bucketmath.with_funds(bucketmath.view(items, db.quotes_for([i["symbol"] for i in items])), bucketmath.fund_rows(fund_items))
             if v["n_priced"]:
                 m.update(avg_text=v["average_text"], tone=v["tone"], n_priced=v["n_priced"])
         return m
@@ -914,7 +933,7 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         _seen("alerts")
         return render_template("alerts.html", user=user, tab="alerts", groups=_alert_groups(user["id"]),
-                               active=user["active"], n_watched=len(db.get_subscriptions(user["id"])))
+                               active=user["active"], n_watched=len(db.get_subscriptions(user["id"])) + len(db.fund_subs_get(user["id"])))
 
     @app.route("/markets")
     def markets_tab():
@@ -1178,14 +1197,19 @@ def create_app() -> Flask:
 
     @app.route("/search")
     def search_page():
-        """Matches for what was typed (the page works without JavaScript; with it, the box answers as you type and this is the fallback)."""
+        """Matches for what was typed, stocks and mutual funds in two groups (the page works without JavaScript; with it, the box answers as you type and this
+        is the fallback). `type` narrows it to stocks or funds."""
         q = " ".join(request.args.get("q", "").lower().split())[:40]
-        if request.args.get("type") == "funds":
-            fhits = db.fund_search(q, 30) if len(q) >= 2 else []
-            return render_template("search.html", user=safe_user(), q=q, hits=[], fhits=fhits, kind="funds", more=0, tab="search")
-        hits = [i for text, i in _SEARCHABLE if q in text] if len(q) >= 2 else []
-        hits.sort(key=lambda i: (not (i["name"].lower().startswith(q) or i["symbol"].lower().startswith(q)), i["name"].lower()))
-        return render_template("search.html", user=safe_user(), q=q, hits=hits[:30], fhits=[], kind="stocks", more=max(0, len(hits) - 30), tab="search")
+        kind = request.args.get("type") if request.args.get("type") in ("stocks", "funds") else "all"
+        hits, fhits = [], []
+        if len(q) >= 2:
+            if kind != "funds":
+                hits = [i for text, i in _SEARCHABLE if q in text]
+                hits.sort(key=lambda i: (not (i["name"].lower().startswith(q) or i["symbol"].lower().startswith(q)), i["name"].lower()))
+            if kind != "stocks":
+                fhits = db.fund_search(q, 30 if kind == "funds" else 8)
+        cap = 30 if kind == "stocks" else 8 if kind == "all" else 0
+        return render_template("search.html", user=safe_user(), q=q, hits=hits[:cap], fhits=fhits, kind=kind, more=max(0, len(hits) - cap) if cap else 0, tab="search")
 
     def _fund_view(code: str) -> Optional[dict]:
         row = db.fund_get(code)
@@ -1214,9 +1238,75 @@ def create_app() -> Flask:
         v = _fund_view(code) if code.isdigit() else None
         if not v:
             abort(404)
-        resp = app.make_response(render_template("fund.html", user=safe_user(), tab=None, f=v, note=funds_mod.SOURCE_NOTE))
+        user = safe_user()
+        try:
+            amount = min(max(float(request.args.get("x", "") or 10000), 100.0), 1e8)
+        except ValueError:
+            amount = 10000.0
+        periods = [(m, label, funds_mod.what_if(v["series_map"], amount, m)) for m, label in funds_mod.WHAT_IF_PERIODS]
+        periods = [(m, label, w) for m, label, w in periods if w]
+        pick = request.args.get("p", type=int)
+        chosen = next((w for m, label, w in periods if m == pick), periods[1][2] if len(periods) > 1 else (periods[0][2] if periods else None))
+        following, my_buckets, in_buckets = (db.fund_subs_get(user["id"]), db.list_buckets(user["id"]), {}) if user else ({}, [], {})
+        if my_buckets:
+            in_buckets = {bid: True for bid, rows_ in db.bucket_funds_for([b["id"] for b in my_buckets]).items() if any(x["code"] == code for x in rows_)}
+        saved = request.args.get("saved") if request.args.get("saved") in ("watch", "unwatch", "bucket") else None
+        resp = app.make_response(render_template("fund.html", user=user, tab=None, f=v, note=funds_mod.SOURCE_NOTE, watching=code in following, alert=following.get(code),
+                                                 alert_default=funds_mod.default_alert(v["category"]), saved=saved,
+                                                 my_buckets=my_buckets, in_buckets=in_buckets,
+                                                 whatif=chosen, whatif_periods=[(m, label) for m, label, _ in periods], whatif_amount=int(amount) if amount == int(amount) else amount))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
+
+    @app.route("/fund/<code>/watch", methods=["POST"])
+    def fund_watch(code):
+        """Follow a mutual fund (with the usual alert level for its kind) or stop following it."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        row = db.fund_get(code) if code.isdigit() else None
+        if not row:
+            abort(404)
+        if request.form.get("on") == "1":
+            mine = db.fund_subs_get(user["id"])
+            if code not in mine:
+                if len(mine) + len(db.get_subscriptions(user["id"])) >= config.MAX_WATCHLIST_ITEMS:
+                    return page("Watchlist is full", f"You can watch up to {config.MAX_WATCHLIST_ITEMS} items in all. Remove one on your watchlist first.", 400)
+                db.fund_sub_set(user["id"], code, funds_mod.default_alert(row["category"]))
+        else:
+            db.fund_sub_remove(user["id"], code)
+        return redirect(url_for("fund_page", code=code, saved="watch" if request.form.get("on") == "1" else "unwatch"))
+
+    @app.route("/fund/<code>/bucket", methods=["POST"])
+    def fund_bucket(code):
+        """Add the fund to the chosen bucket (at its latest NAV) and come back to the fund page."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        if not (code.isdigit() and db.fund_get(code)):
+            abort(404)
+        try:
+            bid = int(request.form.get("bucket", ""))
+        except ValueError:
+            abort(400)
+        b = _bucket_or_404(user, bid)
+        have = len(db.bucket_items_for([b["id"]]).get(b["id"], [])) + len(db.bucket_funds_for([b["id"]]).get(b["id"], []))
+        if have >= config.MAX_BUCKET_ITEMS:
+            return page("Bucket is full", f"A bucket holds up to {config.MAX_BUCKET_ITEMS} stocks and funds. Remove one to add another.", 400)
+        db.add_bucket_fund(b["id"], code)
+        return redirect(url_for("fund_page", code=code, saved="bucket"))
+
+    @app.route("/buckets/<int:bucket_id>/fund/<code>/remove", methods=["POST"])
+    def bucket_fund_remove(bucket_id, code):
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        b = _bucket_or_404(user, bucket_id)
+        db.remove_bucket_fund(b["id"], code)
+        return redirect(url_for("bucket_page", bucket_id=b["id"], changed="removed"))
 
     @app.route("/fund/<code>/link.png")
     def fund_card(code):
@@ -1374,8 +1464,8 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
             return redirect(url_for("movers_streaks", scope="mine", **request.args.to_dict()))
-        user, (followed, perf, my_buckets) = _load(
-            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.list_buckets(uid))
+        user, (followed, perf, my_buckets, my_funds) = _load(
+            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.list_buckets(uid), lambda: db.fund_subs_get(uid))
         if not user:
             return redirect(url_for("index"))
         cache = tracker.load()
@@ -1395,7 +1485,40 @@ def create_app() -> Flask:
                 "followed": len(followed), "mine_up": len(up["yours"]), "mine_down": len(down["yours"]),
                 "buckets": len(my_buckets), "bucket_stocks": stocks_in_buckets,
                 "reads": tc["read"], "reads_new": tc["new"]}
-        return render_template("movers_home.html", user=user, tab="movers", c=card)
+        return render_template("movers_home.html", user=user, tab="movers", c=card, f=_fund_tiles(my_funds))
+
+    def _fund_tiles(mine: dict) -> dict:
+        """The headline numbers for the mutual fund tiles on Explore, from the cached rankings (one quick read after the first)."""
+        rows = fundstats.load()
+        if not rows:
+            return {"built": False, "mine": len(mine)}
+        top = fundstats.movers(rows, "1m", "equity", "up", 1)
+        dipped = fundstats.dips(rows, "equity", n=10**6, floor=-5.0)
+        lead = fundstats.leaders(rows, "equity", 1)["top"]
+        gaps = fundstats.plan_gaps(rows, 1)
+        by_code = {r["code"]: r for r in rows}
+        mine_rows = [by_code[c] for c in mine if c in by_code]
+        return {"built": True, "top": top[0] if top else None, "dips": len(dipped), "lead": lead[0] if lead else None, "gap": gaps["median"], "gap_n": gaps["count"],
+                "mine": len(mine), "mine_down": sum(1 for r in mine_rows if (r["r1d"] or 0) < 0), "mine_up": sum(1 for r in mine_rows if (r["r1d"] or 0) > 0),
+                "newest": datetime.fromisoformat(rows[0]["nav_date"]).strftime("%d %b")}
+
+    @app.route("/funds/<kind>")
+    def funds_list(kind):
+        """Mutual fund rankings from the stored NAVs: biggest moves, funds in a dip, leaders against their category, and Direct against Regular."""
+        if kind not in ("movers", "dips", "leaders", "plans"):
+            abort(404)
+        rows = fundstats.load()
+        a = request.args
+        group = a.get("g") if a.get("g") in dict(fundstats.GROUPS) else "equity"
+        period = a.get("p") if a.get("p") in ("1d", "1w", "1m", "3m", "6m", "1y") else "1m"
+        direction = "down" if a.get("d") == "down" else "up"
+        data = {"movers": lambda: fundstats.movers(rows, period, group, direction), "dips": lambda: fundstats.dips(rows, group), "leaders": lambda: fundstats.leaders(rows, group),
+                "plans": lambda: fundstats.plan_gaps(rows)}[kind]()
+        resp = app.make_response(render_template("fund_list.html", user=safe_user(), tab="movers", kind=kind, g=group, groups=fundstats.GROUPS, p=period, d=direction, data=data,
+                                                 built=bool(rows), newest=datetime.fromisoformat(rows[0]["nav_date"]).strftime("%d %b %Y") if rows else None,
+                                                 periods=(("1d", "1D"), ("1w", "1W"), ("1m", "1M"), ("3m", "3M"), ("6m", "6M"), ("1y", "1Y")), note=funds_mod.SOURCE_NOTE))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
 
     @app.route("/movers/patterns")
     def movers_patterns():

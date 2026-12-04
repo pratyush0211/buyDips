@@ -744,7 +744,7 @@ def test_signed_in_pages_load_with_few_sequential_waits(client):
     for path in ("/movers", "/buckets", "/watchlist"):
         with count_queries() as seen:
             assert client.get(path).status_code == 200
-        assert len(seen) <= 9, (path, len(seen))
+        assert len(seen) <= 10, (path, len(seen))              # Explore also reads followed funds and, the first time, the stored fund prices
 
 
 def test_readyz_checks_the_database_and_terms_is_public_and_linked(client, monkeypatch):

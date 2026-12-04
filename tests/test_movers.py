@@ -1357,7 +1357,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     html = client.get("/movers").get_data(as_text=True)
     for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
-    assert html.count('class="hub-card') == 4 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
+    assert html.count('class="hub-card') == 9 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 

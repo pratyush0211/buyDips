@@ -15,10 +15,10 @@
     <ul class="lrows">
       {% for r in g.rows %}
       <li class="lrow">
-        <div class="lident">{{ icon(r.symbol) }}
+        <div class="lident">{% if r.fund %}{{ icon(None, r.name) }}{% else %}{{ icon(r.symbol) }}{% endif %}
         <div class="lmain">
-          <span class="lname">{{ stock_link(r.symbol, r.name, "") }}</span>
-          <span class="lsub">{% if r.detail %}{{ r.detail }}{% else %}{{ r.symbol }}{% endif %}{% if r.level %} &middot; level {{ r.level }}{% endif %}</span>
+          <span class="lname">{% if r.fund %}<a class="sl" href="/fund/{{ r.fund }}">{{ r.name }}</a>{% else %}{{ stock_link(r.symbol, r.name, "") }}{% endif %}</span>
+          <span class="lsub">{% if r.detail %}{{ r.detail }}{% else %}{{ r.symbol or "Mutual fund" }}{% endif %}{% if r.level %} &middot; level {{ r.level }}{% endif %}</span>
         </div>
         </div>
         <div class="lside">
@@ -36,7 +36,7 @@
     {% if n_watched %}
       <p>You're watching {{ n_watched }} {{ "item" if n_watched == 1 else "items" }}. When one falls past your alert level, the email we send will appear here.</p>
     {% else %}
-      <p>You aren't watching anything yet. Pick a few indexes, stocks or gold ETFs and we'll email you when they fall past your level.</p>
+      <p>You aren't watching anything yet. Pick a few indexes, stocks, gold ETFs or funds and we'll email you when they fall past your level.</p>
       <a class="btn btn-primary" href="/watchlist">Choose what to watch</a>
     {% endif %}
   </div>

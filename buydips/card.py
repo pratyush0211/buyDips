@@ -132,7 +132,7 @@ def _chip(draw, x, y, label):
 def _kicker(model: dict) -> str:
     if model.get("kicker"):
         return model["kicker"]
-    return f"A BUCKET OF {model['n']} {'STOCK' if model['n'] == 1 else 'STOCKS'}"
+    return f"A BUCKET OF {model['n']} {model.get('noun', 'stock' if model['n'] == 1 else 'stocks').upper()}"
 
 
 def _avg_color(model: dict) -> str:

@@ -473,6 +473,19 @@ def url(sym: str, day: str) -> str:
     return briefs.url(sym, day) if saved and saved["worthy"] else f"{config.BASE_URL}/movers"
 
 
+def _fund_week_rows(user_id: int, limit: int = 12) -> list:
+    """One line per followed fund for the weekly email: its NAV change over the past seven days (funds with too little history are left out)."""
+    from . import funds
+    out = []
+    for r in db.fund_subs_view(user_id):
+        pct = funds.change_since(funds.unpack(r["series"]), 7)
+        if pct is None:
+            continue
+        out.append({"name": r["name"], "text": f"{pct:+.1f}%", "up": pct >= 0, "pct": pct, "nav": f"\u20b9{r['nav']:,.2f}",
+                    "nav_on": datetime.fromisoformat(r["nav_date"]).strftime("%d %b"), "url": f"{config.BASE_URL}/fund/{r['code']}"})
+    return sorted(out, key=lambda x: -abs(x["pct"]))[:limit]
+
+
 def send_weekly_emails(send, day: str) -> int:
     """One email per opted-in person who follows at least one flagged stock. Their own stocks only, movers and dips
     together, with the saved explanation where there is one. Nothing is sent to anyone with nothing to report."""
@@ -483,7 +496,8 @@ def send_weekly_emails(send, day: str) -> int:
     sent = 0
     for u in people:
         mine = [flagged[s] for s in db.followed_symbols(u["user_id"]) if s in flagged]
-        if not mine:
+        fund_rows = _fund_week_rows(u["user_id"])
+        if not mine and not fund_rows:
             continue
         saved = {s: db.get_brief(s, day) for s in (m["symbol"] for m in mine)}
         rows = []
@@ -494,7 +508,7 @@ def send_weekly_emails(send, day: str) -> int:
                          "url": url(m["symbol"], day), "headline": good["headline"] if good else None,
                          "points": (good["body"] or {}).get("points", []) if good else []})
         unsub = links.unsubscribe_url(u["user_id"])
-        subject, body, html = emails.weekly(rows, datetime.fromisoformat(day).strftime("%d %b"), unsub)
+        subject, body, html = emails.weekly(rows, datetime.fromisoformat(day).strftime("%d %b"), unsub, fund_rows)
         if send(u["email"], subject, body, unsubscribe_url=unsub, html=html):
             db.mark_movers_sent(u["user_id"], day)
             sent += 1

@@ -67,7 +67,11 @@ def test_search_finds_funds_by_words_in_any_order_and_prefers_the_direct_plan(cl
     api = client.get("/api/funds?q=parag")
     assert api.status_code == 200 and api.get_json()[0]["c"] == "100005" and client.get("/api/funds?q=a").get_json() == []
     page = client.get("/search?type=funds&q=axis").get_data(as_text=True)
-    assert 'href="/fund/100001"' in page and "Axis Bluechip Fund" in page and "Find a mutual fund" in page
+    assert 'href="/fund/100001"' in page and "Axis Bluechip Fund" in page and "Find a mutual fund" in page and "Mutual funds</h2>" not in page
+    both = client.get("/search?q=axis").get_data(as_text=True)                      # no type: stocks and funds in two groups
+    assert "Stocks</h2>" in both and "Mutual funds</h2>" in both and 'href="/stock/AXISBANK.NS"' in both and 'href="/fund/100001"' in both
+    only = client.get("/search?type=stocks&q=axis").get_data(as_text=True)
+    assert 'href="/stock/AXISBANK.NS"' in only and "/fund/100001" not in only
 
 
 def test_the_fund_page_shows_nav_moves_chart_source_and_preview_tags(client, stored):
@@ -83,6 +87,257 @@ def test_the_fund_preview_card_is_a_png(client, stored):
     assert r.status_code == 200 and r.data[:8] == b"\x89PNG\r\n\x1a\n" and client.get("/fund/999999/link.png").status_code == 404
 
 
-def test_the_home_search_has_a_stocks_or_mutual_funds_dropdown(client):
+def test_the_home_search_is_one_box_for_stocks_and_funds(client):
     html = client.get("/").get_data(as_text=True)
-    assert 'data-gs-kind' in html and '<option value="funds"' in html and ">Mutual funds</option>" in html
+    assert "data-gsearch" in html and "data-gs-kind" not in html and "Find a stock or fund" in html
+    js = (__import__("pathlib").Path(__file__).parent.parent / "buydips/static/gsearch.js").read_text()
+    assert "/api/funds" in js and "/catalog.json" in js and "Mutual funds" in js
+
+
+def _sign_in(client):
+    from tests.test_web import sign_in
+    sign_in(client)
+    return db.get_or_create_user("a@x.com")["id"]
+
+
+def test_following_a_fund_is_kept_apart_from_stocks_and_shows_on_the_watchlist(client, stored):
+    from tests.test_web import csrf
+    uid = _sign_in(client)
+    page = client.get("/fund/100001").get_data(as_text=True)
+    assert "Add to watchlist" in page and 'action="/fund/100001/watch"' in page
+    tok = csrf(client, "/fund/100001")
+    r = client.post("/fund/100001/watch", data={"csrf": tok, "on": "1"})
+    assert r.status_code == 302 and "saved=watch" in r.headers["Location"]
+    assert db.fund_subs_get(uid) == {"100001": 1.0} and db.get_subscriptions(uid) == {}          # equity fund: 1% alert; stock list untouched
+    assert "On your watchlist" in client.get("/fund/100001?saved=watch").get_data(as_text=True)
+    wl = client.get("/watchlist").get_data(as_text=True)
+    assert "Axis Bluechip Fund" in wl and "62.50" in wl and 'href="/fund/100001"' in wl and "first-run" not in wl and "Let's set up your alerts" not in wl
+    client.post("/watchlist", data={"csrf": csrf(client, "/watchlist"), "sym": ["TCS.NS"], "th_TCS.NS": "3"})      # saving the stock list leaves funds alone
+    assert db.fund_subs_get(uid) == {"100001": 1.0}
+    client.post("/fund/100001/watch", data={"csrf": tok, "on": "0"})
+    assert db.fund_subs_get(uid) == {} and client.post("/fund/999999/watch", data={"csrf": tok, "on": "1"}).status_code == 404
+
+
+def test_debt_funds_start_with_no_alert_and_the_limit_counts_funds_and_stocks(client, stored, monkeypatch):
+    from buydips import config
+    from tests.test_web import csrf
+    assert funds.default_alert("Debt Scheme - Liquid Fund") is None and funds.default_alert("Hybrid Scheme - Aggressive") == 0.75 and funds.default_alert("Equity Scheme - Flexi Cap") == 1.0
+    uid = _sign_in(client)
+    tok = csrf(client, "/fund/100005")
+    client.post("/fund/100005/watch", data={"csrf": tok, "on": "1"})
+    assert db.fund_subs_get(uid) == {"100005": None}
+    monkeypatch.setattr(config, "MAX_WATCHLIST_ITEMS", 1)
+    assert client.post("/fund/100001/watch", data={"csrf": tok, "on": "1"}).status_code == 400
+
+
+def test_deleting_an_account_removes_followed_funds(stored):
+    uid = db.get_or_create_user("gone@x.com")["id"]
+    db.fund_sub_set(uid, "100001", 1.0)
+    db.delete_user(uid)
+    assert db.fund_subs_get(uid) == {}
+
+
+def _stored_with_drop(code="100001", drop=0.02):
+    end = date(2026, 12, 3)
+    r = [x for x in funds.parse_navall(NAVALL) if x["code"] == code][0]
+    ser = {(end - timedelta(days=i)).isoformat(): r["nav"] for i in range(1, 30)}
+    ser[end.isoformat()] = r["nav"] * (1 - drop)
+    db.init_db()
+    db.funds_save([{**r, "nav": r["nav"] * (1 - drop), "series": funds.pack(ser)}])
+
+
+def test_a_fund_alert_goes_out_once_when_the_nav_falls_past_the_level(stored):
+    from buydips import fundalerts
+    uid = db.get_or_create_user("a@x.com")["id"]
+    _stored_with_drop(drop=0.02)
+    db.fund_sub_set(uid, "100001", 1.0)
+    db.fund_sub_set(uid, "100005", None)                                   # a fund with no alert level is never emailed
+    sent = []
+    send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append((to, subject, body, html)) or True
+    out = fundalerts.run(send)
+    assert out == {"people": 1, "emails": 1} and sent[0][0] == "a@x.com"
+    assert "Axis Bluechip Fund" in sent[0][1] and "2.00%" in sent[0][1] and "/fund/100001" in sent[0][2] and "Fund alert" in sent[0][3]
+    assert fundalerts.run(send)["emails"] == 0 and len(sent) == 1           # the same NAV is not alerted twice
+
+
+def test_no_fund_alert_for_a_small_fall_a_stale_nav_or_a_failed_send(stored):
+    from buydips import fundalerts
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.fund_sub_set(uid, "100001", 1.0)
+    _stored_with_drop(drop=0.004)                                          # 0.4% is under the 1% level
+    boom = []
+    assert fundalerts.run(lambda *a, **k: boom.append(1) or True)["emails"] == 0 and boom == []
+    _stored_with_drop(drop=0.03)
+    assert fundalerts.run(lambda *a, **k: True, newest="2026-12-04")["emails"] == 0      # this fund did not publish on the newest date: skipped
+    assert fundalerts.run(lambda *a, **k: False)["emails"] == 0                           # a failed send is not recorded, so it is retried
+    assert fundalerts.run(lambda *a, **k: True)["emails"] == 1
+
+
+def test_a_fund_in_a_bucket_counts_toward_its_average_and_shows_on_its_page(client, stored):
+    from tests.test_web import csrf
+    uid = _sign_in(client)
+    bid = db.create_bucket(uid, "Mixed", limit=10)
+    page = client.get("/fund/100001").get_data(as_text=True)
+    assert "Add to a bucket" in page and 'action="/fund/100001/bucket"' in page and "Mixed" in page
+    tok = csrf(client, "/fund/100001")
+    r = client.post("/fund/100001/bucket", data={"csrf": tok, "bucket": str(bid)})
+    assert r.status_code == 302 and "saved=bucket" in r.headers["Location"]
+    assert [f["code"] for f in db.bucket_funds_for([bid])[bid]] == ["100001"] and db.bucket_items_for([bid])[bid] == []
+    assert "Already in" in client.get("/fund/100001").get_data(as_text=True)
+    assert client.post("/fund/100001/bucket", data={"csrf": tok, "bucket": str(bid)}).status_code == 302          # adding twice is harmless
+    assert len(db.bucket_funds_for([bid])[bid]) == 1
+    # a day later the NAV is 5% higher: the bucket shows +5.0% and the average includes it
+    f = db.fund_get("100001")
+    series = funds.unpack(f["series"]); series["2026-12-04"] = f["nav"] * 1.05
+    db.funds_save([{**{k: f[k] for k in ("code", "name", "amc", "category", "plan", "isin", "nav_date")}, "nav": f["nav"] * 1.05, "series": funds.pack(series)}])
+    html = client.get(f"/buckets/{bid}").get_data(as_text=True)
+    assert "Mutual funds" in html and 'href="/fund/100001"' in html and "+5.0%" in html and "NAV when added" in html
+    lst = client.get("/buckets").get_data(as_text=True)
+    assert "Mixed" in lst and "+5.00%" in lst and "1 holding" in lst
+    client.post(f"/buckets/{bid}/fund/100001/remove", data={"csrf": csrf(client, f"/buckets/{bid}")})
+    assert db.bucket_funds_for([bid])[bid] == []
+
+
+def test_deleting_a_bucket_or_account_removes_its_funds(stored):
+    uid = db.get_or_create_user("gone@x.com")["id"]
+    bid = db.create_bucket(uid, "B", limit=5)
+    db.add_bucket_fund(bid, "100001")
+    assert db.add_bucket_fund(bid, "100001") is False and db.add_bucket_fund(bid, "nope") is False
+    db.delete_bucket(bid)
+    assert db.bucket_funds_for([bid])[bid] == []
+    bid2 = db.create_bucket(uid, "C", limit=5)
+    db.add_bucket_fund(bid2, "100003")
+    db.delete_user(uid)
+    assert db.bucket_funds_for([bid2])[bid2] == []
+
+
+def test_fund_alerts_show_in_the_alerts_tab_and_on_the_bell(client, stored):
+    from buydips import fundalerts
+    uid = _sign_in(client)
+    _stored_with_drop(drop=0.02)
+    db.fund_sub_set(uid, "100001", 1.0)
+    assert db.get_user_with_badges(uid)["bell_n"] == 0
+    fundalerts.run(lambda *a, **k: True)
+    assert db.get_user_with_badges(uid)["bell_n"] == 1
+    html = client.get("/alerts").get_data(as_text=True)
+    assert "Axis Bluechip Fund" in html and 'href="/fund/100001"' in html and "2.00%" in html and "NAV" in html and "No alerts yet" not in html
+    assert db.get_user_with_badges(uid)["bell_n"] == 0                                    # opening the tab marks them seen
+
+
+def test_what_if_works_out_a_lump_sum_and_a_monthly_sip_from_the_nav_history():
+    end = date(2026, 12, 3)
+    series = {(end - timedelta(days=i)).isoformat(): 100.0 + (400 - i) * 0.25 for i in range(401)}      # a steady climb
+    w = funds.what_if(series, 10000, 12)
+    assert w["lump_value"] > 10000 and w["lump_pct"] > 0 and w["sip_in"] == 120000 and w["sip_value"] > 120000 and w["months"] == 12
+    assert w["lump_pct"] > w["sip_pct"]                                                          # a steady climb rewards the earlier money
+    assert funds.what_if(series, 10000, 36) is None and funds.what_if({}, 10000, 6) is None and funds.what_if(series, 0, 6) is None
+    flat = {(end - timedelta(days=i)).isoformat(): 50.0 for i in range(400)}
+    f = funds.what_if(flat, 5000, 6)
+    assert round(f["lump_value"]) == 5000 and round(f["sip_pct"], 6) == 0
+
+
+def test_the_fund_page_shows_the_what_if_only_for_periods_the_history_reaches(client, stored):
+    html = client.get("/fund/100001").get_data(as_text=True)
+    assert "If you had invested" in html and "All at once" in html and "Every month" in html and "Past results only" in html
+    assert 'href="/fund/100001?p=6&amp;x=10000#fw"' in html and "3 years" not in html          # the stored history is about 13 months
+    assert "If you had invested" in client.get("/fund/100001?p=6&x=25000").get_data(as_text=True)
+    assert client.get("/fund/100001?x=junk").status_code == 200
+
+
+def test_a_shared_bucket_lists_its_funds_and_counts_them_in_the_average_only_if_the_owner_chose(client, stored):
+    uid = _sign_in(client)
+    bid = db.create_bucket(uid, "Mixed", limit=10)
+    db.add_bucket_fund(bid, "100001")
+    token = "tok123abc"
+    db.set_share(bid, token, False)
+    anon = client.application.test_client()
+    html = anon.get(f"/b/{token}").get_data(as_text=True)
+    assert "Axis Bluechip Fund" in html and "1 holding" in html and "mkt-MF" in html and "Average since added" not in html
+    assert anon.get(f"/b/{token}/story.png").status_code == 200 and anon.get(f"/b/{token}/link.png").status_code == 200
+    db.set_share(bid, token, True)
+    f = db.fund_get("100001")
+    series = funds.unpack(f["series"]); series["2026-12-04"] = f["nav"] * 1.1
+    db.funds_save([{**{k: f[k] for k in ("code", "name", "amc", "category", "plan", "isin", "nav_date")}, "nav": f["nav"] * 1.1, "series": funds.pack(series)}])
+    assert "+10.00%" in anon.get(f"/b/{token}").get_data(as_text=True)
+
+
+def _market_of_funds():
+    """Eight Direct equity funds in one category (growing at different rates, one with a recent drop), each with a Regular twin growing a bit slower, plus a debt fund."""
+    from buydips import fundstats
+    fundstats.forget()
+    db.init_db()
+    end = date(2026, 12, 3)
+    rows = []
+    for i in range(8):
+        for plan, slow in (("Direct", 0.0), ("Regular", 0.00012)):
+            rate = 0.0006 + i * 0.0002 - slow
+            ser = {(end - timedelta(days=k)).isoformat(): 100 * (1 + rate) ** (400 - k) for k in range(401)}
+            if i == 0 and plan == "Direct":
+                ser = {d: v * (0.9 if d >= "2026-11-20" else 1.0) for d, v in ser.items()}            # a 10% drop in the last two weeks
+            nav = ser[end.isoformat()]
+            rows.append({"code": f"2000{i}{plan[0]}".replace("D", "1").replace("R", "2"), "name": f"Test Equity Fund {i}", "amc": "Test Mutual Fund", "category": "Equity Scheme - Flexi Cap Fund",
+                         "plan": plan, "isin": None, "nav": nav, "nav_date": end.isoformat(), "series": funds.pack(ser)})
+    debt = {(end - timedelta(days=k)).isoformat(): 10 * (1.0002) ** (400 - k) for k in range(401)}
+    rows.append({"code": "30001", "name": "Test Liquid Fund", "amc": "Test Mutual Fund", "category": "Debt Scheme - Liquid Fund", "plan": "Direct", "isin": None,
+                 "nav": debt[end.isoformat()], "nav_date": end.isoformat(), "series": funds.pack(debt)})
+    db.funds_save(rows)
+    return rows
+
+
+def test_the_rankings_compare_funds_within_their_own_kind_and_count_direct_plans_once():
+    from buydips import fundstats
+    _market_of_funds()
+    rows = fundstats.load()
+    assert len(rows) == 17
+    up = fundstats.movers(rows, "1m", "equity", "up", 3)
+    assert [r["plan"] for r in up] == ["Direct"] * 3 and up[0]["name"] == "Test Equity Fund 7" and fundstats.movers(rows, "1m", "debt", "up")[0]["name"] == "Test Liquid Fund"
+    down = fundstats.movers(rows, "1m", "equity", "down", 1)
+    assert down[0]["name"] == "Test Equity Fund 0" and down[0]["move"] < -5
+    dips = fundstats.dips(rows, "equity")
+    assert [r["name"] for r in dips] == ["Test Equity Fund 0"] and dips[0]["dd"] < -9
+    lead = fundstats.leaders(rows, "equity", 3)
+    assert lead["top"][0]["name"] == "Test Equity Fund 7" and lead["top"][0]["edge"] > 0 and lead["bottom"][0]["name"] == "Test Equity Fund 0" and lead["categories"] == 1
+    gaps = fundstats.plan_gaps(rows)
+    assert gaps["count"] == 8 and 2 < gaps["median"] < 10 and gaps["rows"][0]["gap"] > 0 and gaps["rows"][-1]["name"] == "Test Equity Fund 0"        # Direct beat Regular by a few points; the dipped one is last
+
+
+def test_fund_ranking_pages_and_the_explore_tiles(client):
+    _market_of_funds()
+    for path, text in (("/funds/movers", "Test Equity Fund 7"), ("/funds/movers?g=debt&p=1w", "Test Liquid Fund"), ("/funds/movers?d=down&p=1m", "Test Equity Fund 0"),
+                       ("/funds/dips", "Test Equity Fund 0"), ("/funds/leaders", "Furthest ahead"), ("/funds/plans", "Direct plan earned")):
+        html = client.get(path).get_data(as_text=True)
+        assert text in html and "Source: AMFI India" in html, path
+    assert client.get("/funds/nonsense").status_code == 404
+    uid = _sign_in(client)
+    db.fund_sub_set(uid, "200001", 1.0)
+    hub = client.get("/movers").get_data(as_text=True)
+    assert "Funds on the move" in hub and "Funds in a dip" in hub and "Beating its category" in hub and "Direct vs Regular" in hub and "Your funds" in hub
+    assert "Test Equity Fund 7 led equity funds this month" in hub and "1</span>" in hub and "fund on your watchlist" in hub
+
+
+def test_the_fund_tiles_say_soon_before_any_funds_are_loaded(client):
+    from buydips import fundstats
+    fundstats.forget()
+    _sign_in(client)
+    hub = client.get("/movers").get_data(as_text=True)
+    assert "Funds on the move" in hub and "Fund prices are being loaded" in hub
+    assert "being loaded" in client.get("/funds/movers").get_data(as_text=True)
+
+
+def test_the_weekly_email_has_a_funds_section_and_goes_to_people_who_follow_only_funds(stored):
+    from buydips import movers
+    uid = db.get_or_create_user("a@x.com")["id"]
+    db.set_brief_email(uid, True)
+    _stored_with_drop(drop=0.02)
+    db.fund_sub_set(uid, "100001", 1.0)
+    sent = []
+    send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append((to, subject, body, html)) or True
+    assert movers.send_weekly_emails(send, "2026-12-05") == 1
+    to, subject, body, html = sent[0]
+    assert to == "a@x.com" and "your funds" in subject.lower() and "YOUR FUNDS" in body and "Axis Bluechip Fund" in body and "-2.0%" in body and "Your funds" in html
+    rows = movers._fund_week_rows(uid)
+    assert rows and rows[0]["name"] == "Axis Bluechip Fund" and rows[0]["pct"] < 0 and rows[0]["url"].endswith("/fund/100001")
+
+
+def test_the_comparison_date_is_the_one_most_funds_share_not_the_newest():
+    assert funds.modal_date(["2026-12-03"] * 5 + ["2026-12-04"] + ["2026-12-06"]) == "2026-12-03" and funds.modal_date([]) is None
