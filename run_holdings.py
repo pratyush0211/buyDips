@@ -2,6 +2,9 @@
 A house whose page or file looks wrong is skipped (and logged) and what was stored before stays; one bad house never stops the others."""
 import io
 import logging
+import os
+import shutil
+import subprocess
 import sys
 
 import requests
@@ -9,6 +12,7 @@ import requests
 from buydips import db, holdings
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 HEADERS = {"User-Agent": "Mozilla/5.0 (compatible; buyDips/1.0; +https://buydips.in)"}
 
 
@@ -18,9 +22,22 @@ def get(url: str, binary: bool = False):
     return r.content if binary else r.text
 
 
+def rendered(url: str) -> str:
+    """The page after its scripts have run, from a headless Chrome (GitHub's runners have one). Empty if there is none."""
+    exe = next((p for p in (shutil.which(n) for n in ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser")) if p), None)
+    if not exe and os.path.exists(MAC_CHROME):
+        exe = MAC_CHROME
+    if not exe:
+        logging.warning("no Chrome here, cannot open %s", url)
+        return ""
+    done = subprocess.run([exe, "--headless=new", "--no-sandbox", "--disable-gpu", "--virtual-time-budget=25000", "--dump-dom", url],
+                          capture_output=True, text=True, timeout=120)
+    return done.stdout
+
+
 def run_source(src: dict, wanted: set) -> dict:
     """Load one house's newest file(s). `wanted` is the scheme keys of funds we hold, so only those are stored."""
-    links = holdings.newest_links(get(src["page"]), src)
+    links = holdings.newest_links(rendered(src["page"]) if src.get("render") else get(src["page"]), src)
     if not links:
         logging.warning("%s: no portfolio link found on %s", src["amc"], src["page"])
         return {"amc": src["amc"], "files": 0, "schemes": 0}

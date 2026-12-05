@@ -37,7 +37,7 @@ def _row(r: dict) -> Optional[dict]:
     peak = max(window)
     out = {"code": r["code"], "name": r["name"], "amc": r["amc"], "plan": r["plan"], "category": r["category"], "group": group_of(r["category"]), "sub": sub_of(r["category"]),
            "nav": r["nav"], "nav_date": r["nav_date"], "dd": (r["nav"] / peak - 1) * 100 if peak > 0 else 0.0, "points": len(ordered)}
-    for key, days in (("r1d", 1), ("r1w", 7), ("r1m", 30), ("r3m", 91), ("r6m", 182), ("r1y", 365)):
+    for key, days in (("r1d", 1), ("r1w", 7), ("r1m", 30), ("r2m", 61), ("r3m", 91), ("r6m", 182), ("r1y", 365)):
         out[key] = funds.change_since(series, days)
     return out
 
@@ -105,21 +105,39 @@ def dips(rows: List[dict], group: str = "equity", n: int = 25, floor: float = -3
     return pool[:n]
 
 
-def leaders(rows: List[dict], group: str = "equity", n: int = 15) -> dict:
-    """Over one year, each fund against the median of its own category (Direct plans, categories of at least MIN_IN_CATEGORY funds with a 1-year figure).
-    {"top": [...], "bottom": [...], "categories": count}; each row carries `edge` (percentage points above or below the median)."""
+LEADER_KEYS = {"1m": "r1m", "2m": "r2m", "3m": "r3m", "6m": "r6m", "1y": "r1y"}
+EVERY = ("r1m", "r3m", "r6m", "r1y")                  # "ahead in every period" means ahead of its category's middle fund over each of these
+
+
+def leaders(rows: List[dict], group: str = "equity", n: int = 15, period: str = "1y") -> dict:
+    """Each fund against the median of its own category over one period (Direct plans, categories of at least MIN_IN_CATEGORY funds with a figure for it).
+    period "all" keeps only the funds ahead of their category's middle fund over 1 month, 3 months, 6 months and a year, ranked by their average lead: a steady climber
+    rather than one lucky stretch. {"top": [...], "bottom": [...], "categories": count}; each row carries `edge` (points above or below the median, averaged for "all")
+    and `move` (the fund's own figure for the period; the year's for "all")."""
+    keys = EVERY if period == "all" else (LEADER_KEYS.get(period, "r1y"),)
     by_cat: Dict[str, List[dict]] = {}
     for r in _plan(rows):
-        if r["group"] == group and r["r1y"] is not None:
+        if r["group"] == group:
             by_cat.setdefault(r["sub"], []).append(r)
     out = []
     for sub, members in by_cat.items():
-        if len(members) < MIN_IN_CATEGORY:
+        meds = {}
+        for k in keys:
+            vals = [m[k] for m in members if m[k] is not None]
+            if len(vals) >= MIN_IN_CATEGORY:
+                meds[k] = statistics.median(vals)
+        if len(meds) < len(keys):
             continue
-        med = statistics.median(m["r1y"] for m in members)
-        out += [{**m, "median": med, "edge": m["r1y"] - med, "peers": len(members)} for m in members]
+        for m in members:
+            if any(m[k] is None for k in keys):
+                continue
+            edges = [m[k] - meds[k] for k in keys]
+            if period == "all" and min(edges) <= 0:
+                continue
+            out.append({**m, "median": meds[keys[-1]], "edge": sum(edges) / len(edges), "move": m[keys[-1]], "peers": len(members), "edges": dict(zip(keys, edges))})
     out.sort(key=lambda r: r["edge"], reverse=True)
-    return {"top": out[:n], "bottom": out[-n:][::-1] if len(out) > n else [], "categories": len({r["sub"] for r in out})}
+    bottom = [] if period == "all" else (out[-n:][::-1] if len(out) > n else [])
+    return {"top": out[:n], "bottom": bottom, "categories": len({r["sub"] for r in out})}
 
 
 def plan_gaps(rows: List[dict], n: int = 25) -> dict:
@@ -145,7 +163,7 @@ def peek() -> List[dict]:
     return []
 
 
-CONTEXT_PERIODS = (("r1m", "1M"), ("r3m", "3M"), ("r6m", "6M"), ("r1y", "1Y"))
+CONTEXT_PERIODS = (("r1m", "1M"), ("r2m", "2M"), ("r3m", "3M"), ("r6m", "6M"), ("r1y", "1Y"))
 
 
 def context(rows: List[dict], code: str) -> Optional[dict]:
@@ -166,6 +184,13 @@ def context(rows: List[dict], code: str) -> Optional[dict]:
         lines.append({"label": label, "fund": me[key], "median": med, "edge": me[key] - med})
     if not lines:
         return None
-    ranked = sorted((r for r in peers if r["r1y"] is not None), key=lambda r: r["r1y"], reverse=True)
-    pos = next((i + 1 for i, r in enumerate(ranked) if r["code"] == code), None)
-    return {"sub": me["sub"], "peers": len(peers), "plan": me["plan"], "lines": lines, "rank": pos, "rank_of": len(ranked) if pos else None}
+    ranks = []
+    for key, label in CONTEXT_PERIODS:
+        ranked = sorted((r for r in peers if r[key] is not None), key=lambda r: r[key], reverse=True)
+        pos = next((i + 1 for i, r in enumerate(ranked) if r["code"] == code), None)
+        if pos and len(ranked) >= MIN_IN_CATEGORY:
+            ranks.append({"label": label, "pos": pos, "of": len(ranked)})
+    ahead = sum(1 for l in lines if l["edge"] > 0)
+    yr = next((r for r in ranks if r["label"] == "1Y"), None)
+    return {"sub": me["sub"], "peers": len(peers), "plan": me["plan"], "lines": lines, "ranks": ranks, "ahead": ahead, "of": len(lines),
+            "rank": yr["pos"] if yr else None, "rank_of": yr["of"] if yr else None}

@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{{ b.name }} is full · buyDips{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  <div class="card center-card">
+    <div class="icon-badge" aria-hidden="true">+</div>
+    <h1>&ldquo;{{ b.name }}&rdquo; is full</h1>
+    <p>{% if added %}Added {{ added }}. {% endif %}A bucket holds up to {{ max_items }} stocks and funds{% if left %}, so {{ left }} {{ "did" if left == 1 else "didn't" }}{{ "n't" if left == 1 else "" }} fit{% endif %}. Start &ldquo;{{ next_name }}&rdquo; and put {{ "it" if left == 1 else "them" }} there?</p>
+    <form method="post" action="/buckets/{{ b.id }}/overflow">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      {% for s in symbols %}<input type="hidden" name="symbol" value="{{ s }}">{% endfor %}
+      {% for c in funds %}<input type="hidden" name="fund" value="{{ c }}">{% endfor %}
+      <input type="hidden" name="back" value="{{ back }}">
+      <button class="btn btn-primary" type="submit">Create &ldquo;{{ next_name }}&rdquo; and add {{ "it" if left == 1 else "them" }}</button>
+    </form>
+    <p><a class="btn btn-ghost" href="/buckets/{{ b.id }}">Or remove something from {{ b.name }}</a></p>
+  </div>
+</div>
+{% endblock %}

@@ -1002,10 +1002,32 @@ def test_a_batch_respects_the_limit_adds_what_fits_and_says_so(client):
     syms = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:30]
     add_many(client, bid, syms[:23])
     r = add_many(client, bid, syms[23:30])                 # 7 more, room for 2
-    assert r.status_code == 302 and "changed=partial" in r.headers["Location"]
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "is full" in html and "Added 2" in html and "5 didn" in html and "&ldquo;Banks 2&rdquo;" in html
     assert len(db.bucket_items_for([bid])[bid]) == config.MAX_BUCKET_ITEMS
-    assert "bucket is full" in client.get(r.headers["Location"]).get_data(as_text=True)
-    assert add_many(client, bid, [syms[29]]).status_code == 400                  # nothing fits any more: clear error
+    assert add_many(client, bid, [syms[29]]).status_code == 400                  # nothing fits any more: the same offer, with nothing added
+    nxt = client.post(f"/buckets/{bid}/overflow", data={"csrf": csrf(client, f"/buckets/{bid}"), "symbol": syms[25:30]})      # one click: the next bucket gets what did not fit
+    assert nxt.status_code == 302
+    names = [b["name"] for b in db.list_buckets(db.get_or_create_user("a@x.com")["id"])]
+    assert len(names) == 2 and names[1].endswith(" 2")
+    new_id = db.list_buckets(db.get_or_create_user("a@x.com")["id"])[1]["id"]
+    assert {i["symbol"] for i in db.bucket_items_for([new_id])[new_id]} == set(syms[25:30])
+
+
+def test_the_next_bucket_name_counts_up_and_skips_names_taken(client):
+    sign_in(client)
+    app_module = __import__("buydips.web", fromlist=["x"])
+    uid = db.get_or_create_user("a@x.com")["id"]
+    b1 = db.create_bucket(uid, "Banks", limit=10)
+    syms = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:30]
+    add_many(client, b1, syms[:25])
+    for expect in ("Banks 2", "Banks 3"):
+        r = client.post(f"/buckets/{b1}/overflow", data={"csrf": csrf(client, f"/buckets/{b1}"), "symbol": [syms[25]]})
+        assert r.status_code == 302 and expect in [b["name"] for b in db.list_buckets(uid)], expect
+    page = client.post(f"/buckets/{b1}/add", data={"csrf": csrf(client, f"/buckets/{b1}"), "symbol": [syms[26]]}).get_data(as_text=True)
+    assert "&ldquo;Banks 4&rdquo;" in page                                                      # "Banks 2" and "Banks 3" are taken
+    assert client.post(f"/buckets/{b1}/overflow", data={"csrf": csrf(client, f"/buckets/{b1}")}).status_code == 400      # nothing to move
+
 
 
 def test_a_batch_ignores_repeats_and_stocks_already_there_but_rejects_anything_unknown(client):

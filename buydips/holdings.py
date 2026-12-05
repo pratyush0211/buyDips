@@ -10,7 +10,8 @@ from typing import Dict, Iterable, List, Optional, Tuple
 ISIN = re.compile(r"^IN[A-Z0-9]{10}$")
 CODE = re.compile(r"^[A-Z]{2,6}\d{1,4}$")                 # a fund house's own short code for an instrument, such as HDFB03 or SIDB668
 MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
-_ASON = re.compile(r"as\s+(?:on|at)\s+([A-Za-z]+)\s+(\d{1,2})\s*,?\s*(\d{4})", re.I)
+_ASON = re.compile(r"as\s+(?:on|at)\s+([A-Za-z]+)\s+(\d{1,2})\s*,?\s*(\d{4})", re.I)                 # as on October 31, 2026
+_ASON2 = re.compile(r"as\s+(?:on|at)\s+(\d{1,2})[\s-]+([A-Za-z]+)[\s,-]+(\d{4})", re.I)                   # as on 31-Oct-2026
 _PLAN = re.compile(r"\b(direct|regular|retail|institutional)\b|\bplan\b|\boption\b|\bgrowth\b|\bidcw\b|\bdividend\b|\bpayout\b|\breinvestment\b", re.I)
 KEPT_MONTHS = 2                                            # the newest month and the one before, so "added / removed since last month" can be shown
 
@@ -22,14 +23,22 @@ def scheme_key(name: str) -> str:
 
 
 def parse_as_on(text: str) -> Optional[str]:
-    m = _ASON.search(text or "")
-    mon = MONTHS.get(m.group(1)[:3].lower()) if m else None
-    if not mon:
-        return None
-    try:
-        return date(int(m.group(3)), mon, int(m.group(2))).isoformat()
-    except ValueError:
-        return None
+    for rx, order in ((_ASON, "mdy"), (_ASON2, "dmy")):
+        m = rx.search(text or "")
+        if not m:
+            continue
+        mon_s, day_s = (m.group(1), m.group(2)) if order == "mdy" else (m.group(2), m.group(1))
+        mon = MONTHS.get(mon_s[:3].lower())
+        if mon:
+            try:
+                return date(int(m.group(3)), mon, int(day_s)).isoformat()
+            except ValueError:
+                pass
+    return None
+
+
+def _clean_name(t: str) -> str:
+    return re.sub(r"[\s*£~^#@+$%&]+$", "", t.strip()).strip()
 
 
 def nice_date(iso: str) -> str:
@@ -50,14 +59,17 @@ def parse_sheet(rows: Iterable[tuple]) -> Optional[dict]:
     title = as_of = None
     section = ""
     pct_at = 2                                            # the percent column sits two numbers after the quantity, unless the header says otherwise
+    pct_col = isin_col = name_col = None                             # ... and, when the header lines up with the rows, the column it is in (checked against the ISIN's column)
+    in_deriv = False                                      # futures and options carry the ISIN of their underlying share: they are not holdings
     out: List[dict] = []
     for i, row in enumerate(rows):
         cells = [c for c in row if c is not None and str(c).strip() != ""]
         if not cells:
             continue
         texts = [str(c).strip() for c in cells if isinstance(c, str)]
-        if i < 6:
+        if i < 14:
             as_of = as_of or parse_as_on(" ".join(texts))
+        if i < 6:
             if title is None:
                 for t in texts:
                     if len(t) > 12 and not re.match(r"(monthly\s+)?portfolio\s+statement", t, re.I) and not CODE.match(t) and re.search(r"fund|scheme|etf|plan|yojana|fof", t, re.I):
@@ -69,21 +81,37 @@ def parse_sheet(rows: Iterable[tuple]) -> Optional[dict]:
             p = next((k for k, t in enumerate(low) if "% to" in t), None)
             if q is not None and p is not None and p > q:
                 pct_at = p - q
+            pct_col = next((k for k, c in enumerate(row) if isinstance(c, str) and "% to" in c.lower()), None)
+            name_col = next((k for k, c in enumerate(row) if isinstance(c, str) and c.strip().lower().startswith("name")), None)
+            isin_col = next((k for k, c in enumerate(row) if isinstance(c, str) and c.strip().lower().startswith("isin")), None)
             continue
         nums = [n for n in (_num(c) for c in cells) if n is not None]
         isin = next((t for t in texts if ISIN.match(t)), None)
         if not isin:
-            if len(cells) == 1 and texts and not texts[0].startswith("("):     # a section line, such as "Equity & Equity related" (not its "(a) Listed" subline)
-                section = texts[0].lower()
+            if len(cells) == 1 and texts:
+                line = texts[0].lower()
+                if re.search(r"derivative|future|option", line):
+                    in_deriv = True
+                elif not texts[0].startswith("("):                 # a section line, such as "Equity & Equity related" (not its "(a) Listed" subline)
+                    section, in_deriv = line, False
             continue
-        if len(nums) <= pct_at:
+        if in_deriv:
+            continue
+        aligned = (pct_col is not None and isin_col is not None and name_col is not None and max(isin_col, name_col, pct_col) < len(row) and row[isin_col] == isin
+                   and isinstance(row[name_col], str) and not CODE.match(row[name_col].strip()) and not ISIN.match(row[name_col].strip()))
+        if aligned:                                        # the header lines up with the rows: read that column (a coupon column in some rows shifts counting the numbers)
+            pct = _num(row[pct_col])
+            if pct is None or not (0 < pct <= 100):        # a mark such as "@" (too small to show) or a negative hedge: not worth listing
+                continue
+        elif len(nums) > pct_at and 0 < nums[pct_at] <= 100:
+            pct = nums[pct_at]
+        else:
             continue
         words = [t for t in texts if not ISIN.match(t) and not CODE.match(t) and re.search(r"[A-Za-z]{3}", t)]
         if not words:
             continue
-        name = re.sub(r"\*+$", "", words[0]).strip()
-        sector = re.sub(r"\*+$", "", words[1]).strip() if len(words) > 1 else ""
-        pct = nums[pct_at]
+        name = _clean_name(words[0])
+        sector = _clean_name(words[1]) if len(words) > 1 else ""
         kind = "equity" if isin.startswith("INE") and "equity" in section else ("units" if isin.startswith("INF") else "debt")
         out.append({"isin": isin, "name": name, "sector": sector, "pct": pct, "kind": kind})
     if not out:
@@ -153,6 +181,9 @@ SOURCES = [
      "link": re.compile(r'href="([^"]*Monthly_Portfolio_Report_([A-Za-z]+)_(\d{1,2})_(\d{4})\.xlsx?)[^"]*"', re.I), "order": "mdy"},
     {"amc": "Nippon India", "match": "nippon", "page": "https://mf.nipponindiaim.com/investor-service/downloads/factsheet-portfolio-and-other-disclosures",
      "base": "https://mf.nipponindiaim.com", "link": re.compile(r'href="([^"]*NIMF-MONTHLY-PORTFOLIO-(\d{1,2})-([A-Za-z]+)-(\d{2,4})\.xlsx?)[^"]*"', re.I), "order": "dmy"},
+    # this one builds its list of files with scripts, so the page is opened in a real (headless) browser first
+    {"amc": "Mirae Asset", "match": "mirae", "page": "https://www.miraeassetmf.co.in/downloads/portfolio", "base": "https://www.miraeassetmf.co.in", "render": True,
+     "link": re.compile(r'href="(/docs/default-source/portfolios/[a-z0-9_-]+?_([a-z]{3})(\d{4})\.xlsx)"', re.I), "order": "my"},
 ]
 
 
@@ -162,6 +193,9 @@ def newest_links(html: str, src: dict) -> List[Tuple[str, str]]:
     for m in src["link"].finditer(html):
         if src["order"] == "mdy":
             mon, day, year = m.group(2), m.group(3), m.group(4)
+        elif src["order"] == "my":                         # only a month and a year in the name: the file is for that month's last day
+            mon, year = m.group(2), m.group(3)
+            day = None
         else:
             day, mon, year = m.group(2), m.group(3), m.group(4)
         year = "20" + year if len(year) == 2 else year
@@ -169,7 +203,11 @@ def newest_links(html: str, src: dict) -> List[Tuple[str, str]]:
         if not month:
             continue
         try:
-            when = date(int(year), month, int(day)).isoformat()
+            if day is None:
+                nxt = date(int(year) + (month == 12), month % 12 + 1, 1)
+                when = (nxt - __import__("datetime").timedelta(days=1)).isoformat()
+            else:
+                when = date(int(year), month, int(day)).isoformat()
         except ValueError:
             continue
         url = m.group(1)

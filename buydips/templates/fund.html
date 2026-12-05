@@ -87,7 +87,8 @@
   {% if ctx %}
   <section class="st-sec" aria-labelledby="fc">
     <h2 id="fc">Against its category</h2>
-    <p class="st-sub">The middle {{ ctx.sub }} fund ({{ ctx.plan }} plans, {{ ctx.peers }} funds){% if ctx.rank %}. Over a year this fund ranks {{ ctx.rank }} of {{ ctx.rank_of }}{% endif %}.</p>
+    <p class="st-sub">The middle {{ ctx.sub }} fund ({{ ctx.plan }} plans, {{ ctx.peers }} funds).{% if ctx.of > 1 %} It is ahead of that fund in {{ ctx.ahead }} of {{ ctx.of }} periods.{% endif %}</p>
+    {% if ctx.ranks %}<p class="st-sub">Rank among its category: {% for r in ctx.ranks %}<b>{{ r.label }}</b> {{ r.pos }} of {{ r.of }}{{ " &middot; "|safe if not loop.last }}{% endfor %}.</p>{% endif %}
     <ul class="st-moves">{% for l in ctx.lines %}<li class="tone-{{ 'up' if l.edge >= 0 else 'down' }}"><span>{{ l.label }}</span><b>{{ "%+.1f"|format(l.edge) }} pts</b><small>{{ "%+.1f"|format(l.fund) }}% vs {{ "%+.1f"|format(l.median) }}%</small></li>{% endfor %}</ul>
   </section>
   {% endif %}

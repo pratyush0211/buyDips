@@ -736,6 +736,56 @@ def create_app() -> Flask:
         res = _sync_bucket_watch(user, b["id"])
         return redirect(url_for("bucket_page", bucket_id=b["id"], changed="watch_on", n=len(res["added"]), skipped=len(res["full"]) or None))
 
+    def _next_bucket_name(name: str, taken: list) -> str:
+        """"Banks" -> "Banks 2" (or the next free number: "Banks 3" if "Banks 2" exists; "Banks 2" -> "Banks 3")."""
+        m = re.fullmatch(r"(.*?)\s+(\d{1,2})", name)
+        base, n = (m.group(1), int(m.group(2)) + 1) if m else (name, 2)
+        low = {t.lower() for t in taken}
+        while f"{base} {n}".lower() in low:
+            n += 1
+        return f"{base[:40 - len(str(n)) - 1]} {n}"
+
+    def _bucket_full(user, b: dict, symbols=(), funds=(), back: str = "", added: int = 0):
+        """A bucket that cannot take more: offer one click to start the next one ("Name 2") and put what did not fit there."""
+        mine = db.list_buckets(user["id"])
+        if len(mine) >= config.MAX_BUCKETS:
+            return page("Bucket is full", f"A bucket holds up to {config.MAX_BUCKET_ITEMS} stocks and funds, and you already have {config.MAX_BUCKETS} buckets. Remove something to add more.", 400)
+        left = len(symbols) + len(funds)
+        resp = app.make_response(render_template("bucket_full.html", user=user, tab="buckets", b=b, symbols=list(symbols), funds=list(funds), left=left, added=added,
+                                                 next_name=_next_bucket_name(b["name"], [x["name"] for x in mine]), max_items=config.MAX_BUCKET_ITEMS, back=back))
+        resp.status_code = 200 if added else 400                                 # 400: nothing was added; 200: some were, and the rest need the next bucket
+        return resp
+
+    @app.route("/buckets/<int:bucket_id>/overflow", methods=["POST"])
+    def bucket_overflow(bucket_id):
+        """Start the next bucket ("Name 2") from a full one and add what did not fit."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        b = _bucket_or_404(user, bucket_id)
+        symbols = [x for x in dict.fromkeys(request.form.getlist("symbol")) if (catalog.BY_SYMBOL.get(x) or {}).get("type") in catalog.TRADED][:config.MAX_BUCKET_ITEMS]
+        codes = [c for c in dict.fromkeys(request.form.getlist("fund")) if c.isdigit() and db.fund_get(c)][:config.MAX_BUCKET_ITEMS - len(symbols)]
+        if not symbols and not codes:
+            return page("Nothing to add", "There was nothing to move to a new bucket.", 400)
+        name = _next_bucket_name(b["name"], [x["name"] for x in db.list_buckets(user["id"])])
+        new_id = db.create_bucket(user["id"], name, limit=config.MAX_BUCKETS)
+        if new_id is None:
+            return page("Too many buckets", f"You can have up to {config.MAX_BUCKETS} buckets.", 400)
+        if symbols:
+            prices = _starting_prices(symbols)
+            db.add_bucket_items(new_id, [(x, prices[x]) for x in symbols], limit=config.MAX_BUCKET_ITEMS)
+        for c in codes:
+            db.add_bucket_fund(new_id, c)
+        if b.get("also_watch"):
+            db.set_also_watch(new_id, True)
+            if symbols:
+                _sync_bucket_watch(user, new_id)
+        back = request.form.get("back", "")
+        if re.fullmatch(r"/(stock/[A-Za-z0-9.&_-]{1,40}|fund/\d{1,12})", back):
+            return redirect(back + "?saved=bucket")
+        return redirect(url_for("bucket_page", bucket_id=new_id))
+
     @app.route("/buckets/<int:bucket_id>/add", methods=["POST"])
     def bucket_add(bucket_id):
         user = current_user()
@@ -750,18 +800,17 @@ def create_app() -> Flask:
         new = [s for s in wanted if s not in have]
         if not new:  # all already there: nothing to do, and no price lookup
             return redirect(url_for("bucket_page", bucket_id=b["id"]))
-        full = ("Bucket is full", f"A bucket can hold up to {config.MAX_BUCKET_ITEMS} stocks.", 400)
+        back = request.form.get("back", "")
         if len(have) >= config.MAX_BUCKET_ITEMS:  # cheap early exit; the insert below re-checks atomically
-            return page(*full)
+            return _bucket_full(user, b, symbols=new, back=back)
         prices = _starting_prices(new)
         outcome = db.add_bucket_items(b["id"], [(s, prices[s]) for s in new], limit=config.MAX_BUCKET_ITEMS)
         added = sum(v == "added" for v in outcome.values())
-        if not added and "full" in outcome.values():
-            return page(*full)
-        partial = "full" in outcome.values()
         if b.get("also_watch") and added:
             _sync_bucket_watch(user, b["id"])
-        back = request.form.get("back", "")
+        if "full" in outcome.values():                                         # some (or all) did not fit: offer the next bucket for those
+            return _bucket_full(user, b, symbols=[x for x, v in outcome.items() if v == "full"], back=back, added=added)
+        partial = False
         if added and re.fullmatch(r"/stock/[A-Za-z0-9.&_-]{1,40}", back):                       # added from a stock page: stay on it
             return redirect(back + "?saved=bucket")
         return redirect(url_for("bucket_page", bucket_id=b["id"], n=added if added > 1 else None,
@@ -1427,7 +1476,7 @@ def create_app() -> Flask:
         b = _bucket_or_404(user, bid)
         have = len(db.bucket_items_for([b["id"]]).get(b["id"], [])) + len(db.bucket_funds_for([b["id"]]).get(b["id"], []))
         if have >= config.MAX_BUCKET_ITEMS:
-            return page("Bucket is full", f"A bucket holds up to {config.MAX_BUCKET_ITEMS} stocks and funds. Remove one to add another.", 400)
+            return _bucket_full(user, b, funds=[code], back=f"/fund/{code}")
         db.add_bucket_fund(b["id"], code)
         return redirect(url_for("fund_page", code=code, saved="bucket"))
 
@@ -1643,13 +1692,19 @@ def create_app() -> Flask:
         rows = fundstats.load()
         a = request.args
         group = a.get("g") if a.get("g") in dict(fundstats.GROUPS) else "equity"
-        period = a.get("p") if a.get("p") in ("1d", "1w", "1m", "3m", "6m", "1y") else "1m"
+        period = a.get("p") if a.get("p") in ("1d", "1w", "1m", "2m", "3m", "6m", "1y", "all") else ("1y" if kind == "leaders" else "1m")
+        if period == "all" and kind != "leaders":
+            period = "1m"
+        if period in ("1d", "1w") and kind == "leaders":
+            period = "1y"
         direction = "down" if a.get("d") == "down" else "up"
-        data = {"movers": lambda: fundstats.movers(rows, period, group, direction), "dips": lambda: fundstats.dips(rows, group), "leaders": lambda: fundstats.leaders(rows, group),
+        data = {"movers": lambda: fundstats.movers(rows, period, group, direction), "dips": lambda: fundstats.dips(rows, group), "leaders": lambda: fundstats.leaders(rows, group, period=period),
                 "plans": lambda: fundstats.plan_gaps(rows)}[kind]()
         resp = app.make_response(render_template("fund_list.html", user=safe_user(), tab="movers", kind=kind, g=group, groups=fundstats.GROUPS, p=period, d=direction, data=data,
                                                  built=bool(rows), newest=datetime.fromisoformat(rows[0]["nav_date"]).strftime("%d %b %Y") if rows else None,
-                                                 periods=(("1d", "1D"), ("1w", "1W"), ("1m", "1M"), ("3m", "3M"), ("6m", "6M"), ("1y", "1Y")), note=funds_mod.SOURCE_NOTE))
+                                                 periods=(("1d", "1D"), ("1w", "1W"), ("1m", "1M"), ("2m", "2M"), ("3m", "3M"), ("6m", "6M"), ("1y", "1Y")),
+                                                 plabel={"1m": "1 month", "2m": "2 months", "3m": "3 months", "6m": "6 months", "1y": "a year"}.get(period, "a year"),
+                                                 leader_periods=(("1m", "1M"), ("2m", "2M"), ("3m", "3M"), ("6m", "6M"), ("1y", "1Y"), ("all", "Ahead in every period")), note=funds_mod.SOURCE_NOTE))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 

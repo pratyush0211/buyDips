@@ -366,7 +366,7 @@ def test_the_fund_page_shows_the_fee_and_how_it_compares_with_its_category(clien
     fundstats.load()                                                      # warm, as the first visitor would have done
     html = client.get("/fund/200001").get_data(as_text=True)
     assert "What it costs" in html and "0.60% a year" in html and "2.10% a year" in html and "illustration, not a forecast" in html and "Expense ratio: AMFI India" in html
-    assert "Against its category" in html and "Flexi Cap Fund" in html and "pts" in html and "ranks" in html
+    assert "Against its category" in html and "Flexi Cap Fund" in html and "pts" in html and "Rank among its category" in html and "periods." in html
     assert "What it costs" not in client.get("/fund/20000" + "3").get_data(as_text=True)                 # no stored fee for this one: no fee box, and the page still loads
     fundstats.forget()
     assert client.get("/fund/200001").status_code == 200                  # cold cache: the page does not wait, the context just is not there yet
@@ -574,3 +574,53 @@ def test_a_fund_page_shows_what_it_holds_with_its_date_and_says_nothing_when_unk
     for old in ("2026-08-31", "2026-09-30", "2026-11-30"):                      # only the newest two months stay stored
         db.holdings_save(holdings.scheme_key("Parag Parikh Flexi Cap Fund"), old, rows, "x", "PPFAS")
     assert [h["as_of"] for h in db.holdings_get(holdings.scheme_key("Parag Parikh Flexi Cap Fund"))] == ["2026-11-30", "2026-10-31"]
+
+
+def test_a_page_that_names_files_by_month_gives_the_last_day_of_that_month():
+    from buydips import holdings
+    src = next(s for s in holdings.SOURCES if s["amc"] == "Mirae Asset")
+    page = '<a href="/docs/default-source/portfolios/hybif_oct2026.xlsx">a</a><a href="/docs/default-source/portfolios/maldf_oct2026.xlsx">b</a><a href="/docs/default-source/portfolios/hybif_sep2026.xlsx">old</a>'
+    got = holdings.newest_links(page, src)
+    assert [w for _, w in got] == ["2026-10-31", "2026-10-31"] and got[0][0].startswith("https://www.miraeassetmf.co.in/docs/")
+
+
+def test_a_header_that_lines_up_with_the_rows_is_used_and_marks_and_hedges_are_skipped():
+    import io
+    import openpyxl
+    from buydips import holdings
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Acme Hybrid Fund (An open ended hybrid scheme)"])
+    ws.append(["Portfolio as on 31-Oct-2026"])
+    ws.append([None, "ISIN", "Coupon (%)", "Name Of the Instrument", "Industry+ /Rating", "Quantity", "Market/ Fair Value (Rs. in Lacs.)", "% to NAV"])
+    ws.append([None, "EQUITY & EQUITY RELATED"])
+    ws.append(["|", "INE090A01021", "", "ICICI Bank Ltd.£", "Banks", 39244463, 548637.59, 5.41])
+    ws.append([None, "DEBT INSTRUMENTS"])
+    ws.append(["|", "IN0020220151", 7.26, "7.26% GOI MAT 060233", "Sovereign", 58900, 58.56, "@"])          # "@" = too small to show; the coupon must not be taken for a quantity
+    ws.append(["|", "IN0020220152", 7.1, "7.1% GOI MAT 060234", "Sovereign", 1000, 90.0, 2.5])
+    ws.append([None, "DERIVATIVES - Equity Futures"])
+    ws.append(["|", "INE090A01021", "", "ICICI Bank Ltd. (Oct 2026 future)", "Banks", -39244463, -548637.59, -5.41])
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    s = next(iter(holdings.read_workbook(buf)))
+    assert s["as_of"] == "2026-10-31"
+    assert [(r["name"], r["pct"], r["kind"]) for r in s["rows"]] == [("ICICI Bank Ltd.", 5.41, "equity"), ("7.1% GOI MAT 060234", 2.5, "debt")]
+
+
+def test_a_fund_added_to_a_full_bucket_can_go_to_the_next_one(client):
+    from buydips import catalog, config
+    _market_of_funds()
+    uid = _sign_in(client)
+    bid = db.create_bucket(uid, "Banks", limit=10)
+    syms = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:config.MAX_BUCKET_ITEMS]
+    db.add_bucket_items(bid, [(s, 100.0) for s in syms], limit=config.MAX_BUCKET_ITEMS)
+    from tests.test_web import csrf
+    tok = csrf(client, "/buckets")
+    full = client.post("/fund/200001/bucket", data={"csrf": tok, "bucket": bid})
+    html = full.get_data(as_text=True)
+    assert full.status_code == 400 and "is full" in html and "&ldquo;Banks 2&rdquo;" in html and 'name="fund" value="200001"' in html
+    r = client.post(f"/buckets/{bid}/overflow", data={"csrf": tok, "fund": "200001", "back": "/fund/200001"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/fund/200001?saved=bucket")
+    two = next(b for b in db.list_buckets(uid) if b["name"] == "Banks 2")
+    assert [f["code"] for f in db.bucket_funds_for([two["id"]])[two["id"]]] == ["200001"]
