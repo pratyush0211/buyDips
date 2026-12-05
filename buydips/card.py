@@ -29,7 +29,7 @@ def font(name: str, size: int) -> ImageFont.FreeTypeFont:
 _missing: Dict[str, bytes] = {}
 
 
-def printable(text: str, name: str = "InstrumentSerif-Regular.ttf") -> str:
+def printable(text: str, name: str = "Geist-Bold.ttf") -> str:
     """Drop characters the card font has no glyph for (emoji, Devanagari...), which would draw as empty boxes.
     Falls back to "My bucket" if nothing is left."""
     f = font(name, 40)
@@ -81,8 +81,8 @@ def _wrap(draw, text: str, name: str, size: int, max_w: int, lines: int = 2):
 
 def _title(draw, text: str, y0: int, max_w: int, max_size: int, bottom: int, x: int) -> int:
     """Draw a serif title from y0, shrinking it until its measured extent ends above `bottom`. Returns that end."""
-    for size in range(max_size, 47, -4):
-        f, lines = _wrap(draw, text, "InstrumentSerif-Regular.ttf", size, max_w)
+    for size in range(max_size, 31, -4):
+        f, lines = _wrap(draw, text, "Geist-Bold.ttf", size, max_w)
         sz = f.size / S
         first = y0 + sz * 0.8
         end = draw.textbbox((x * S, (first + (len(lines) - 1) * sz) * S), lines[-1], font=f, anchor="ls")[3] / S
@@ -116,7 +116,7 @@ def _logo(draw, x, y, size):
 
 
 def _wordmark(draw, x, y, size):
-    f1, f2 = font("InstrumentSerif-Regular.ttf", size), font("InstrumentSerif-Italic.ttf", size)
+    f1, f2 = font("Geist-Bold.ttf", size), font("Geist-Bold.ttf", size)
     draw.text((x * S, y * S), "buy", font=f1, fill=INK, anchor="ls")
     draw.text(((x + draw.textlength("buy", font=f1) / S) * S, y * S), "Dips", font=f2, fill=TEAL, anchor="ls")
 
