@@ -574,3 +574,77 @@ def render_stock(model: dict) -> bytes:
             _cache.clear()
         _cache[key] = data
     return data
+
+
+# ---------------- the SIP calculator's result card (the dark panel, as a picture to share) ----------------
+DARK, DARK_PANEL, DARK_LINE, DARK_INK, DARK_MUTED = "#0f2321", "#16302d", "#27443f", "#f4f7f5", "#a9bbb6"
+SIP_IN, SIP_GAIN = "#5b6f6b", "#3fbf8f"
+
+
+def _sip_card(m: dict) -> Image.Image:
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), DARK)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 44, 48)
+    fw = font("Geist-Bold.ttf", 44)
+    d.text((120 * S, 84 * S), "buy", font=fw, fill=DARK_INK, anchor="ls")
+    d.text(((120 + d.textlength("buy", font=fw) / S) * S, 84 * S), "Dips", font=fw, fill=SIP_GAIN, anchor="ls")
+    lab = "SIP calculator"
+    fc = font("Geist-Bold.ttf", 22)
+    cw = d.textlength(lab, font=fc) / S + 30
+    _box(d, W - 60 - cw, 48, W - 60, 90, 21, DARK_PANEL, DARK_LINE)
+    _t(d, (W - 60 - cw / 2, 69), lab, fc, DARK_INK, anchor="mm")
+    f, lines = _wrap(d, m["lead"], "Geist-Medium.ttf", 30, 640)
+    for i, ln in enumerate(lines[:2]):
+        _t(d, (60, 178 + i * 38), ln, f, DARK_MUTED, anchor="lm")
+    top = 178 + 38 * min(len(lines), 2) + 64
+    fb = _fit(d, m["big"], "Geist-Bold.ttf", 92, 640, 56)
+    _t(d, (60, top + 36), m["big"], fb, DARK_INK, anchor="ls")
+    fs, sub = _wrap(d, m["sub"], "Geist-Medium.ttf", 28, 640)
+    for i, ln in enumerate(sub[:2]):
+        _t(d, (60, top + 88 + i * 36), ln, fs, DARK_MUTED, anchor="lm")
+    by = 470                                                          # the split bar: your money against growth, drawn square then rounded
+    bar = Image.new("RGB", (640 * S, 20 * S), SIP_GAIN)
+    ImageDraw.Draw(bar).rectangle([0, 0, int(640 * S * m["inv_pct"] / 100), 20 * S], fill=SIP_IN)
+    mask = Image.new("L", bar.size, 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, bar.size[0] - 1, bar.size[1] - 1], radius=10 * S, fill=255)
+    img.paste(bar, (60 * S, by * S), mask)
+    lf = font("Geist-Medium.ttf", 22)
+    for i, (col, txt) in enumerate(((SIP_IN, f"Your money {m['inv_pct']:.0f}%"), (SIP_GAIN, f"Growth {100 - m['inv_pct']:.0f}%"))):
+        x = 60 + i * 230
+        d.ellipse([x * S, (by + 44) * S, (x + 16) * S, (by + 60) * S], fill=col)
+        _t(d, (x + 26, by + 52), txt, lf, DARK_MUTED, anchor="lm")
+    _box(d, 740, 120, W - 48, H - 120, 30, DARK_PANEL, DARK_LINE)
+    _t(d, (780, 168), "Year by year", font("Geist-Bold.ttf", 22), DARK_MUTED)
+    rows = m["rows"]
+    if len(rows) >= 2:
+        x0, y0, x1, y1 = 780, 206, W - 90, H - 214
+        top_v = max(r[2] for r in rows) or 1.0
+        xs = [x0 + (x1 - x0) * i / (len(rows) - 1) for i in range(len(rows))]
+        for idx, col in ((2, SIP_GAIN), (1, SIP_IN)):
+            pts = [(x, y1 - (y1 - y0) * r[idx] / top_v) for x, r in zip(xs, rows)]
+            d.polygon([(x * S, y * S) for x, y in pts] + [(x1 * S, y1 * S), (x0 * S, y1 * S)], fill=col)
+        d.line([(x0 * S, y1 * S), (x1 * S, y1 * S)], fill=DARK_LINE, width=2 * S)
+        _t(d, (x0, y1 + 28), "Now", lf, DARK_MUTED, anchor="lm")
+        _t(d, (x1, y1 + 28), f"{rows[-1][0]} years", lf, DARK_MUTED, anchor="rm")
+    _t(d, (780, H - 160), m["note"], font("Geist-Bold.ttf", 24), SIP_GAIN)
+    _t(d, (60, H - 18), "buydips.in/sip  \u00b7  An illustration, not a forecast or advice", font("Geist-Medium.ttf", 20), DARK_MUTED, anchor="lm")
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_sip(model: dict) -> bytes:
+    """PNG of a SIP calculator result. `model`: lead, big, sub (text), inv_pct (share of the pot that is your own money), rows [(year, invested, value)], note."""
+    key = repr(("sip", model["lead"], model["big"], model["sub"], round(model["inv_pct"], 1), tuple((r[0], round(r[1]), round(r[2])) for r in model["rows"]), model["note"]))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    clean = lambda t: printable(t.replace("\u20b9", "Rs "), "Geist-Medium.ttf")   # noqa: E731  (the card fonts have no rupee sign)
+    model = {**model, "lead": clean(model["lead"]), "big": clean(model["big"]), "sub": clean(model["sub"]), "note": clean(model["note"])}
+    buf = io.BytesIO()
+    _sip_card(model).save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data

@@ -8,7 +8,7 @@
     <div class="hero-copy">
       <p class="kicker rise"><span class="dot"></span>Free during beta</p>
       <h1 class="rise">Don&rsquo;t watch the market.<br><em>Know when it matters.</em></h1>
-      <p class="lead rise">Choose the indexes, stocks and gold and silver ETFs you follow, set how far they have to fall, and buyDips emails you when they do.</p>
+      <p class="lead rise">Follow the stocks and mutual funds you care about, set how far they have to fall, and buyDips emails you when they do. See what is moving, and plan your SIP.</p>
       <div class="rise">
       {% if user %}
         <a class="btn btn-primary btn-lg" href="/watchlist">Open my watchlist</a>
@@ -23,9 +23,9 @@
       {% endif %}
       </div>
       <div class="rise land-search">
-        <p class="land-search-k">Or look up any stock first</p>
+        <p class="land-search-k">Or look up any stock or fund first</p>
         {{ gsearch(id="gl") }}
-        <p class="fineprint">Charts, moves and news for any NSE or BSE company, the Nasdaq-100 and gold and silver ETFs.</p>
+        <p class="fineprint">Charts and moves for NSE and BSE companies, the Nasdaq-100, gold and silver ETFs and more than 3,000 mutual funds. Planning a goal? <a href="/sip">Try the SIP calculator</a>, no sign-in needed.</p>
       </div>
     </div>
 
@@ -58,21 +58,33 @@
     <h2 class="reveal">How it works</h2>
     <p class="section-lead reveal">Three steps, about a minute. No app to install and no password to remember.</p>
     <ol class="process">
-      <li class="reveal"><span class="idx">01</span><h3>Pick what to follow</h3><p>Choose from indexes, every company listed on the NSE or BSE, the Nasdaq-100 and gold and silver ETFs. Search, or upload your broker's holdings file and we'll switch on the stocks you own.</p></li>
-      <li class="reveal"><span class="idx">02</span><h3>Set your alert level</h3><p>Decide how far each one must fall from its previous close, like 1% for an index or 3% for a stock.</p></li>
-      <li class="reveal"><span class="idx">03</span><h3>Get one email when it happens</h3><p>Prices are checked about once an hour on weekdays, while the market is open. Each item alerts at most once per trading day.</p></li>
+      <li class="reveal"><span class="idx">01</span><h3>Pick what to follow</h3><p>Choose from indexes, every company listed on the NSE or BSE, the Nasdaq-100, gold and silver ETFs and more than 3,000 mutual funds. Search by name, or upload your broker's holdings file and we'll switch on the stocks you own.</p></li>
+      <li class="reveal"><span class="idx">02</span><h3>Set your alert level</h3><p>Decide how far each one must fall from its previous close, like 1% for an index or 3% for a stock. Funds start at a gentle level that suits their kind.</p></li>
+      <li class="reveal"><span class="idx">03</span><h3>Get one email when it happens</h3><p>Stock prices are checked about once an hour while the market is open. Mutual funds publish one price a day, so their alerts arrive in the morning. Each item alerts at most once per trading day.</p></li>
     </ol>
   </div>
 </section>
 
 <section class="section">
   <div class="container">
+    <h2 class="reveal">More than alerts</h2>
+    <p class="section-lead reveal">Everything is free to look at, for stocks and mutual funds alike.</p>
+    <ol class="process">
+      <li class="reveal"><span class="idx">Explore</span><h3>See what is moving</h3><p>The week's biggest rises and falls, funds on the move and those that have fallen furthest, and each fund's results against its category and its cost. Every stock and fund has a page with a chart and the headlines behind the move.</p></li>
+      <li class="reveal"><span class="idx">Buckets</span><h3>Group what you hold</h3><p>Put stocks and funds into buckets, such as "Long term" or "Kids' future", and see how each has done since the day you added it. Share a bucket as a link or a picture.</p></li>
+      <li class="reveal"><span class="idx">SIP calculator</span><h3>Plan a goal</h3><p>Say what you are saving for, like your child's education or a car, and see the monthly SIP it takes. Or replay a SIP on a real fund's past prices. <a href="/sip">Try it now</a>, no sign-in.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="section alt">
+  <div class="container">
     <h2 class="reveal">What you can follow</h2>
-    <p class="section-lead reveal">Every symbol returned real prices when the list was built.</p>
+    <p class="section-lead reveal">Stocks and indexes all returned real prices when the list was built. Mutual fund prices come from AMFI India.</p>
     <div class="ledger">
       <div class="reveal"><b>Indexes</b><span>Nifty and Nasdaq</span></div>
-      <div class="reveal"><b>Indian stocks</b><span>Every NSE and BSE listing</span></div>
-      <div class="reveal"><b>US stocks</b><span>The Nasdaq-100</span></div>
+      <div class="reveal"><b>Stocks</b><span>Every NSE and BSE listing, and the Nasdaq-100</span></div>
+      <div class="reveal"><b>Mutual funds</b><span>3,000+ Direct and Regular plans</span></div>
     </div>
     <p class="also reveal">Including {{ examples|join(" · ") }} and more.</p>
   </div>
@@ -87,14 +99,16 @@
     <div class="faq-list">
     <details><summary>How do I sign in?</summary><p>There is no password. Enter your email and we send a sign-in link and a 6-digit code, both good for 15 minutes and for one use. Tap the link and press Continue, or, if you read the email on a different device, type the code on the sign-in page.</p></details>
     <details><summary>Is it free?</summary><p>Yes, it's free while buyDips is in beta.</p></details>
-    <details><summary>How often are prices checked?</summary><p>About once an hour on weekdays, sometimes more often. Each market is checked only while it is open and for up to an hour after it closes, to catch the final price. Prices can be delayed, so an email can arrive up to an hour or more after the move. Treat alerts as a heads-up, not a trading signal.</p></details>
-    <details><summary>How many emails will I get?</summary><p>At most one alert email per check, grouping everything that fell. Each item alerts once per trading day, even if it keeps falling. If you use buckets, you also get one email, once for each stock, the first time it is down 10% or more since you added it.</p></details>
+    <details><summary>How often are prices checked?</summary><p>About once an hour on weekdays, sometimes more often. Each market is checked only while it is open and for up to an hour after it closes, to catch the final price. Prices can be delayed, so an email can arrive up to an hour or more after the move. Mutual funds are different: AMFI publishes one price (the NAV) per fund each evening, and we load it early the next morning. Treat alerts as a heads-up, not a trading signal.</p></details>
+    <details><summary>How many emails will I get?</summary><p>At most one alert email per check, grouping everything that fell. Each item alerts once per trading day, even if it keeps falling, and a fund alerts once per new price. Debt funds have no alert by default, since they barely move day to day. If you use buckets, you also get one email, once for each stock, the first time it is down 10% or more since you added it. Brief emails, a daily brief and a weekly roundup, are off until you turn them on in Settings.</p></details>
+    <details><summary>Which mutual funds can I follow?</summary><p>The growth plans of equity, debt, hybrid and other schemes on AMFI India's list, in both Direct and Regular plans, more than 3,000 in all. A fund's price is its NAV, published once a day. Each fund's page shows how it has moved, how it compares with its category, what it costs each year, and what a SIP in it would have turned into.</p></details>
+    <details><summary>What is the SIP calculator?</summary><p>A free calculator at <a href="/sip">buydips.in/sip</a>, no sign-in needed. See what a monthly amount could become, or pick a goal and enter what it costs today. We work out what it will cost later and the monthly SIP it takes, in lakh and crore. The growth rate is your assumption, so it is an illustration, not a forecast.</p></details>
     <details><summary>Can I follow gold and silver?</summary><p>Yes, through two NSE-listed funds, Nippon India ETF Gold BeES and Nippon India Silver ETF. They track the metals and are priced in rupees, so their price differs a little from the spot or MCX price. They follow Indian market hours.</p></details>
-    <details><summary>Can I import the stocks I already own?</summary><p>Yes. After signing in, upload the holdings file you can download from your broker (CSV or Excel), or paste the stock names. We read only the names, match the ones we cover, and show you a list to confirm. We never connect to your broker or see your account, and we don't keep the file, quantities or amounts.</p></details>
+    <details><summary>Can I import the stocks I already own?</summary><p>Yes, for stocks (not yet for mutual funds). After signing in, upload the holdings file you can download from your broker (CSV or Excel), or paste the stock names. We read only the names, match the ones we cover, and show you a list to confirm. We never connect to your broker or see your account, and we don't keep the file, quantities or amounts.</p></details>
     <details><summary>What is the daily AI brief?</summary><p>Each morning buyDips checks the stocks you follow for unusual moves, such as a 52-week high or low, a big one-day jump or fall, or a spike in trading. For the ones that stand out, an AI searches the web for news, results and broker coverage and writes a short brief with a link to every source, plus a price chart. It only appears when something notable is found, so quiet days show nothing. You can share a brief as a link or picture, get it by email if you turn that on in Settings, and see how each stock has done over a week, month, three months and a year. The AI can make mistakes, so check the linked sources. It is not investment advice, and past performance says nothing about the future.</p></details>
-    <details><summary>Where does the price data come from?</summary><p>A third-party source (Yahoo Finance). It can occasionally be wrong or unavailable, which is why alerts are for information only.</p></details>
-    <details><summary>Is this investment advice?</summary><p>No. buyDips only reports that a price moved. It doesn't recommend buying or selling anything, and buyDips is not a SEBI-registered investment adviser or research analyst.</p></details>
-    <details><summary>What do you store about me?</summary><p>Your email address, your watchlist, your buckets and a record of the alerts we sent you. You can delete all of it permanently with "Delete my account" in Settings. See the <a href="/privacy">privacy page</a>.</p></details>
+    <details><summary>Where does the price data come from?</summary><p>Stock, index and ETF prices come from a third-party source (Yahoo Finance), and headlines from Google News. Mutual fund prices and expense ratios come from AMFI India. Any of them can occasionally be wrong, late or unavailable, which is why alerts are for information only.</p></details>
+    <details><summary>Is this investment advice?</summary><p>No. buyDips only reports that a price moved. It doesn't recommend buying or selling any stock or fund, and the SIP calculator shows illustrations, not forecasts. buyDips is not a SEBI-registered investment adviser or research analyst.</p></details>
+    <details><summary>What do you store about me?</summary><p>Your email address, your watchlist of stocks and funds, your buckets and a record of the alerts we sent you. You can delete all of it permanently with "Delete my account" in Settings. See the <a href="/privacy">privacy page</a>.</p></details>
     </div>
   </div>
 </section>
@@ -102,7 +116,7 @@
 {% if not user %}
 <section class="cta">
   <div class="container">
-    <h2 class="reveal">Know when your stocks fall.</h2>
+    <h2 class="reveal">Know when your stocks and funds fall.</h2>
     <p class="reveal">Set it up in a minute, then forget about it until it matters.</p>
     <a class="btn btn-light btn-lg reveal" href="#signup">Get started <span class="arrow" aria-hidden="true">&rarr;</span></a>
   </div>

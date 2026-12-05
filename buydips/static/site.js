@@ -112,8 +112,13 @@ document.addEventListener("change", function (e) {
   }
   // Every share button that names a picture (data-image) shares that picture with the link. The picture is fetched the moment
   // someone points at, touches or tabs to the button (and at once for the first one on the page), so it is ready by the click.
-  var files = new WeakMap(), pending = new WeakMap();
+  var files = new WeakMap(), pending = new WeakMap(), sources = new WeakMap();
+  function fresh(b) {                                   // a button whose picture changed (the SIP calculator's does) must not share the old one
+    var src = b.getAttribute("data-image");
+    if (sources.get(b) !== src) { sources.set(b, src); files.delete(b); pending.delete(b); }
+  }
   function load(b) {
+    fresh(b);
     if (pending.has(b)) return pending.get(b);
     var p = (window.fetch && window.File ? fetch(b.getAttribute("data-image")) : Promise.reject())
       .then(function (r) { return r.ok ? r.blob() : null; })
@@ -123,6 +128,7 @@ document.addEventListener("change", function (e) {
     return p;
   }
   function ready(b) {                                   // the picture if it arrives within a couple of seconds, else nothing
+    fresh(b);
     if (files.has(b)) return Promise.resolve(files.get(b));
     return Promise.race([load(b), new Promise(function (res) { setTimeout(function () { res(null); }, 2500); })]);
   }

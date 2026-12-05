@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>{% block title %}buyDips: price-fall alerts for indexes, stocks and gold{% endblock %}</title>
-  <meta name="description" content="{% block description %}Pick the indexes, stocks and gold and silver ETFs you follow and get an email when they fall past your alert level. Free, no password.{% endblock %}">
+  <title>{% block title %}buyDips: price-fall alerts for stocks and mutual funds{% endblock %}</title>
+  <meta name="description" content="{% block description %}Follow stocks and mutual funds and get an email when they fall past your alert level. Plus charts, what is moving, and a free SIP calculator. Free, no password.{% endblock %}">
   <meta property="og:title" content="{% block ogtitle %}buyDips{% endblock %}">
   <meta property="og:description" content="{% block ogdesc %}Don't watch the market. Know when it matters.{% endblock %}">
   {% block ogextra %}{% endblock %}
@@ -25,6 +25,7 @@
   <script src="{{ static('nav.js') }}"></script>
 </head>
 <body{% if user %} class="app"{% endif %}>
+<div class="bg-art" aria-hidden="true"><i></i></div>
 <header class="site-header">
   <div class="container">
     <a class="brand" href="/" aria-label="buyDips home">
@@ -64,7 +65,7 @@
 <footer class="site-footer">
   <div class="container">
     <div class="foot-links">
-      <a href="/sip">SIP planner</a>
+      <a href="/sip">SIP calculator</a>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
       {% if contact_on %}<a href="/contact">Contact</a>{% endif %}

@@ -199,6 +199,18 @@ fund_fees = Table(
     Column("ter_direct", Float), Column("ter_regular", Float), Column("as_of", String(10)),
 )
 
+# A signed-in person's recent SIP calculator plans (the last SIP_PLANS_KEPT, newest first), so they can come back to one or remove it. `qs` is the plan's address
+# (everything the calculator needs), `title` and `summary` are what the list shows.
+sip_plans = Table(
+    "sip_plans", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("user_id", Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False),
+    Column("qs", String(300), nullable=False), Column("title", String(120), nullable=False), Column("summary", String(240), nullable=False),
+    Column("created_at", DateTime, nullable=False), Column("updated_at", DateTime, nullable=False),
+    Index("ix_sip_plans_user", "user_id", "updated_at"),
+)
+SIP_PLANS_KEPT = 10
+
 # The mutual funds a person follows, kept apart from `subscriptions` (which holds stocks) so nothing that assumes a stock ticker ever meets a fund code.
 # threshold_pct is the alert level: the percent the NAV may fall from the previous NAV before an email; NULL means no alert.
 fund_subs = Table(
@@ -580,6 +592,7 @@ def delete_user(user_id: int) -> None:
         conn.execute(delete(fund_subs).where(fund_subs.c.user_id == user_id))
         conn.execute(delete(fund_alerts_sent).where(fund_alerts_sent.c.user_id == user_id))
         conn.execute(delete(reads).where(reads.c.user_id == user_id))
+        conn.execute(delete(sip_plans).where(sip_plans.c.user_id == user_id))
         conn.execute(delete(users).where(users.c.id == user_id))
 
 
@@ -1159,6 +1172,37 @@ def funds_save(rows: List[dict]) -> int:
             conn.execute(delete(funds_t).where(funds_t.c.code.in_([r["code"] for r in chunk])))
             conn.execute(funds_t.insert(), [{**r, "updated_at": now} for r in chunk])
     return len(rows)
+
+
+def sip_plan_save(user_id: int, qs: str, title: str, summary: str, plan_id: Optional[int] = None) -> int:
+    """Record a plan and return its id. With `plan_id` (a plan this person already saved in this visit) it is updated in place; a plan identical to their newest
+    is only touched; otherwise a new row is added and the oldest beyond SIP_PLANS_KEPT are dropped."""
+    now = _now()
+    with engine().begin() as conn:
+        if plan_id:
+            hit = conn.execute(update(sip_plans).where((sip_plans.c.id == plan_id) & (sip_plans.c.user_id == user_id)).values(qs=qs, title=title, summary=summary, updated_at=now))
+            if hit.rowcount:
+                return plan_id
+        newest = conn.execute(select(sip_plans.c.id, sip_plans.c.qs).where(sip_plans.c.user_id == user_id).order_by(sip_plans.c.updated_at.desc(), sip_plans.c.id.desc()).limit(1)).first()
+        if newest and newest[1] == qs:
+            conn.execute(update(sip_plans).where(sip_plans.c.id == newest[0]).values(updated_at=now))
+            return newest[0]
+        new_id = conn.execute(insert(sip_plans).values(user_id=user_id, qs=qs, title=title, summary=summary, created_at=now, updated_at=now)).inserted_primary_key[0]
+        old = [r[0] for r in conn.execute(select(sip_plans.c.id).where(sip_plans.c.user_id == user_id).order_by(sip_plans.c.updated_at.desc(), sip_plans.c.id.desc()).offset(SIP_PLANS_KEPT))]
+        if old:
+            conn.execute(delete(sip_plans).where(sip_plans.c.id.in_(old)))
+        return new_id
+
+
+def sip_plans_for(user_id: int) -> List[dict]:
+    with _auto() as conn:
+        rows = conn.execute(select(sip_plans).where(sip_plans.c.user_id == user_id).order_by(sip_plans.c.updated_at.desc(), sip_plans.c.id.desc()).limit(SIP_PLANS_KEPT)).mappings().all()
+    return [dict(r) for r in rows]
+
+
+def sip_plan_remove(user_id: int, plan_id: int) -> bool:
+    with engine().begin() as conn:
+        return bool(conn.execute(delete(sip_plans).where((sip_plans.c.id == plan_id) & (sip_plans.c.user_id == user_id))).rowcount)
 
 
 def fund_fees_save(rows: List[dict]) -> int:

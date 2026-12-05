@@ -1,4 +1,4 @@
-/* SIP planner. The page arrives with a first answer worked out by the server (buydips/sip.py); this script redoes the same sums as you move the sliders,
+/* SIP calculator. The page arrives with a first answer worked out by the server (buydips/sip.py); this script redoes the same sums as you move the sliders,
    draws the rest (split, chart, milestones, cost of waiting) and can replay your SIP on a real fund's past prices. Keep the arithmetic identical to sip.py. */
 (function () {
   "use strict";
@@ -153,12 +153,39 @@
     if (h) h.textContent = r <= 8 ? "A careful assumption, like debt funds. It suits goals a few years away." : r <= 10.5 ? "A middle assumption, like a mix of debt and equity." : r <= 13 ? "A growth assumption, like equity funds over many years. It can fall short, and equity funds can fall for years." : "An optimistic assumption. Few funds keep this up for long, so check the lower case below.";
   }
 
+  var planId = null, saveTimer = null, touched = false, lastQs = "";
   function keepAddress() {                                 // the plan lives in the link, so it can be shared
     var s = state(), q = ["k=" + s.key, "y=" + s.years, "r=" + s.rate, "s=" + s.step];
     if (s.goal) { q.push("c=" + Math.round(s.cost), "n=" + s.infl); } else { q.push("m=" + Math.round(s.m)); if (s.today) q.push("t=1"); }
     if (fund) q.push("fund=" + fund.code);
-    try { history.replaceState(null, "", "/sip?" + q.join("&")); } catch (e) { /* private mode */ }
+    lastQs = q.join("&");
+    var sb = $("[data-sip-share]");                        // the share button always carries the plan on screen right now
+    if (sb) { sb.setAttribute("data-image", "/sip/card.png?" + lastQs); sb.setAttribute("data-url", location.origin + "/sip?" + lastQs); }
+    try { history.replaceState(null, "", "/sip?" + lastQs); } catch (e) { /* private mode */ }
+    if (touched && root.getAttribute("data-save")) { clearTimeout(saveTimer); saveTimer = setTimeout(savePlan, 2500); }
   }
+  function refreshPlans() {
+    var box = $("[data-plans]");
+    if (!box) return;
+    fetch("/sip/plans", { credentials: "same-origin" }).then(function (r) { return r.text(); }).then(function (h) { box.innerHTML = h; });
+  }
+  function savePlan() {                                    // a moment after the last change: keep this plan (the same row for the rest of this visit)
+    var body = new FormData();
+    body.append("csrf", root.getAttribute("data-csrf")); body.append("qs", lastQs);
+    if (planId) body.append("id", planId);
+    fetch("/sip/plans", { method: "POST", body: body, credentials: "same-origin" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
+      if (j && j.ok) { planId = j.id; refreshPlans(); }
+    }).catch(function () { /* saving is a convenience: never get in the way */ });
+  }
+  root.addEventListener("input", function () { touched = true; });
+  root.addEventListener("click", function (e) { if (e.target.closest("button:not([type=submit])")) touched = true; });
+  root.addEventListener("submit", function (e) {           // removing a saved plan: no page reload, so a plan in progress is not lost
+    var f = e.target.closest(".sip-plan-rm");
+    if (!f) return;
+    e.preventDefault();
+    fetch(f.action, { method: "POST", body: new FormData(f), credentials: "same-origin", headers: { "X-Requested-With": "fetch" } })
+      .then(function (r) { return r.text(); }).then(function (h) { $("[data-plans]").innerHTML = h; });
+  });
 
   /* ---------- a real fund's past ---------- */
   function addMonths(iso, n) {
@@ -229,11 +256,16 @@
   $$("[data-pair]").forEach(function (el) {
     el.addEventListener("input", function () { pair(el); render(); });
   });
+  function liveCommas(el) {                                   // 2500000 shows as 25,00,000 while you type, and the cursor stays where it was
+    var pos = el.selectionStart || 0, digitsBefore = el.value.slice(0, pos).replace(/\D/g, "").length, d = el.value.replace(/\D/g, "").slice(0, 11);
+    el.value = d ? inr(+d) : "";
+    var n = 0, i = 0;
+    for (; i < el.value.length && n < digitsBefore; i++) if (/\d/.test(el.value.charAt(i))) n++;
+    try { el.setSelectionRange(i, i); } catch (e) { /* some keyboards do not allow it */ }
+  }
   ["sip-c", "sip-m"].forEach(function (id) {
     var el = $("#" + id);
-    el.addEventListener("input", render);
-    el.addEventListener("blur", function () { var v = num(id, 0); if (v > 0) el.value = inr(v); });
-    el.addEventListener("focus", function () { el.value = String(el.value).replace(/,/g, ""); });
+    el.addEventListener("input", function () { liveCommas(el); render(); });
   });
   $("#sip-t").addEventListener("change", render);
   $$("[data-quick]").forEach(function (box) {

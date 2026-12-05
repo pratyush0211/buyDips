@@ -381,7 +381,7 @@ def test_category_context_needs_enough_peers_in_the_same_plan():
     assert fundstats.context(rows, "30001") is None and fundstats.context(rows, "nope") is None          # the debt fund is alone in its category
 
 
-# ---------------- the SIP planner ----------------
+# ---------------- the SIP calculator ----------------
 
 def test_sip_arithmetic_matches_known_figures_and_reads_in_lakh_and_crore():
     from buydips import sip
@@ -406,10 +406,12 @@ def test_sip_arithmetic_matches_known_figures_and_reads_in_lakh_and_crore():
 
 
 def test_the_sip_page_works_without_scripts_for_a_goal_and_for_a_plain_amount(client):
-    html = client.get("/sip").get_data(as_text=True)                                   # the default: a child's education
-    assert "SIP planner" in html and "Child&#39;s education" in html and "put in" in html and "a month" in html and "assumption, not a promise" in html
+    html = client.get("/sip").get_data(as_text=True)                                   # the default: just grow my money
+    assert "SIP calculator" in html and "Just grow my money" in html and "could become about" in html and "assumption, not a promise" in html
     assert 'src="/static/sip.js' in html and "data-sip" in html and 'aria-pressed="true"' in html
-    assert "what &#8377;25 lakh costs today" in html.replace("₹", "&#8377;") or "25 lakh costs today" in html
+    assert html.index("Just grow my money") < html.index("Child&#39;s education")                 # and it is the first choice
+    goal = client.get("/sip?k=edu").get_data(as_text=True)
+    assert "put in" in goal and "25 lakh costs today" in goal.replace("&#8377;", "\u20b9").replace("\u20b9", "")
     grow = client.get("/sip?k=grow&m=5000&y=10&r=10").get_data(as_text=True)
     assert "₹5,000 a month for 10 years could become about" in grow
     for bad in ("/sip?y=999&r=abc&c=-5&m=0&k=zzz", "/sip?k=car&y=0", "/sip?s=99&n=99"):
@@ -429,4 +431,63 @@ def test_the_sip_planner_is_linked_from_the_footer_the_hub_and_each_fund_page(cl
     assert 'href="/sip"' in client.get("/").get_data(as_text=True)
     assert 'href="/sip?k=grow&amp;m=10000&amp;fund=100001"' in client.get("/fund/100001").get_data(as_text=True)
     _sign_in(client)
-    assert "SIP planner" in client.get("/movers").get_data(as_text=True)
+    assert "SIP calculator" in client.get("/movers").get_data(as_text=True)
+
+
+def test_the_landing_page_tells_new_people_about_funds_and_the_sip_planner(client):
+    html = client.application.test_client().get("/").get_data(as_text=True)
+    for must in ("stocks and mutual funds", "more than 3,000 mutual funds", "Mutual funds</b>", "More than alerts", "SIP calculator", 'href="/sip"', "Which mutual funds can I follow?",
+                 "What is the SIP calculator?", "AMFI India", "not yet for mutual funds", "Know when your stocks and funds fall", "Parag Parikh Flexi Cap Fund"):
+        assert must in html, must
+    assert "price-fall alerts for stocks and mutual funds" in html and "mutual funds you follow" in client.get("/manifest.webmanifest").get_data(as_text=True)
+
+
+def test_signed_in_people_keep_their_recent_sip_plans_and_can_remove_them(client):
+    anon = client.application.test_client()
+    assert "Sign in and we keep your last 10 plans" in anon.get("/sip").get_data(as_text=True)
+    assert anon.post("/sip/plans", data={"qs": "k=grow"}).status_code == 401 and anon.get("/sip/plans").get_data(as_text=True).count("sip-plan-open") == 0
+    uid = _sign_in(client)
+    page = client.get("/sip").get_data(as_text=True)
+    assert 'data-save="/sip/plans"' in page and "Plans you make here are kept automatically" in page and "data-csrf=" in page
+    from tests.test_web import csrf
+    tok = csrf(client, "/buckets")
+    r = client.post("/sip/plans", data={"csrf": tok, "qs": "k=edu&y=15&r=12&s=8&c=2500000&n=10"})
+    first = r.get_json()["id"]
+    assert r.status_code == 200 and r.get_json()["ok"] and db.sip_plans_for(uid)[0]["title"] == "Child's education"
+    assert "25 lakh today" in db.sip_plans_for(uid)[0]["summary"] and "a month" in db.sip_plans_for(uid)[0]["summary"]
+    again = client.post("/sip/plans", data={"csrf": tok, "id": first, "qs": "k=edu&y=20&r=12&s=8&c=2500000&n=10"}).get_json()["id"]
+    assert again == first and len(db.sip_plans_for(uid)) == 1 and "20 years" in db.sip_plans_for(uid)[0]["summary"]      # the same visit keeps updating one plan
+    grow = client.post("/sip/plans", data={"csrf": tok, "qs": "k=grow&m=5000&y=10&r=10"}).get_json()["id"]
+    assert grow != first and [p["title"] for p in db.sip_plans_for(uid)] == ["Just grow my money", "Child's education"]
+    assert client.post("/sip/plans", data={"csrf": tok, "qs": "k=grow&m=5000&y=10&r=10"}).get_json()["id"] == grow          # an identical plan is not listed twice
+    html = client.get("/sip").get_data(as_text=True)
+    assert "Your recent plans" in html and 'href="/sip?k=edu&amp;y=20' in html and f'action="/sip/plans/{first}/remove"' in html
+    assert client.post("/sip/plans", data={"qs": "k=grow"}).status_code == 400                       # needs the form token
+    rm = client.post(f"/sip/plans/{first}/remove", data={"csrf": tok}, headers={"X-Requested-With": "fetch"})
+    assert rm.status_code == 200 and "Child&#39;s education" not in rm.get_data(as_text=True) and [p["id"] for p in db.sip_plans_for(uid)] == [grow]
+    other = client.application.test_client()
+    uid2 = db.get_or_create_user("b@x.com")["id"]
+    db.sip_plan_save(uid2, "k=grow", "Just grow my money", "x")
+    assert client.post(f"/sip/plans/{db.sip_plans_for(uid2)[0]['id']}/remove", data={"csrf": tok}).status_code == 302 and len(db.sip_plans_for(uid2)) == 1      # never someone else's
+
+
+def test_only_the_last_ten_sip_plans_are_kept_and_deleting_the_account_removes_them():
+    uid = db.get_or_create_user("a@x.com")["id"]
+    for i in range(14):
+        db.sip_plan_save(uid, f"k=grow&m={1000 + i}", "Just grow my money", f"plan {i}")
+    kept = db.sip_plans_for(uid)
+    assert len(kept) == 10 and kept[0]["summary"] == "plan 13" and kept[-1]["summary"] == "plan 4"
+    db.delete_user(uid)
+    assert db.sip_plans_for(uid) == []
+
+
+def test_the_sip_result_can_be_shared_as_a_picture_and_the_link_previews_it(client):
+    page = client.get("/sip?k=grow&m=5000&y=10&r=10").get_data(as_text=True)
+    assert "data-sip-share" in page and 'data-image="/sip/card.png?k=grow&amp;y=10&amp;r=10.0&amp;s=0.0&amp;m=5000"' in page.replace("r=10&amp;s=0&amp;", "r=10.0&amp;s=0.0&amp;") or "/sip/card.png?" in page
+    assert 'property="og:image" content="' in page and "/sip/card.png?" in page and "summary_large_image" in page
+    for url in ("/sip/card.png?k=grow&m=5000&y=10&r=10", "/sip/card.png?k=edu", "/sip/card.png?k=car&y=4&s=0", "/sip/card.png?y=999&r=zzz"):
+        r = client.get(url)
+        assert r.status_code == 200 and r.mimetype == "image/png" and r.data[:8] == b"\x89PNG\r\n\x1a\n" and len(r.data) > 8000, url
+    assert 'getAttribute("data-image")' in client.get("/static/site.js").get_data(as_text=True) and "sources" in client.get("/static/site.js").get_data(as_text=True)
+    js = client.get("/static/sip.js").get_data(as_text=True)
+    assert "liveCommas" in js and "savePlan" in js and "data-sip-share" in js

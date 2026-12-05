@@ -12,6 +12,8 @@ import zlib
 from urllib.parse import urlencode, quote
 from typing import List, Optional
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import parse_qsl
+from werkzeug.datastructures import MultiDict
 from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
@@ -285,7 +287,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/", "/sip/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -378,7 +380,7 @@ def create_app() -> Flask:
         u = safe_user()
         if u:  # signed in: open straight on the app, like an iPhone app would
             return redirect(_home(u["id"]))
-        examples = ["Nifty 50", "Nifty Bank", "Nasdaq-100", "Reliance", "TCS", "HDFC Bank", "Infosys", "Apple", "NVIDIA", "Microsoft", "Gold BeES"]
+        examples = ["Nifty 50", "Nifty Bank", "Nasdaq-100", "Reliance", "TCS", "HDFC Bank", "Infosys", "Apple", "NVIDIA", "Microsoft", "Gold BeES", "Parag Parikh Flexi Cap Fund"]
         return render_template(
             "index.html", user=safe_user(), examples=examples,
         )
@@ -1232,38 +1234,122 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "private, max-age=60"
         return resp
 
-    @app.route("/sip")
-    def sip_page():
-        """The SIP planner: public, the first answer is worked out here (so it works without scripts and a shared link says something), and sip.js
-        updates everything live. Everything is in the address. Two ways in: a goal (what it costs today, how long, what it will cost then) or a plain monthly amount."""
-        a = request.args
-        key = a.get("k") if a.get("k") in sipmod.BY_KEY else "grow" if a.get("k") == "grow" else "edu"
+    def _sip_model(args) -> dict:
+        """Everything the SIP calculator shows for a set of address parameters (request.args or a saved plan's), every value clamped to a sensible range."""
+        key = args.get("k") if args.get("k") in sipmod.BY_KEY else "grow"
         base = sipmod.BY_KEY.get(key, sipmod.GROW)
         goal = key != "grow"
-        years = int(sipmod.clean(a.get("y"), 1, 40, base["years"]))
-        rate = sipmod.clean(a.get("r"), 0, 25, base["rate"])
-        step = sipmod.clean(a.get("s"), 0, 25, base["step"])
-        cost = sipmod.clean(a.get("c"), 10_000, 10_000_000_000, base.get("cost", 2_500_000))
-        infl = sipmod.clean(a.get("n"), 0, 20, base.get("infl", 6.0))
-        m = sipmod.clean(a.get("m"), 100, 10_000_000, base.get("monthly", 10000))
+        years = int(sipmod.clean(args.get("y"), 1, 40, base["years"]))
+        rate = sipmod.clean(args.get("r"), 0, 25, base["rate"])
+        step = sipmod.clean(args.get("s"), 0, 25, base["step"])
+        cost = sipmod.clean(args.get("c"), 10_000, 10_000_000_000, base.get("cost", 2_500_000))
+        infl = sipmod.clean(args.get("n"), 0, 20, base.get("infl", 6.0))
+        m = sipmod.clean(args.get("m"), 100, 10_000_000, base.get("monthly", 10000))
         target = sipmod.future_cost(cost, years, infl)
         monthly = sipmod.needed_monthly(target, years, rate, step) if goal else m
         pr = sipmod.project(monthly, years, rate, step)
-        view = {"goal": goal, "key": key, "base": base, "years": years, "rate": rate, "step": step, "cost": int(cost), "infl": infl, "m": int(m), "target": target,
-                "monthly": monthly, "pr": pr, "today": a.get("t") == "1"}
         fund = None
-        code = a.get("fund", "")
+        code = args.get("fund", "") or ""
         if code.isdigit():
             fv = _fund_view(code)
             if fv:
                 fund = {"code": code, "name": fv["name"]}
-        resp = app.make_response(render_template("sip.html", user=safe_user(), tab=None, v=view, fund=fund, S=sipmod, goals=sipmod.GOALS, grow=sipmod.GROW))
+        return {"goal": goal, "key": key, "base": base, "years": years, "rate": rate, "step": step, "cost": int(cost), "infl": infl, "m": int(m), "target": target,
+                "monthly": monthly, "pr": pr, "today": args.get("t") == "1", "fund": fund}
+
+    def _sip_plan_text(v: dict) -> tuple:
+        """(canonical address, title, summary) for a plan: what is stored and listed."""
+        q = [("k", v["key"]), ("y", v["years"]), ("r", f"{v['rate']:g}"), ("s", f"{v['step']:g}")]
+        if v["goal"]:
+            q += [("c", v["cost"]), ("n", f"{v['infl']:g}")]
+            summary = f"{sipmod.short(v['cost'])} today \u00b7 {v['years']} years \u00b7 {sipmod.short(v['monthly'])} a month"
+        else:
+            q += [("m", v["m"])] + ([("t", 1)] if v["today"] else [])
+            summary = f"{sipmod.short(v['m'])} a month \u00b7 {v['years']} years \u00b7 about {sipmod.short(v['pr']['final'])}"
+        if v["fund"]:
+            q.append(("fund", v["fund"]["code"]))
+            summary += f" \u00b7 {v['fund']['name']}"
+        return "&".join(f"{k}={val}" for k, val in q), v["base"]["name"], summary[:240]
+
+    def _ago(when) -> str:
+        secs = max(0, (datetime.utcnow() - when).total_seconds())
+        if secs < 90:
+            return "just now"
+        if secs < 3600:
+            return f"{int(secs // 60)} min ago"
+        if secs < 86400:
+            h = int(secs // 3600)
+            return f"{h} hour{'s' if h != 1 else ''} ago"
+        d = int(secs // 86400)
+        return "yesterday" if d == 1 else f"{d} days ago"
+
+    def _sip_plans_html(user) -> str:
+        plans = [{**p, "ago": _ago(p["updated_at"])} for p in db.sip_plans_for(user["id"])] if user else []
+        return render_template("_sip_plans.html", user=user, plans=plans)
+
+    @app.route("/sip")
+    def sip_page():
+        """The SIP calculator: public, the first answer is worked out here (so it works without scripts and a shared link says something), and sip.js
+        updates everything live. Everything is in the address. Two ways in: a goal (what it costs today, how long, what it will cost then) or a plain monthly amount.
+        Signed-in people also get their recent plans, saved as they use it."""
+        view = _sip_model(request.args)
+        view["qs"] = _sip_plan_text(view)[0]
+        user = safe_user()
+        resp = app.make_response(render_template("sip.html", user=user, tab=None, v=view, fund=view["fund"], S=sipmod, goals=sipmod.GOALS, grow=sipmod.GROW,
+                                                 plans_html=_sip_plans_html(user)))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 
+    @app.route("/sip/card.png")
+    def sip_card():
+        """The result of a plan as a picture (the dark panel), for sharing and for link previews. Drawn from the address alone."""
+        v = _sip_model(request.args)
+        pr, s = v["pr"], sipmod
+        if v["goal"]:
+            lead = f"To have {s.short(v['target'])} in {v['years']} years (what {s.short(v['cost'])} costs today), put in each month"
+            big = s.short(v["monthly"])
+            sub = f"You put in {s.short(pr['invested'])}; growth adds {s.short(pr['gain'])}."
+        else:
+            lead = f"{s.short(v['m'])} a month for {v['years']} years could become about"
+            big = s.short(pr["final"])
+            sub = f"You put in {s.short(pr['invested'])}; growth adds {s.short(pr['gain'])}."
+        note = f"At {v['rate']:g}% a year" + (f", raised {v['step']:g}% yearly" if v["step"] else "")
+        png = card.render_sip({"lead": lead, "big": big, "sub": sub, "inv_pct": pr["invested"] / pr["final"] * 100 if pr["final"] else 100.0, "note": note,
+                               "rows": [(r["year"], r["invested"], r["value"]) for r in pr["by_year"]]})
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
+        return resp
+
+    @app.route("/sip/plans", methods=["GET", "POST"])
+    def sip_plans():
+        """GET: the recent-plans list as a fragment. POST (from sip.js, a moment after someone changes a plan): record it, updating the same row for the rest of that visit."""
+        user = current_user()
+        if request.method == "GET":
+            return _sip_plans_html(user)
+        if not user:
+            return jsonify({"ok": False}), 401
+        check_csrf()
+        qs = request.form.get("qs", "")[:400]
+        view = _sip_model(MultiDict(parse_qsl(qs)))
+        canon, title, summary = _sip_plan_text(view)
+        plan_id = request.form.get("id", type=int)
+        new_id = db.sip_plan_save(user["id"], canon, title, summary, plan_id)
+        return jsonify({"ok": True, "id": new_id})
+
+    @app.route("/sip/plans/<int:plan_id>/remove", methods=["POST"])
+    def sip_plan_remove(plan_id):
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        db.sip_plan_remove(user["id"], plan_id)
+        if request.headers.get("X-Requested-With") == "fetch":
+            return _sip_plans_html(user)
+        return redirect(url_for("sip_page") + "#sip-plans")
+
     @app.route("/api/fund/<code>/series")
     def api_fund_series(code):
-        """A fund's stored NAV history for the SIP planner's 'real fund' view: {name, series: [[date, nav], ...]} oldest first."""
+        """A fund's stored NAV history for the SIP calculator's 'real fund' view: {name, series: [[date, nav], ...]} oldest first."""
         row = db.fund_get(code) if code.isdigit() else None
         if not row:
             abort(404)

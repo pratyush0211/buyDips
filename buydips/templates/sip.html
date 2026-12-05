@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
 {% macro slider(id, name, label, lo, hi, step, value, hint="", unit="") %}
 <div class="sip-f">
   <label for="{{ id }}">{{ label }}</label>
@@ -9,22 +10,25 @@
   {% if hint %}<p class="sip-hint">{{ hint }}</p>{% endif %}
 </div>
 {% endmacro %}
-{% block title %}SIP planner: how much a month for your goal · buyDips{% endblock %}
+{% block title %}SIP calculator: how much a month for your goal · buyDips{% endblock %}
 {% block description %}Plan a goal like your child's education, a car or retirement. Enter what it costs today and see the monthly SIP it takes, or see what a monthly amount grows into. Free, no sign-up.{% endblock %}
-{% block ogtitle %}SIP planner: how much a month for your goal{% endblock %}
+{% block ogtitle %}SIP calculator: how much a month for your goal{% endblock %}
 {% block ogdesc %}{% if v.goal %}To reach {{ S.short(v.target) }} in {{ v.years }} years: about {{ S.short(v.monthly) }} a month.{% else %}{{ S.short(v.m) }} a month for {{ v.years }} years could grow to about {{ S.short(v.pr.final) }}.{% endif %} Plan yours on buyDips.{% endblock %}
+{% block ogextra %}<meta property="og:image" content="{{ base_url }}/sip/card.png?{{ v.qs }}">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">{% endblock %}
 {% block body %}
-<div class="container narrow app-page sip" data-sip data-goal-key="{{ v.key }}"{% if fund %} data-fund="{{ fund.code }}"{% endif %}>
+<div class="container narrow app-page sip" data-sip data-goal-key="{{ v.key }}"{% if fund %} data-fund="{{ fund.code }}"{% endif %}{% if user %} data-save="/sip/plans" data-csrf="{{ csrf_token() }}"{% endif %}>
   <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
   <header class="large-head tight">
-    <h1>SIP planner</h1>
-    <p>Pick what you are saving for. See what it takes each month, in plain rupees. Free, no sign-up.</p>
+    <h1>SIP calculator</h1>
+    <p>Plan a goal, or see what a monthly SIP could become. In plain rupees, free, no sign-up.</p>
   </header>
 
   <h2 class="sip-h" id="sip-goals-h">What are you saving for?</h2>
   <div class="sip-goals" role="group" aria-labelledby="sip-goals-h">
-    {% for g in goals %}<button type="button" class="sip-goal" data-goal="{{ g.key }}" data-line="{{ g.line }}" data-cost="{{ g.cost }}" data-years="{{ g.years }}" data-infl="{{ g.infl }}" data-rate="{{ g.rate }}" data-step="{{ g.step }}" aria-pressed="{{ 'true' if v.key == g.key else 'false' }}"><b>{{ g.name }}</b></button>{% endfor %}
     <button type="button" class="sip-goal" data-goal="grow" data-line="{{ grow.line }}" data-monthly="{{ grow.monthly }}" data-years="{{ grow.years }}" data-rate="{{ grow.rate }}" data-step="{{ grow.step }}" aria-pressed="{{ 'true' if v.key == 'grow' else 'false' }}"><b>{{ grow.name }}</b></button>
+    {% for g in goals %}<button type="button" class="sip-goal" data-goal="{{ g.key }}" data-line="{{ g.line }}" data-cost="{{ g.cost }}" data-years="{{ g.years }}" data-infl="{{ g.infl }}" data-rate="{{ g.rate }}" data-step="{{ g.step }}" aria-pressed="{{ 'true' if v.key == g.key else 'false' }}"><b>{{ g.name }}</b></button>{% endfor %}
   </div>
   <p class="sip-goal-line" id="sip-goal-line">{{ v.base.line }}</p>
 
@@ -71,6 +75,7 @@
     {% endif %}
     <p class="sip-sub">You would put in {{ S.short(v.pr.invested) }} and growth would add {{ S.short(v.pr.gain) }}, if your money grows {{ v.rate|round(1) }}% a year. That is an assumption, not a promise.</p>
   </section>
+  <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-sip-share data-image="/sip/card.png?{{ v.qs }}" data-url="{{ base_url }}/sip?{{ v.qs }}" data-title="{% if v.goal %}A plan for {{ v.base.name|lower }}{% else %}A monthly SIP plan{% endif %}" aria-label="Share this plan as a picture">{{ share_icon() }} Share this plan</button><p class="fine" data-share-status role="status"></p></div>
 
   <section class="sip-fund" aria-labelledby="sip-fund-h">
     <h2 class="sip-h" id="sip-fund-h">See it with a real fund</h2>
@@ -78,6 +83,8 @@
     <div class="sip-search"><input type="search" id="sip-fq" placeholder="e.g. Parag Parikh, Nifty 50 index" autocomplete="off" aria-label="Find a mutual fund" role="combobox" aria-expanded="false" aria-controls="sip-fres"><ul id="sip-fres" class="sip-fres" role="listbox" hidden></ul></div>
     <div data-hist aria-live="polite"></div>
   </section>
+
+  <div data-plans>{{ plans_html|safe }}</div>
 
   <p class="fine tight">An illustration, not advice or a forecast. Real returns go up and down and can be negative; equity funds can fall for years. Fees, taxes and exit loads are not taken off. Money goes in at the start of each month. "12% a year" means a true 12% over twelve months, the way a fund's yearly return is quoted, so the figures run a little lower than calculators that count 1% a month.</p>
 </div>

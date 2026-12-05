@@ -1,0 +1,18 @@
+<section class="sip-plans" id="sip-plans" aria-labelledby="sip-plans-h">
+  <h2 class="sip-h" id="sip-plans-h">Your recent plans</h2>
+  {% if not user %}
+  <div class="sip-plans-empty"><p>Sign in and we keep your last 10 plans here, so you can come back to them. It is free and there is no password.</p><a class="btn btn-primary btn-sm" href="/#signup">Get started</a></div>
+  {% elif not plans %}
+  <p class="sip-hint">Plans you make here are kept automatically, so you can come back to them. Your last 10 stay on this list.</p>
+  {% else %}
+  <p class="sip-hint">Kept automatically. Your last 10 stay on this list; remove any you do not need.</p>
+  <ul class="sip-plan-list">
+    {% for p in plans %}
+    <li>
+      <a class="sip-plan-open" href="/sip?{{ p.qs }}"><b>{{ p.title }}</b><span>{{ p.summary }}</span><small>{{ p.ago }}</small></a>
+      <form method="post" action="/sip/plans/{{ p.id }}/remove" class="sip-plan-rm"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button type="submit" aria-label="Remove the plan {{ p.title }}, {{ p.summary }}">Remove</button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>

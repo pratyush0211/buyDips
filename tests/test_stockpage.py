@@ -41,7 +41,7 @@ def test_the_search_page_finds_a_company_by_its_everyday_name_and_is_public(clie
 
 def test_the_landing_page_has_the_search_box_and_the_app_header_has_a_search_icon(client):
     land = client.get("/").get_data(as_text=True)
-    assert "data-gsearch" in land and "look up any stock" in land.lower() and "gsearch.js" in land and 'role="combobox"' in land
+    assert "data-gsearch" in land and "look up any stock or fund" in land.lower() and "gsearch.js" in land and 'role="combobox"' in land
     sign_in(client)
     app = client.get("/movers").get_data(as_text=True)
     assert 'href="/search"' in app and 'aria-label="Find a stock"' in app

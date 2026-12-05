@@ -1,7 +1,7 @@
 {
   "name": "buyDips",
   "short_name": "buyDips",
-  "description": "Get an email when the stocks and indexes you follow fall past your alert level.",
+  "description": "Get an email when the stocks and mutual funds you follow fall past your alert level.",
   "start_url": "/watchlist",
   "scope": "/",
   "display": "standalone",

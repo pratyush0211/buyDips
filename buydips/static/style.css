@@ -1202,7 +1202,7 @@ html, body { overflow-x: clip; }
 .gs-page li a .gs-t { flex: 1; } .gs-page li a .bpct { margin-left: auto; white-space: nowrap; }
 .st-moves li small { color: var(--muted); font-size: 14px; }
 
-/* ---------- SIP planner ---------- */
+/* ---------- SIP calculator ---------- */
 .sip-h { margin: 24px 2px 10px; font: 600 22px/1.2 var(--sans); letter-spacing: -.02em; }
 .sip-goals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sip-goal-line { margin: 8px 2px 0; color: var(--muted); font: 400 15px/1.45 var(--sans); }
@@ -1210,7 +1210,8 @@ html, body { overflow-x: clip; }
 .sip-goal { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; justify-content: center; text-align: left; min-height: 56px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .sip-goal b { font: 600 16px/1.25 var(--sans); } .sip-goal small { color: var(--muted); font: 400 14px/1.35 var(--sans); }
 .sip-goal[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); box-shadow: inset 0 0 0 1px var(--brand); }
-.sip-card { margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); display: grid; gap: 18px; }
+.sip-card { margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.sip-card > *, .sip-f, .sip-inline, .sip-money { min-width: 0; }
 .sip-f label { display: block; margin-bottom: 8px; font: 600 16px/1.3 var(--sans); }
 .sip-f[hidden], [data-for][hidden] { display: none; }
 .sip-money { display: flex; align-items: center; gap: 8px; min-height: 56px; padding: 0 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--bg); }
@@ -1249,5 +1250,20 @@ html, body { overflow-x: clip; }
 .sip-fres button { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 52px; padding: 8px 10px; border: 0; border-radius: 10px; background: none; text-align: left; font: inherit; color: var(--text); cursor: pointer; } .sip-fres button:hover { background: var(--surface-2); }
 .sip-fres b { font: 600 15px/1.3 var(--sans); } .sip-fres small { color: var(--muted); font: 400 14px/1.3 var(--sans); } .sip-none { padding: 12px; color: var(--muted); font: 400 14px var(--sans); }
 [data-hist] { margin-top: 12px; padding: 0; } [data-hist]:not(:empty) { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
-[data-hist] .sip-lead { color: var(--text); } [data-hist] .sip-list li { border-top: 1px solid var(--line); } [data-hist] .sip-list li span { color: var(--muted); }
+[data-hist] .sip-lead { color: var(--text); } [data-hist] .sip-lead b { color: var(--text); font-weight: 700; } [data-hist] .sip-list li { border-top: 1px solid var(--line); } [data-hist] .sip-list li span { color: var(--muted); }
 .sip-link { min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--brand); font: 600 14px var(--sans); text-decoration: underline; cursor: pointer; }
+
+/* ---------- a barely-there moving backdrop: three calm price-like lines drifting behind the page ---------- */
+.bg-art { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 22%, #000 78%, transparent 100%); }
+.bg-art i { position: absolute; left: 0; top: 0; width: 200vw; height: 100%; background: url("/static/bg-lines.svg") repeat-x 0 0 / 100vw 100%; animation: bg-drift 140s linear infinite; will-change: transform; }
+@keyframes bg-drift { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .bg-art i { animation: none; } }
+.sip-sharebar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 10px 2px 0; } .sip-sharebar .fine { margin: 0; }
+.sip-plans { margin-top: 10px; }
+.sip-plan-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
+.sip-plan-list li { display: flex; align-items: stretch; gap: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.sip-plan-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; padding: 12px 6px 12px 14px; color: var(--text); text-decoration: none; min-height: 64px; justify-content: center; }
+.sip-plan-open b { font: 600 16px/1.3 var(--sans); } .sip-plan-open span { font: 400 15px/1.4 var(--sans); color: var(--text); overflow-wrap: anywhere; } .sip-plan-open small { color: var(--muted); font: 400 14px/1.3 var(--sans); }
+.sip-plan-rm { display: flex; align-items: center; padding-right: 6px; margin: 0; }
+.sip-plan-rm button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--muted); font: 500 14px var(--sans); cursor: pointer; } .sip-plan-rm button:hover { background: var(--down-soft); color: var(--down); }
+.sip-plans-empty { margin-top: 10px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); display: grid; gap: 10px; justify-items: start; } .sip-plans-empty p { margin: 0; color: var(--muted); font: 400 15px/1.5 var(--sans); }
