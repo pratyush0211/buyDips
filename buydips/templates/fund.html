@@ -109,6 +109,7 @@
       <label for="fx">Amount &#8377;</label><input id="fx" name="x" inputmode="numeric" value="{{ whatif_amount }}" size="8"><button class="btn btn-ghost btn-sm">Update</button></form>
     <p class="binv-line"><b>All at once:</b> &#8377;{{ "{:,.0f}".format(whatif.lump_in) }} put in on {{ whatif.from }} would now be about <b class="tone-{{ 'up' if whatif.lump_pct >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(whatif.lump_value) }}</b> ({{ "%+.1f"|format(whatif.lump_pct) }}%).</p>
     <p class="binv-line"><b>Every month:</b> &#8377;{{ "{:,.0f}".format(whatif.lump_in) }} a month for {{ whatif.sip_months }} months (&#8377;{{ "{:,.0f}".format(whatif.sip_in) }} in all) would now be about <b class="tone-{{ 'up' if whatif.sip_pct >= 0 else 'down' }}">&#8377;{{ "{:,.0f}".format(whatif.sip_value) }}</b> ({{ "%+.1f"|format(whatif.sip_pct) }}%).</p>
+    <p class="binv-line"><a href="/sip?k=grow&amp;m={{ whatif_amount|int }}&amp;fund={{ f.code }}">Plan a monthly SIP in this fund &rsaquo;</a></p>
     <p class="fine">Past results only. Fees, taxes and exit loads are not taken off, and it is not a forecast.</p>
   </section>
   {% endif %}

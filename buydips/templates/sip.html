@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% macro slider(id, name, label, lo, hi, step, value, hint="", unit="") %}
+<div class="sip-f">
+  <label for="{{ id }}">{{ label }}</label>
+  <div class="sip-inline">
+    <input type="range" id="{{ id }}-r" min="{{ lo }}" max="{{ hi }}" step="{{ step }}" value="{{ value }}" aria-label="{{ label }}, slider" data-pair="{{ id }}">
+    <span class="sip-num"><input type="text" id="{{ id }}" name="{{ name }}" inputmode="decimal" value="{{ value }}" autocomplete="off" data-pair="{{ id }}-r"{% if unit %} aria-describedby="{{ id }}-u"{% endif %}>{% if unit %}<i id="{{ id }}-u">{{ unit }}</i>{% endif %}</span>
+  </div>
+  {% if hint %}<p class="sip-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}
+{% block title %}SIP planner: how much a month for your goal · buyDips{% endblock %}
+{% block description %}Plan a goal like your child's education, a car or retirement. Enter what it costs today and see the monthly SIP it takes, or see what a monthly amount grows into. Free, no sign-up.{% endblock %}
+{% block ogtitle %}SIP planner: how much a month for your goal{% endblock %}
+{% block ogdesc %}{% if v.goal %}To reach {{ S.short(v.target) }} in {{ v.years }} years: about {{ S.short(v.monthly) }} a month.{% else %}{{ S.short(v.m) }} a month for {{ v.years }} years could grow to about {{ S.short(v.pr.final) }}.{% endif %} Plan yours on buyDips.{% endblock %}
+{% block body %}
+<div class="container narrow app-page sip" data-sip data-goal-key="{{ v.key }}"{% if fund %} data-fund="{{ fund.code }}"{% endif %}>
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>SIP planner</h1>
+    <p>Pick what you are saving for. See what it takes each month, in plain rupees. Free, no sign-up.</p>
+  </header>
+
+  <h2 class="sip-h" id="sip-goals-h">What are you saving for?</h2>
+  <div class="sip-goals" role="group" aria-labelledby="sip-goals-h">
+    {% for g in goals %}<button type="button" class="sip-goal" data-goal="{{ g.key }}" data-line="{{ g.line }}" data-cost="{{ g.cost }}" data-years="{{ g.years }}" data-infl="{{ g.infl }}" data-rate="{{ g.rate }}" data-step="{{ g.step }}" aria-pressed="{{ 'true' if v.key == g.key else 'false' }}"><b>{{ g.name }}</b></button>{% endfor %}
+    <button type="button" class="sip-goal" data-goal="grow" data-line="{{ grow.line }}" data-monthly="{{ grow.monthly }}" data-years="{{ grow.years }}" data-rate="{{ grow.rate }}" data-step="{{ grow.step }}" aria-pressed="{{ 'true' if v.key == 'grow' else 'false' }}"><b>{{ grow.name }}</b></button>
+  </div>
+  <p class="sip-goal-line" id="sip-goal-line">{{ v.base.line }}</p>
+
+  <form class="sip-card" method="get" action="/sip" data-form>
+    <input type="hidden" name="k" id="sip-k" value="{{ v.key }}">
+    <div class="sip-mini" data-mini aria-hidden="true">{% if v.goal %}{{ S.short(v.monthly) }} a month{% else %}{{ S.short(v.pr.final) }} in {{ v.years }} years{% endif %}</div>
+    <div class="sip-f" data-for="goal"{% if not v.goal %} hidden{% endif %}>
+      <label for="sip-c">What would it cost today?</label>
+      <div class="sip-money"><span aria-hidden="true">&#8377;</span><input type="text" id="sip-c" name="c" inputmode="numeric" value="{{ S.inr(v.cost) }}" autocomplete="off"></div>
+      <p class="sip-say" id="sip-c-say" aria-live="polite"></p>
+      <div class="sip-chips" role="group" aria-label="Quick amounts" data-quick="sip-c">{% for n, t in ((500000, "5 lakh"), (1000000, "10 lakh"), (2500000, "25 lakh"), (5000000, "50 lakh"), (10000000, "1 crore"), (20000000, "2 crore")) %}<button type="button" data-v="{{ n }}">{{ t }}</button>{% endfor %}</div>
+    </div>
+    <div class="sip-f" data-for="grow"{% if v.goal %} hidden{% endif %}>
+      <label for="sip-m">How much will you put in every month?</label>
+      <div class="sip-money"><span aria-hidden="true">&#8377;</span><input type="text" id="sip-m" name="m" inputmode="numeric" value="{{ S.inr(v.m) }}" autocomplete="off"></div>
+      <p class="sip-say" id="sip-m-say" aria-live="polite"></p>
+      <div class="sip-chips" role="group" aria-label="Quick amounts" data-quick="sip-m">{% for n in (500, 1000, 2500, 5000, 10000, 25000) %}<button type="button" data-v="{{ n }}">&#8377;{{ S.inr(n) }}</button>{% endfor %}</div>
+    </div>
+    {{ slider("sip-y", "y", "In how many years?", 1, 40, 1, v.years, "", "years") }}
+    <div data-for="goal"{% if not v.goal %} hidden{% endif %}>
+      {{ slider("sip-n", "n", "How fast does its price rise each year?", 0, 15, 0.5, v.infl, "Big goals like education, weddings and homes usually get dearer faster than everyday things.", "% a year") }}
+    </div>
+    <div>
+    {{ slider("sip-r", "r", "How much do you expect your money to grow each year?", 0, 18, 0.5, v.rate, "", "% a year") }}
+    <div class="sip-chips" role="group" aria-label="Growth examples" data-quick="sip-r">
+      <button type="button" data-v="7">Careful 7%</button><button type="button" data-v="10">Balanced 10%</button><button type="button" data-v="12">Growth 12%</button>
+    </div>
+    <p class="sip-hint" id="sip-r-hint"></p>
+    </div>
+    {{ slider("sip-s", "s", "Raise my SIP every year by", 0, 15, 1, v.step, "Most salaries go up each year, so many people raise their SIP too.", "% a year") }}
+    <div class="sip-f" data-for="grow"{% if v.goal %} hidden{% endif %}>
+      <label class="sip-check"><input type="checkbox" id="sip-t" name="t" value="1"{% if v.today %} checked{% endif %}> Show the result in today's money</label>
+    </div>
+    <noscript><button class="btn btn-primary" type="submit">Show my plan</button></noscript>
+  </form>
+
+  <section class="sip-out" data-out aria-live="polite" aria-label="Your plan">
+    {% if v.goal %}
+    <p class="sip-lead">To have <b>{{ S.short(v.target) }}</b> in {{ v.years }} years{% if v.infl %} (what {{ S.short(v.cost) }} costs today, after prices rise {{ v.infl|round(1) }}% a year){% endif %}, put in</p>
+    <p class="sip-big">{{ S.short(v.monthly) }}<small> a month</small></p>
+    {% else %}
+    <p class="sip-lead">{{ S.short(v.m) }} a month for {{ v.years }} years could become about</p>
+    <p class="sip-big">{{ S.short(v.pr.final) }}</p>
+    {% endif %}
+    <p class="sip-sub">You would put in {{ S.short(v.pr.invested) }} and growth would add {{ S.short(v.pr.gain) }}, if your money grows {{ v.rate|round(1) }}% a year. That is an assumption, not a promise.</p>
+  </section>
+
+  <section class="sip-fund" aria-labelledby="sip-fund-h">
+    <h2 class="sip-h" id="sip-fund-h">See it with a real fund</h2>
+    <p class="sip-hint">Pick a fund and we replay your monthly SIP on its actual past prices.</p>
+    <div class="sip-search"><input type="search" id="sip-fq" placeholder="e.g. Parag Parikh, Nifty 50 index" autocomplete="off" aria-label="Find a mutual fund" role="combobox" aria-expanded="false" aria-controls="sip-fres"><ul id="sip-fres" class="sip-fres" role="listbox" hidden></ul></div>
+    <div data-hist aria-live="polite"></div>
+  </section>
+
+  <p class="fine tight">An illustration, not advice or a forecast. Real returns go up and down and can be negative; equity funds can fall for years. Fees, taxes and exit loads are not taken off. Money goes in at the start of each month. "12% a year" means a true 12% over twelve months, the way a fund's yearly return is quoted, so the figures run a little lower than calculators that count 1% a month.</p>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ static('sip.js') }}" defer></script>{% endblock %}

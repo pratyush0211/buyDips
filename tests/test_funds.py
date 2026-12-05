@@ -379,3 +379,54 @@ def test_category_context_needs_enough_peers_in_the_same_plan():
     c = fundstats.context(rows, "200001")
     assert c and c["peers"] == 8 and c["plan"] == "Direct" and c["rank"] and c["lines"][-1]["label"] == "1Y"
     assert fundstats.context(rows, "30001") is None and fundstats.context(rows, "nope") is None          # the debt fund is alone in its category
+
+
+# ---------------- the SIP planner ----------------
+
+def test_sip_arithmetic_matches_known_figures_and_reads_in_lakh_and_crore():
+    from buydips import sip
+    p = sip.project(10000, 15, 12)
+    assert abs(p["final"] - 4_759_314) < 1 and p["invested"] == 1_800_000 and abs(p["gain"] - (p["final"] - 1_800_000)) < 1e-6 and len(p["by_year"]) == 16
+    flat = sip.project(5000, 10, 0)
+    assert abs(flat["final"] - 600_000) < 1e-6                                          # no growth: you just get your money back
+    stepped = sip.project(10000, 10, 8, 10)
+    assert stepped["invested"] > sip.project(10000, 10, 8)["invested"] and stepped["final"] > sip.project(10000, 10, 8)["final"]
+    need = sip.needed_monthly(5_000_000, 15, 12)
+    assert abs(sip.project(need, 15, 12)["final"] - 5_000_000) < 1
+    assert abs(sip.future_cost(2_500_000, 15, 10) - 2_500_000 * 1.1 ** 15) < 1
+    assert sip.inr(12345678.9) == "1,23,45,679" and sip.inr(999) == "999" and sip.inr(1000) == "1,000" and sip.inr(100000) == "1,00,000"
+    assert sip.short(2_520_000) == "₹25.2 lakh" and sip.short(14_000_000) == "₹1.4 crore" and sip.short(8500) == "₹8,500" and sip.short(10_000_000) == "₹1 crore"
+    assert sip.words(4500) == "four thousand five hundred" and sip.words(2_500_000) == "twenty-five lakh" and sip.words(10_000_000) == "one crore" and sip.words(0) == "zero"
+    w = sip.waiting(10000, 15, 12, 0)
+    assert [x["delay"] for x in w] == [1, 3, 5] and all(x["lost"] > 0 for x in w) and w[2]["lost"] > w[0]["lost"]
+    assert [x["delay"] for x in sip.waiting(10000, 3, 12, 0)] == [1]                  # no delay as long as the whole plan
+    assert sip.milestones(p["by_year"])[-1]["amount"] == 2_500_000          # 47.6 lakh has passed 25 lakh but not 50
+    b = sip.band(10000, 15, 12, 0)
+    assert b["low"] < p["final"] < b["high"]
+
+
+def test_the_sip_page_works_without_scripts_for_a_goal_and_for_a_plain_amount(client):
+    html = client.get("/sip").get_data(as_text=True)                                   # the default: a child's education
+    assert "SIP planner" in html and "Child&#39;s education" in html and "put in" in html and "a month" in html and "assumption, not a promise" in html
+    assert 'src="/static/sip.js' in html and "data-sip" in html and 'aria-pressed="true"' in html
+    assert "what &#8377;25 lakh costs today" in html.replace("₹", "&#8377;") or "25 lakh costs today" in html
+    grow = client.get("/sip?k=grow&m=5000&y=10&r=10").get_data(as_text=True)
+    assert "₹5,000 a month for 10 years could become about" in grow
+    for bad in ("/sip?y=999&r=abc&c=-5&m=0&k=zzz", "/sip?k=car&y=0", "/sip?s=99&n=99"):
+        assert client.get(bad).status_code == 200                                      # nonsense in the address is clamped, never an error
+    assert "private, no-store" == client.get("/sip").headers["Cache-Control"]
+
+
+def test_the_sip_page_can_replay_a_real_funds_history(client, stored):
+    r = client.get("/api/fund/100001/series")
+    j = r.get_json()
+    assert r.status_code == 200 and j["name"] == "Axis Bluechip Fund" and len(j["series"]) > 300 and j["series"][0][0] < j["series"][-1][0]
+    assert client.get("/api/fund/999/series").status_code == 404 and client.get("/api/fund/abc/series").status_code == 404
+    assert 'data-fund="100001"' in client.get("/sip?fund=100001").get_data(as_text=True) and "data-fund=" not in client.get("/sip?fund=zzz").get_data(as_text=True)
+
+
+def test_the_sip_planner_is_linked_from_the_footer_the_hub_and_each_fund_page(client, stored):
+    assert 'href="/sip"' in client.get("/").get_data(as_text=True)
+    assert 'href="/sip?k=grow&amp;m=10000&amp;fund=100001"' in client.get("/fund/100001").get_data(as_text=True)
+    _sign_in(client)
+    assert "SIP planner" in client.get("/movers").get_data(as_text=True)

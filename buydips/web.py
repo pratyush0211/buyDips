@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import fundstats, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import fundstats, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1230,6 +1230,45 @@ def create_app() -> Flask:
         rows = db.fund_search(q, 8) if len(q) >= 2 else []
         resp = jsonify([{"c": r["code"], "n": r["name"], "a": r["amc"], "k": r["category"], "p": r["plan"], "v": r["nav"]} for r in rows])
         resp.headers["Cache-Control"] = "private, max-age=60"
+        return resp
+
+    @app.route("/sip")
+    def sip_page():
+        """The SIP planner: public, the first answer is worked out here (so it works without scripts and a shared link says something), and sip.js
+        updates everything live. Everything is in the address. Two ways in: a goal (what it costs today, how long, what it will cost then) or a plain monthly amount."""
+        a = request.args
+        key = a.get("k") if a.get("k") in sipmod.BY_KEY else "grow" if a.get("k") == "grow" else "edu"
+        base = sipmod.BY_KEY.get(key, sipmod.GROW)
+        goal = key != "grow"
+        years = int(sipmod.clean(a.get("y"), 1, 40, base["years"]))
+        rate = sipmod.clean(a.get("r"), 0, 25, base["rate"])
+        step = sipmod.clean(a.get("s"), 0, 25, base["step"])
+        cost = sipmod.clean(a.get("c"), 10_000, 10_000_000_000, base.get("cost", 2_500_000))
+        infl = sipmod.clean(a.get("n"), 0, 20, base.get("infl", 6.0))
+        m = sipmod.clean(a.get("m"), 100, 10_000_000, base.get("monthly", 10000))
+        target = sipmod.future_cost(cost, years, infl)
+        monthly = sipmod.needed_monthly(target, years, rate, step) if goal else m
+        pr = sipmod.project(monthly, years, rate, step)
+        view = {"goal": goal, "key": key, "base": base, "years": years, "rate": rate, "step": step, "cost": int(cost), "infl": infl, "m": int(m), "target": target,
+                "monthly": monthly, "pr": pr, "today": a.get("t") == "1"}
+        fund = None
+        code = a.get("fund", "")
+        if code.isdigit():
+            fv = _fund_view(code)
+            if fv:
+                fund = {"code": code, "name": fv["name"]}
+        resp = app.make_response(render_template("sip.html", user=safe_user(), tab=None, v=view, fund=fund, S=sipmod, goals=sipmod.GOALS, grow=sipmod.GROW))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/api/fund/<code>/series")
+    def api_fund_series(code):
+        """A fund's stored NAV history for the SIP planner's 'real fund' view: {name, series: [[date, nav], ...]} oldest first."""
+        row = db.fund_get(code) if code.isdigit() else None
+        if not row:
+            abort(404)
+        resp = jsonify({"name": row["name"], "series": [[d, v] for d, v in sorted(funds_mod.unpack(row["series"]).items())]})
+        resp.headers["Cache-Control"] = "private, max-age=3600"
         return resp
 
     @app.route("/fund/<code>")
