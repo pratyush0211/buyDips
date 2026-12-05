@@ -62,7 +62,7 @@ def _name_fit(draw, text: str, name: str, size: int, max_w: int, min_size: int):
 
 def _wrap(draw, text: str, name: str, size: int, max_w: int, lines: int = 2):
     """Break a title over up to `lines` lines, shrinking the type if it still doesn't fit."""
-    for sz in range(size, 47, -4):
+    for sz in range(size, 35, -4):
         f = font(name, sz)
         out, cur = [], ""
         for w in text.split():
@@ -97,11 +97,8 @@ def _title(draw, text: str, y0: int, max_w: int, max_size: int, bottom: int, x: 
 
 def _t(draw, xy, text, f, fill, anchor="la", spacing=0):
     x, y = xy
-    if spacing:  # letter-spaced caps
-        for ch in text:
-            draw.text((x * S, y * S), ch, font=f, fill=fill, anchor=anchor)
-            x += draw.textlength(ch, font=f) / S + spacing
-        return
+    if spacing and text.isupper():   # labels were written in capitals; set them in plain sentence case, never letter-spaced
+        text = text[:1] + text[1:].lower()
     draw.text((x * S, y * S), text, font=f, fill=fill, anchor=anchor)
 
 
@@ -522,33 +519,40 @@ def _stock_link(m: dict) -> Image.Image:
     _logo(d, 60, 44, 48)
     _wordmark(d, 120, 84, 46)
     _chip(d, W - 60, 46, m["market"])
-    f, nm = _name_fit(d, m["name"], "Geist-Bold.ttf", 54, 640, 34)
-    _t(d, (60, 190), nm, f, INK, anchor="lm")
-    _t(d, (60, 236), m["symbol"] + ("  \u00b7  " + m["size"] if m.get("size") else ""), font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+    f = _fit(d, m["name"], "Geist-Bold.ttf", 54, 640, 44)
+    if d.textlength(m["name"], font=f) <= 640 * S:                                  # one line
+        _t(d, (60, 190), m["name"], f, INK, anchor="lm")
+        y_sub, y_price, y_day = 236, 316, 362
+    else:                                                                           # a long name: two calm lines, the rest moves down a little
+        f2, lines = _wrap(d, m["name"], "Geist-Bold.ttf", 44, 640)
+        for i, ln in enumerate(lines[:2]):
+            _t(d, (60, 168 + i * 46), ln, f2, INK, anchor="lm")
+        y_sub, y_price, y_day = 264, 328, 370
+    _t(d, (60, y_sub), m["symbol"] + ("  \u00b7  " + m["size"] if m.get("size") else ""), font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
     day = m.get("day")
     tone = UP if (day is None or day >= 0) else DOWN
-    _t(d, (60, 322), m["price"] or "", font("Geist-Bold.ttf", 80), INK, anchor="ls")
+    _t(d, (60, y_price), m["price"] or "", font("Geist-Bold.ttf", 56), INK, anchor="ls")
     if day is not None:
-        _t(d, (60, 370), f"{day:+.2f}% today" if m.get("live") else f"{day:+.2f}% on the day", font("Geist-Bold.ttf", 32), tone, anchor="ls")
+        _t(d, (60, y_day), f"{day:+.2f}% today" if m.get("live") else f"{day:+.2f}% on the day", font("Geist-Medium.ttf", 30), tone, anchor="ls")
     x = 60
     for label, pct in m["moves"][:4]:                                               # the 1W / 1M / 3M / 1Y chips
         _box(d, x, 398, x + 140, 466, 18, WHITE, LINE)
-        _t(d, (x + 70, 420), label, font("Geist-Bold.ttf", 20), MUTED, anchor="mm")
+        _t(d, (x + 70, 420), label, font("Geist-Medium.ttf", 22), MUTED, anchor="mm")
         _t(d, (x + 70, 448), f"{pct:+.1f}%", font("Geist-Bold.ttf", 28), UP if pct >= 0 else DOWN, anchor="mm")
         x += 154
     news = m.get("news") or []
     if news:
-        _t(d, (60, 504), (m.get("extra_label") or "LATEST NEWS").upper(), font("Geist-Bold.ttf", 18), MUTED, spacing=3)
+        _t(d, (60, 492), m.get("extra_label") or "Latest news", font("Geist-Bold.ttf", 22), MUTED)
         hf = font("Geist-Medium.ttf", 25)
         for i, h in enumerate(news[:2]):
             line = h if d.textlength(h, font=hf) <= 640 * S else _ellipsis(d, h, hf, 640)
-            _t(d, (60, 546 + i * 32), "\u2022  " + line, hf, INK, anchor="lm")
+            _t(d, (60, 540 + i * 32), "\u2022  " + line, hf, INK, anchor="lm")
     _box(d, 740, 120, W - 48, H - 120, 30, WHITE, LINE)
-    _t(d, (780, 168), "THE PAST YEAR" + ("  \u00b7  " + m["read"].upper() if m.get("read") else ""), font("Geist-Bold.ttf", 20), MUTED, spacing=3)
+    _t(d, (780, 168), "The past year" + ("  \u00b7  " + m["read"] if m.get("read") else ""), font("Geist-Bold.ttf", 22), MUTED)
     if len(m["series"]) >= 10:
         _series_chart(d, (780, 210, W - 90, H - 230), m["series"], "up" if m["series"][-1] >= m["series"][0] else "down", width=5)
     _t(d, (780, H - 172), ("Its NAV, day by day" if m.get("market") == "MF" else "Its chart in plain words"), font("Geist-Bold.ttf", 24), TEAL)
-    _t(d, (60, H - 16), "buydips.in  \u00b7  Information only, not advice", font("Geist-Medium.ttf", 20), MUTED, anchor="lm")
+    _t(d, (60, H - 14), "buydips.in  \u00b7  Information only, not advice", font("Geist-Medium.ttf", 20), MUTED, anchor="lm")
     return img.resize((W, H), Image.LANCZOS)
 
 

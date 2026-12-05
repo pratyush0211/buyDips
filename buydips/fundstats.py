@@ -134,3 +134,38 @@ def plan_gaps(rows: List[dict], n: int = 25) -> dict:
             out.append({"name": name, "amc": amc, "code": d["code"], "sub": d["sub"], "group": d["group"], "direct": d["r1y"], "regular": g["r1y"], "gap": d["r1y"] - g["r1y"]})
     out.sort(key=lambda r: r["gap"], reverse=True)
     return {"median": statistics.median(r["gap"] for r in out) if out else None, "rows": out[:n], "count": len(out)}
+
+
+def peek() -> List[dict]:
+    """The cached rankings if we have them, else nothing right now and a background build for the next visitor (a page that only adds context
+    should never wait for the whole fund list to be read)."""
+    if _cache["rows"]:
+        return load()
+    threading.Thread(target=_refresh, daemon=True).start()
+    return []
+
+
+CONTEXT_PERIODS = (("r1m", "1M"), ("r3m", "3M"), ("r6m", "6M"), ("r1y", "1Y"))
+
+
+def context(rows: List[dict], code: str) -> Optional[dict]:
+    """How one fund did against the middle fund of its own category (same plan, at least MIN_IN_CATEGORY funds with a figure): for each period the fund's
+    move, the category's median and the difference in points, plus where it ranks over a year. None if the fund or its category cannot be compared."""
+    me = next((r for r in rows if r["code"] == code), None)
+    if not me:
+        return None
+    peers = [r for r in rows if r["plan"] == me["plan"] and r["sub"] == me["sub"] and r["group"] == me["group"]]
+    if len(peers) < MIN_IN_CATEGORY:
+        return None
+    lines = []
+    for key, label in CONTEXT_PERIODS:
+        vals = [r[key] for r in peers if r[key] is not None]
+        if me[key] is None or len(vals) < MIN_IN_CATEGORY:
+            continue
+        med = statistics.median(vals)
+        lines.append({"label": label, "fund": me[key], "median": med, "edge": me[key] - med})
+    if not lines:
+        return None
+    ranked = sorted((r for r in peers if r["r1y"] is not None), key=lambda r: r["r1y"], reverse=True)
+    pos = next((i + 1 for i, r in enumerate(ranked) if r["code"] == code), None)
+    return {"sub": me["sub"], "peers": len(peers), "plan": me["plan"], "lines": lines, "rank": pos, "rank_of": len(ranked) if pos else None}

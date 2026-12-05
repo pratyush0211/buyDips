@@ -192,3 +192,55 @@ def modal_date(dates: Iterable[str]) -> Optional[str]:
     from collections import Counter
     c = Counter(d for d in dates if d)
     return c.most_common(1)[0][0] if c else None
+
+
+TER_BASE = "https://www.amfiindia.com/api"
+TER_NOTE = "Expense ratio: AMFI India. It is the yearly fee taken out of the fund, already reflected in its NAV."
+
+
+def norm_name(name: str) -> str:
+    """A scheme name boiled down for matching across AMFI's two files: lower case, letters and digits only."""
+    return re.sub(r"[^a-z0-9]", "", (name or "").lower())
+
+
+def _pct(v) -> Optional[float]:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    return x if 0 < x < 10 else None
+
+
+def parse_ter(rows: Iterable[dict]) -> Dict[str, dict]:
+    """{normalised scheme name: {"d": Direct TER %, "r": Regular TER %, "on": date}} from AMFI's daily TER rows, keeping each scheme's newest day.
+    A name that two different schemes share with different figures is dropped rather than guessed at."""
+    best: Dict[str, dict] = {}
+    clash = set()
+    for r in rows:
+        key = norm_name(r.get("Scheme_Name"))
+        d, g, on = _pct(r.get("D_TER")), _pct(r.get("R_TER")), (r.get("TER_Date") or "")[:10]
+        if not key or not on or (d is None and g is None):
+            continue
+        cur = best.get(key)
+        if cur is None or on > cur["on"]:
+            best[key] = {"d": d, "r": g, "on": on, "cat": r.get("SchemeCat_Desc")}
+        elif on == cur["on"] and (cur["d"], cur["r"]) != (d, g) and cur.get("cat") != r.get("SchemeCat_Desc"):
+            clash.add(key)
+    return {k: v for k, v in best.items() if k not in clash}
+
+
+def match_ter(fund_rows: Iterable[dict], ter: Dict[str, dict]) -> List[dict]:
+    """[{code, ter_direct, ter_regular, as_of}] for each stored fund whose name appears in `ter` (both plans of a scheme get the same pair)."""
+    out = []
+    for f in fund_rows:
+        t = ter.get(norm_name(f["name"]))
+        if t:
+            out.append({"code": f["code"], "ter_direct": t["d"], "ter_regular": t["r"], "as_of": t["on"]})
+    return out
+
+
+def fee_cost(direct: float, regular: float, amount: float = 10000.0, years: int = 10, growth: float = 10.0) -> dict:
+    """What the Regular plan's extra fee costs: `amount` growing at `growth`% a year before costs, for `years`, under each plan's fee."""
+    fv = lambda ter: amount * (1 + (growth - ter) / 100) ** years  # noqa: E731
+    d, r = fv(direct), fv(regular)
+    return {"amount": amount, "years": years, "growth": growth, "direct": d, "regular": r, "gap": d - r, "gap_pct": (d / r - 1) * 100 if r else 0.0}

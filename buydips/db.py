@@ -192,6 +192,13 @@ funds_t = Table(
     Column("series", Text), Column("updated_at", DateTime),
 )
 
+# Each fund's expense ratio (yearly fee, percent) for its scheme's Direct and Regular plans, from AMFI, kept apart from `funds` so the nightly NAV save never wipes it.
+fund_fees = Table(
+    "fund_fees", metadata,
+    Column("code", String(12), primary_key=True),
+    Column("ter_direct", Float), Column("ter_regular", Float), Column("as_of", String(10)),
+)
+
 # The mutual funds a person follows, kept apart from `subscriptions` (which holds stocks) so nothing that assumes a stock ticker ever meets a fund code.
 # threshold_pct is the alert level: the percent the NAV may fall from the previous NAV before an email; NULL means no alert.
 fund_subs = Table(
@@ -1152,6 +1159,29 @@ def funds_save(rows: List[dict]) -> int:
             conn.execute(delete(funds_t).where(funds_t.c.code.in_([r["code"] for r in chunk])))
             conn.execute(funds_t.insert(), [{**r, "updated_at": now} for r in chunk])
     return len(rows)
+
+
+def fund_fees_save(rows: List[dict]) -> int:
+    """Replace the stored expense ratios for the given funds. Rows: code, ter_direct, ter_regular, as_of."""
+    if not rows:
+        return 0
+    with engine().begin() as conn:
+        for i in range(0, len(rows), 400):
+            chunk = rows[i:i + 400]
+            conn.execute(delete(fund_fees).where(fund_fees.c.code.in_([r["code"] for r in chunk])))
+            conn.execute(fund_fees.insert(), chunk)
+    return len(rows)
+
+
+def fund_fees_count() -> int:
+    with _auto() as conn:
+        return conn.execute(select(func.count()).select_from(fund_fees)).scalar() or 0
+
+
+def fund_fee_get(code: str) -> Optional[dict]:
+    with _auto() as conn:
+        row = conn.execute(select(fund_fees).where(fund_fees.c.code == code)).mappings().first()
+    return dict(row) if row else None
 
 
 def fund_subs_get(user_id: int) -> Dict[str, Optional[float]]:

@@ -1239,6 +1239,9 @@ def create_app() -> Flask:
         if not v:
             abort(404)
         user = safe_user()
+        fee = db.fund_fee_get(code)
+        cost = funds_mod.fee_cost(fee["ter_direct"], fee["ter_regular"]) if fee and fee["ter_direct"] and fee["ter_regular"] and fee["ter_regular"] > fee["ter_direct"] else None
+        ctx = fundstats.context(fundstats.peek(), code)
         try:
             amount = min(max(float(request.args.get("x", "") or 10000), 100.0), 1e8)
         except ValueError:
@@ -1253,7 +1256,7 @@ def create_app() -> Flask:
         saved = request.args.get("saved") if request.args.get("saved") in ("watch", "unwatch", "bucket") else None
         resp = app.make_response(render_template("fund.html", user=user, tab=None, f=v, note=funds_mod.SOURCE_NOTE, watching=code in following, alert=following.get(code),
                                                  alert_default=funds_mod.default_alert(v["category"]), saved=saved,
-                                                 my_buckets=my_buckets, in_buckets=in_buckets,
+                                                 my_buckets=my_buckets, in_buckets=in_buckets, fee=fee, cost=cost, ctx=ctx,
                                                  whatif=chosen, whatif_periods=[(m, label) for m, label, _ in periods], whatif_amount=int(amount) if amount == int(amount) else amount))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp

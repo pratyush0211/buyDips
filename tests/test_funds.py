@@ -341,3 +341,41 @@ def test_the_weekly_email_has_a_funds_section_and_goes_to_people_who_follow_only
 
 def test_the_comparison_date_is_the_one_most_funds_share_not_the_newest():
     assert funds.modal_date(["2026-12-03"] * 5 + ["2026-12-04"] + ["2026-12-06"]) == "2026-12-03" and funds.modal_date([]) is None
+
+
+def _ter_row(name, d, r, on="2026-12-03", cat="Equity Schemes - Flexi Cap Fund"):
+    return {"Scheme_Name": name, "D_TER": d, "R_TER": r, "TER_Date": f"{on}T00:00:00.000Z", "SchemeCat_Desc": cat}
+
+
+def test_expense_ratios_are_matched_by_scheme_name_and_the_newest_day_wins():
+    rows = [_ter_row("Axis Bluechip Fund", "0.50", "1.60", "2026-12-01"), _ter_row("Axis Bluechip Fund", "0.55", "1.70", "2026-12-03"),
+            _ter_row("Junk Fund", "", ""), _ter_row("Clash Fund", "0.4", "1.0", cat="A"), _ter_row("Clash Fund", "0.9", "2.0", cat="B")]
+    ter = funds.parse_ter(rows)
+    assert ter[funds.norm_name("Axis Bluechip Fund")] == {"d": 0.55, "r": 1.7, "on": "2026-12-03", "cat": "Equity Schemes - Flexi Cap Fund"}
+    assert funds.norm_name("Junk Fund") not in ter and funds.norm_name("Clash Fund") not in ter          # no figure / two schemes disagree: left out, not guessed
+    got = funds.match_ter([{"code": "1", "name": "Axis  Bluechip Fund"}, {"code": "2", "name": "Unknown Fund"}], ter)
+    assert got == [{"code": "1", "ter_direct": 0.55, "ter_regular": 1.7, "as_of": "2026-12-03"}]
+    c = funds.fee_cost(0.55, 1.7)
+    assert c["direct"] > c["regular"] and round(c["gap"]) == round(c["direct"] - c["regular"]) and 8 < c["gap_pct"] < 12
+
+
+def test_the_fund_page_shows_the_fee_and_how_it_compares_with_its_category(client):
+    from buydips import fundstats
+    _market_of_funds()
+    db.fund_fees_save([{"code": "200001", "ter_direct": 0.6, "ter_regular": 2.1, "as_of": "2026-12-03"}, {"code": "200002", "ter_direct": 0.6, "ter_regular": 2.1, "as_of": "2026-12-03"}])
+    fundstats.load()                                                      # warm, as the first visitor would have done
+    html = client.get("/fund/200001").get_data(as_text=True)
+    assert "What it costs" in html and "0.60% a year" in html and "2.10% a year" in html and "illustration, not a forecast" in html and "Expense ratio: AMFI India" in html
+    assert "Against its category" in html and "Flexi Cap Fund" in html and "pts" in html and "ranks" in html
+    assert "What it costs" not in client.get("/fund/20000" + "3").get_data(as_text=True)                 # no stored fee for this one: no fee box, and the page still loads
+    fundstats.forget()
+    assert client.get("/fund/200001").status_code == 200                  # cold cache: the page does not wait, the context just is not there yet
+
+
+def test_category_context_needs_enough_peers_in_the_same_plan():
+    from buydips import fundstats
+    _market_of_funds()
+    rows = fundstats.load()
+    c = fundstats.context(rows, "200001")
+    assert c and c["peers"] == 8 and c["plan"] == "Direct" and c["rank"] and c["lines"][-1]["label"] == "1Y"
+    assert fundstats.context(rows, "30001") is None and fundstats.context(rows, "nope") is None          # the debt fund is alone in its category

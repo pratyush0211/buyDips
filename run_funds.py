@@ -36,6 +36,47 @@ def backfill(wanted: set, windows: int = 5) -> dict:
     return got
 
 
+def _get_json(url: str, params: dict, tries: int = 6):
+    """One AMFI API call, politely: on a 429 or a bad reply wait (longer each time) and try again."""
+    import time
+    for k in range(tries):
+        r = requests.get(url, params=params, headers=HEADERS, timeout=120)
+        if r.status_code == 200:
+            try:
+                return r.json()
+            except ValueError:
+                pass
+        time.sleep(5 * (k + 1))
+    raise RuntimeError(f"AMFI would not answer {params.get('page')}")
+
+
+def fetch_ter(budget_seconds: int = 1800) -> list:
+    """AMFI's expense-ratio rows for the newest month that has any. The server hands out 100 rows a page and rate-limits, so pages are fetched one at a time with a
+    short pause; a late-month run is a few hundred pages."""
+    import time
+    from datetime import date as _d
+    today = _d.today()
+    fy = f"{today.year}-{today.year + 1}" if today.month >= 4 else f"{today.year - 1}-{today.year}"
+    months = _get_json(f"{funds.TER_BASE}/populate-ter-month", {"year": fy})
+    url = f"{funds.TER_BASE}/populate-te-rdata-revised"
+    for m in months[:2]:
+        q = {"MF_ID": "All", "Month": m["MonthNumber"], "strCat": "-1", "strType": "-1", "pageSize": 100}
+        first = _get_json(url, {**q, "page": 1})
+        count = (first.get("meta") or {}).get("pageCount", 0)
+        if not count:
+            continue
+        rows, started = list(first.get("data", [])), time.monotonic()
+        for n in range(2, count + 1):
+            if time.monotonic() - started > budget_seconds:       # keep what we have: the stored fees of the schemes not reached stay as they were
+                logging.warning("expense ratios: out of time at page %d of %d, saving the part fetched", n, count)
+                break
+            rows += _get_json(url, {**q, "page": n}).get("data", [])
+            time.sleep(0.4)
+        logging.info("expense ratios: %d rows for %s", len(rows), m["MonthNumber"])
+        return rows
+    return []
+
+
 def main(do_backfill: bool) -> int:
     db.init_db()
     rows = funds.parse_navall(fetch_text(funds.NAV_ALL_URL))
@@ -54,6 +95,12 @@ def main(do_backfill: bool) -> int:
         print({"fund_alerts": fundalerts.run(send_email, newest=funds.modal_date(r["nav_date"] for r in rows))})
     except Exception as exc:  # noqa: BLE001
         logging.error("fund alerts failed: %s", exc)
+    try:                                    # expense ratios are an extra too, and change slowly: refreshed on Saturdays (or when none are stored yet)
+        if date.today().weekday() == 5 or "--fees" in sys.argv or not db.fund_fees_count():
+            matched = funds.match_ter(out, funds.parse_ter(fetch_ter()))
+            print({"fees_matched": db.fund_fees_save(matched), "of": len(out)})
+    except Exception as exc:  # noqa: BLE001
+        logging.error("expense ratios failed: %s", exc)
     return 0
 
 

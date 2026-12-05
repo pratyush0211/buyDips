@@ -84,6 +84,23 @@
   </section>
   {% else %}<p class="mv-calm">The NAV history for this fund is still being gathered.</p>{% endif %}
 
+  {% if ctx %}
+  <section class="st-sec" aria-labelledby="fc">
+    <h2 id="fc">Against its category</h2>
+    <p class="st-sub">The middle {{ ctx.sub }} fund ({{ ctx.plan }} plans, {{ ctx.peers }} funds){% if ctx.rank %}. Over a year this fund ranks {{ ctx.rank }} of {{ ctx.rank_of }}{% endif %}.</p>
+    <ul class="st-moves">{% for l in ctx.lines %}<li class="tone-{{ 'up' if l.edge >= 0 else 'down' }}"><span>{{ l.label }}</span><b>{{ "%+.1f"|format(l.edge) }} pts</b><small>{{ "%+.1f"|format(l.fund) }}% vs {{ "%+.1f"|format(l.median) }}%</small></li>{% endfor %}</ul>
+  </section>
+  {% endif %}
+
+  {% if fee and (fee.ter_direct or fee.ter_regular) %}
+  <section class="st-sec" aria-labelledby="ff">
+    <h2 id="ff">What it costs</h2>
+    <p class="binv-line">{% if fee.ter_direct %}<b>Direct plan:</b> {{ "%.2f"|format(fee.ter_direct) }}% a year{% endif %}{% if fee.ter_direct and fee.ter_regular %}. {% endif %}{% if fee.ter_regular %}<b>Regular plan:</b> {{ "%.2f"|format(fee.ter_regular) }}% a year{% endif %}.</p>
+    {% if cost %}<p class="binv-line">If the fund earned {{ "%g"|format(cost.growth) }}% a year before costs, &#8377;{{ "{:,.0f}".format(cost.amount) }} would grow to about <b>&#8377;{{ "{:,.0f}".format(cost.direct) }}</b> in {{ cost.years }} years in the Direct plan and <b>&#8377;{{ "{:,.0f}".format(cost.regular) }}</b> in the Regular plan, a difference of &#8377;{{ "{:,.0f}".format(cost.gap) }}.</p>{% endif %}
+    <p class="fine">The fee is already taken out of the NAV. The example is an illustration, not a forecast. Fees as of {{ fee.as_of }}. Expense ratio: AMFI India.</p>
+  </section>
+  {% endif %}
+
   {% if whatif %}
   <section class="st-sec binv" aria-labelledby="fw">
     <h2 id="fw">If you had invested</h2>
