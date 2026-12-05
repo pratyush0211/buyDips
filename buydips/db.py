@@ -199,6 +199,14 @@ fund_fees = Table(
     Column("ter_direct", Float), Column("ter_regular", Float), Column("as_of", String(10)),
 )
 
+# What a scheme holds, from the fund house's monthly portfolio file. Shared by all plans of a scheme (the key is holdings.scheme_key), the newest KEPT_MONTHS months
+# kept. `rows` is a JSON list of {isin, name, sector, pct, kind}; `source` is where the file was.
+fund_holdings = Table(
+    "fund_holdings", metadata,
+    Column("scheme", String(140), primary_key=True), Column("as_of", String(10), primary_key=True),
+    Column("rows", Text, nullable=False), Column("source", String(300)), Column("amc", String(60)),
+)
+
 # A signed-in person's recent SIP calculator plans (the last SIP_PLANS_KEPT, newest first), so they can come back to one or remove it. `qs` is the plan's address
 # (everything the calculator needs), `title` and `summary` are what the list shows.
 sip_plans = Table(
@@ -1203,6 +1211,28 @@ def sip_plans_for(user_id: int) -> List[dict]:
 def sip_plan_remove(user_id: int, plan_id: int) -> bool:
     with engine().begin() as conn:
         return bool(conn.execute(delete(sip_plans).where((sip_plans.c.id == plan_id) & (sip_plans.c.user_id == user_id))).rowcount)
+
+
+def holdings_save(scheme: str, as_of: str, rows: List[dict], source: str, amc: str, keep: int = 2) -> None:
+    """Store one scheme's holdings for a month (replacing that month's), and drop all but its newest `keep` months."""
+    with engine().begin() as conn:
+        conn.execute(delete(fund_holdings).where((fund_holdings.c.scheme == scheme) & (fund_holdings.c.as_of == as_of)))
+        conn.execute(insert(fund_holdings).values(scheme=scheme, as_of=as_of, rows=json.dumps(rows, separators=(",", ":")), source=source[:300], amc=amc[:60]))
+        old = [r[0] for r in conn.execute(select(fund_holdings.c.as_of).where(fund_holdings.c.scheme == scheme).order_by(fund_holdings.c.as_of.desc()).offset(keep))]
+        if old:
+            conn.execute(delete(fund_holdings).where((fund_holdings.c.scheme == scheme) & (fund_holdings.c.as_of.in_(old))))
+
+
+def holdings_get(scheme: str) -> List[dict]:
+    """[{as_of, rows, source, amc}] for a scheme, newest month first (at most two)."""
+    with _auto() as conn:
+        got = conn.execute(select(fund_holdings).where(fund_holdings.c.scheme == scheme).order_by(fund_holdings.c.as_of.desc()).limit(2)).mappings().all()
+    return [{**dict(r), "rows": json.loads(r["rows"])} for r in got]
+
+
+def holdings_count() -> int:
+    with _auto() as conn:
+        return conn.execute(select(func.count(func.distinct(fund_holdings.c.scheme)))).scalar() or 0
 
 
 def fund_fees_save(rows: List[dict]) -> int:

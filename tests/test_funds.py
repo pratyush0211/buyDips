@@ -491,3 +491,86 @@ def test_the_sip_result_can_be_shared_as_a_picture_and_the_link_previews_it(clie
     assert 'getAttribute("data-image")' in client.get("/static/site.js").get_data(as_text=True) and "sources" in client.get("/static/site.js").get_data(as_text=True)
     js = client.get("/static/sip.js").get_data(as_text=True)
     assert "liveCommas" in js and "savePlan" in js and "data-sip-share" in js
+
+
+# ---------------------------------------------------------------- what a fund holds
+
+def _portfolio_book(fractions=True, title="Acme Flexi Cap Fund (An open-ended equity scheme)", with_codes=True):
+    import openpyxl
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append([title])
+    ws.append([])
+    ws.append(["Monthly Portfolio Statement as on October 31, 2026"])
+    ws.append(["Name of the Instrument", "ISIN", "Industry / Rating", "Quantity", "Market/Fair Value (Rs. in Lakhs)", "% to Net Assets", "YTM"])
+    ws.append(["Equity & Equity related"])
+    ws.append(["(a) Listed / awaiting listing on Stock Exchanges"])
+    k = 1 if fractions else 100
+    for i, (code, name, isin, sec, pct) in enumerate([("HDFB03", "HDFC Bank Limited", "INE040A01034", "Banks", 0.0749), ("ITCL02", "ITC Limited", "INE154A01025", "Diversified FMCG", 0.0549),
+                                                      ("ICBK05", "ICICI Bank Limited", "INE090A01021", "Banks", 0.0300), ("TCSL01", "Tata Consultancy Services Limited", "INE467B01029", "IT - Software", 0.0200)]):
+        ws.append(([code] if with_codes else []) + [name, isin, sec, 1000 + i, 5000.5, pct * k])
+    ws.append(["Debt Instruments"])
+    ws.append(["GOI7629", "INF000000001", "Some Other Fund", "Units", 100, 50.0, 0.0100 * k])
+    ws.append(["Net Current Assets", None, None, None, None, 0.05 * k])
+    import io
+    buf = io.BytesIO()
+    wb.save(buf)
+    buf.seek(0)
+    return buf
+
+
+def test_a_portfolio_file_is_read_by_isin_whatever_the_layout():
+    from buydips import holdings
+    for kw in ({}, {"fractions": False}, {"with_codes": False}):
+        sheets = list(holdings.read_workbook(_portfolio_book(**kw)))
+        assert len(sheets) == 1, kw
+        s = sheets[0]
+        assert s["as_of"] == "2026-10-31" and s["title"].startswith("Acme Flexi Cap Fund"), kw
+        rows = {r["isin"]: r for r in s["rows"]}
+        assert abs(rows["INE040A01034"]["pct"] - 7.49) < 0.001 and rows["INE040A01034"]["sector"] == "Banks" and rows["INE040A01034"]["kind"] == "equity", kw
+        assert rows["INF000000001"]["kind"] == "units" and len(rows) == 5, kw                          # shares, plus a fund held by the fund; "Net Current Assets" has no ISIN so it is not a holding
+        assert "SIDB668" not in {r["name"] for r in s["rows"]} and not any(r["name"].startswith("HDFB") for r in s["rows"]), kw     # the fund house's own code is never taken for the name
+
+
+def test_scheme_keys_match_every_plan_and_the_sheet_title():
+    from buydips import holdings
+    k = holdings.scheme_key("Parag Parikh Flexi Cap Fund (An open-ended dynamic equity scheme investing across large cap)")
+    assert k == holdings.scheme_key("Parag Parikh Flexi Cap Fund - Direct Plan - Growth") == holdings.scheme_key("Parag Parikh Flexi Cap Fund - Regular Plan - Growth Option") == "paragparikhflexicapfund"
+    assert holdings.scheme_key("Nippon India Small Cap Fund - Direct Growth Plan") == holdings.scheme_key("Nippon India Small Cap Fund (An open ended equity scheme)")
+    assert holdings.parse_as_on("Portfolio Statement as on October 31,2026") == "2026-10-31" and holdings.parse_as_on("nothing") is None
+
+
+def test_the_newest_months_file_links_are_found_on_a_fund_houses_page():
+    from buydips import holdings
+    page = ('<a href="/downloads/portfolio-disclosure/2026/PPFCF_PPFAS_Monthly_Portfolio_Report_October_31_2026.xlsx?09112026">a</a>'
+            '<a href="/downloads/portfolio-disclosure/2026/PPLF_PPFAS_Monthly_Portfolio_Report_October_31_2026.xlsx?09112026">b</a>'
+            '<a href="/downloads/portfolio-disclosure/2026/PPFCF_PPFAS_Monthly_Portfolio_Report_September_30_2026.xlsx?07102026">old</a>')
+    got = holdings.newest_links(page, holdings.SOURCES[0])
+    assert len(got) == 2 and all(w == "2026-10-31" and u.startswith("https://amc.ppfas.com/downloads/") for u, w in got)
+    nip = holdings.newest_links('<a href="/InvestorServices/FactsheetsDocuments/NIMF-MONTHLY-PORTFOLIO-31-Oct-26.xls">x</a><a href="/InvestorServices/FactsheetsDocuments/NIMF-MONTHLY-PORTFOLIO-30-Sep-26.xls">y</a>', holdings.SOURCES[1])
+    assert nip == [("https://mf.nipponindiaim.com/InvestorServices/FactsheetsDocuments/NIMF-MONTHLY-PORTFOLIO-31-Oct-26.xls", "2026-10-31")]
+    assert holdings.newest_links("<p>nothing here</p>", holdings.SOURCES[0]) == []
+
+
+def test_the_summary_has_concentration_sectors_and_what_changed():
+    from buydips import holdings
+    now = holdings.merge([{"isin": f"INE00000000{i}", "name": f"Co {i}", "sector": "Banks" if i < 6 else "IT", "pct": 10.0 - i * 0.5, "kind": "equity"} for i in range(12)])
+    before = [{"isin": "INE000000001", "name": "Co 1", "sector": "Banks", "pct": 9.0, "kind": "equity"}, {"isin": "INEOLD000001", "name": "Old Co", "sector": "Metals", "pct": 3.0, "kind": "equity"}]
+    s = holdings.summarise(now, before)
+    assert s["count"] == 12 and len(s["top"]) == 10 and s["top"][0]["name"] == "Co 0" and s["split_is"] == "sector" and s["split"][0][0] == "Banks"
+    assert [r["name"] for r in s["removed"]] == ["Old Co"] and "Co 0" in [r["name"] for r in s["added"]] and 0 <= s["other"] < 100
+
+
+def test_a_fund_page_shows_what_it_holds_with_its_date_and_says_nothing_when_unknown(client):
+    from buydips import holdings
+    db.funds_save([{"code": "122639", "name": "Parag Parikh Flexi Cap Fund - Direct Plan - Growth", "amc": "PPFAS Mutual Fund", "category": "Equity Scheme - Flexi Cap Fund", "plan": "Direct",
+                    "isin": None, "nav": 80.0, "nav_date": "2026-12-03", "series": funds.pack({"2026-12-03": 80.0})}])
+    assert "What it holds" not in client.get("/fund/122639").get_data(as_text=True)
+    rows = holdings.merge([{"isin": f"INE00000000{i}", "name": f"Company {i}", "sector": "Banks", "pct": 7.0 - i * 0.4, "kind": "equity"} for i in range(12)])
+    db.holdings_save(holdings.scheme_key("Parag Parikh Flexi Cap Fund"), "2026-10-31", rows, "https://amc.ppfas.com/x.xlsx", "PPFAS")
+    html = client.get("/fund/122639").get_data(as_text=True)
+    assert "What it holds" in html and "as of 31 October 2026" in html and "Company 0" in html and "See all 12 holdings" in html and "Company 11" in html and "By sector" in html
+    assert "style=" not in html.split('id="fh"')[1].split("</section>")[0] and "published by PPFAS once a month" in html
+    for old in ("2026-08-31", "2026-09-30", "2026-11-30"):                      # only the newest two months stay stored
+        db.holdings_save(holdings.scheme_key("Parag Parikh Flexi Cap Fund"), old, rows, "x", "PPFAS")
+    assert [h["as_of"] for h in db.holdings_get(holdings.scheme_key("Parag Parikh Flexi Cap Fund"))] == ["2026-11-30", "2026-10-31"]

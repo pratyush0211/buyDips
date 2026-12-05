@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import fundstats, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import fundstats, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1367,6 +1367,11 @@ def create_app() -> Flask:
         fee = db.fund_fee_get(code)
         cost = funds_mod.fee_cost(fee["ter_direct"], fee["ter_regular"]) if fee and fee["ter_direct"] and fee["ter_regular"] and fee["ter_regular"] > fee["ter_direct"] else None
         ctx = fundstats.context(fundstats.peek(), code)
+        held = db.holdings_get(holdings_mod.scheme_key(v["name"]))
+        hold = holdings_mod.summarise(held[0]["rows"], held[1]["rows"] if len(held) > 1 else None) if held else None
+        if hold:
+            hold.update(as_of=held[0]["as_of"], amc=held[0]["amc"], prev=held[1]["as_of"] if len(held) > 1 else None, everything=sorted(held[0]["rows"], key=lambda r: -r["pct"]),
+                        as_of_text=holdings_mod.nice_date(held[0]["as_of"]), prev_text=holdings_mod.nice_date(held[1]["as_of"]) if len(held) > 1 else "")
         try:
             amount = min(max(float(request.args.get("x", "") or 10000), 100.0), 1e8)
         except ValueError:
@@ -1381,7 +1386,7 @@ def create_app() -> Flask:
         saved = request.args.get("saved") if request.args.get("saved") in ("watch", "unwatch", "bucket") else None
         resp = app.make_response(render_template("fund.html", user=user, tab=None, f=v, note=funds_mod.SOURCE_NOTE, watching=code in following, alert=following.get(code),
                                                  alert_default=funds_mod.default_alert(v["category"]), saved=saved,
-                                                 my_buckets=my_buckets, in_buckets=in_buckets, fee=fee, cost=cost, ctx=ctx,
+                                                 my_buckets=my_buckets, in_buckets=in_buckets, fee=fee, cost=cost, ctx=ctx, hold=hold,
                                                  whatif=chosen, whatif_periods=[(m, label) for m, label, _ in periods], whatif_amount=int(amount) if amount == int(amount) else amount))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp

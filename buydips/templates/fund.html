@@ -92,6 +92,24 @@
   </section>
   {% endif %}
 
+  {% if hold %}
+  <section class="st-sec hold" aria-labelledby="fh">
+    <h2 id="fh">What it holds</h2>
+    <p class="hold-sum">Its {{ hold.count }} holdings, as of {{ hold.as_of_text }}. The 10 biggest make up <b>{{ hold.top10 }}%</b> of the fund.</p>
+    <ol class="hold-list">
+      {% for r in hold.top %}<li><span class="hold-n"><b>{{ r.name }}</b>{% if r.sector %}<small>{{ r.sector }}</small>{% endif %}</span><span class="hold-p">{{ "%.2f"|format(r.pct) }}%<svg class="hold-bar" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true"><rect width="{{ [r.pct * 100 / (hold.top[0].pct or 1), 100]|min|round(1) }}" height="6" rx="3"/></svg></span></li>{% endfor %}
+    </ol>
+    {% if hold.count > 10 %}<details class="hold-more"><summary>See all {{ hold.count }} holdings</summary>
+      <ol class="hold-list" start="11">{% for r in hold.everything[10:] %}<li><span class="hold-n"><b>{{ r.name }}</b>{% if r.sector %}<small>{{ r.sector }}</small>{% endif %}</span><span class="hold-p">{{ "%.2f"|format(r.pct) }}%</span></li>{% endfor %}</ol>
+    </details>{% endif %}
+    {% if hold.split %}<h3 class="hold-h">By {{ hold.split_is }}</h3>
+    <ul class="hold-split">{% for k, v in hold.split %}<li><span>{{ k }}</span><b>{{ v }}%</b></li>{% endfor %}</ul>{% endif %}
+    {% if hold.added or hold.removed %}<h3 class="hold-h">Changed since {{ hold.prev_text }}</h3>
+    <p class="binv-line">{% if hold.added %}<b>New:</b> {% for r in hold.added %}{{ r.name }} ({{ "%.1f"|format(r.pct) }}%){{ ", " if not loop.last }}{% endfor %}.{% endif %}{% if hold.removed %} <b>Gone:</b> {% for r in hold.removed %}{{ r.name }}{{ ", " if not loop.last }}{% endfor %}.{% endif %}</p>{% endif %}
+    <p class="fine">Cash, other assets and anything not listed above make up about {{ hold.other }}%. Holdings are published by {{ hold.amc }} once a month, so they can be up to six weeks old and may have changed since. Source: the fund house's monthly portfolio disclosure.</p>
+  </section>
+  {% endif %}
+
   {% if fee and (fee.ter_direct or fee.ter_regular) %}
   <section class="st-sec" aria-labelledby="ff">
     <h2 id="ff">What it costs</h2>
