@@ -5,9 +5,42 @@ A sector's figure is the MIDDLE (median) move of its stocks, not the average, so
 Alongside it: how many of its stocks are up, and the best and worst stocks. Stocks come from the nightly market list (thinly traded and penny stocks are left
 out, and so is any stock with a one-day jump big enough to be a split or demerger); each stock's sector is Yahoo's, stored with its other details."""
 import statistics
+import csv
+import json
+import pathlib
 from typing import Dict, List, Optional
 
 from . import catalog, movers, tracker
+
+DATA = pathlib.Path(__file__).parent / "sectordata"
+
+
+def _load_india() -> Dict[str, str]:
+    """{symbol: NSE industry} from NSE's Nifty 500 list (committed in sectordata/, refreshed by tools/refresh_sectors.py)."""
+    try:
+        with open(DATA / "nifty500.csv", newline="") as f:
+            return {r["symbol"]: r["industry"] for r in csv.DictReader(f) if r.get("symbol") and r.get("industry")}
+    except OSError:
+        return {}
+
+
+def _load_us() -> Dict[str, str]:
+    try:
+        return json.loads((DATA / "us_sectors.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+INDIA_MAP = _load_india()
+US_MAP = _load_us()
+
+
+def sector_map(market: str, from_details: Dict[str, str]) -> Dict[str, str]:
+    """{symbol: sector} for a market. India uses NSE's own industry list for the 500 biggest companies and nothing else (mixing in Yahoo's differently named sectors
+    would split one sector in two). The US list is Yahoo's sector for each Nasdaq-100 stock, topped up from the stored details."""
+    if market == "India" and INDIA_MAP:
+        return dict(INDIA_MAP)
+    return {**from_details, **US_MAP} if market == "US" else dict(from_details)
 
 PERIODS = (("1w", 5, "1W", "1 week"), ("1m", 21, "1M", "1 month"), ("3m", 63, "3M", "3 months"), ("6m", 126, "6M", "6 months"), ("1y", 250, "1Y", "1 year"))
 BY_KEY = {k: (n, short, label) for k, n, short, label in PERIODS}
@@ -25,6 +58,25 @@ NAMES = {                          # Yahoo's sector -> (what we call it, what is
     "Utilities": ("Power and utilities", "Electricity, gas and water"),
     "Real Estate": ("Real estate", "Property developers and landlords"),
     "Communication Services": ("Communication and media", "Telecom, media and internet platforms"),
+    # NSE's industry names (India)
+    "Capital Goods": ("Capital goods", "Machinery, electricals, defence and engineering"),
+    "Automobile and Auto Components": ("Autos", "Vehicle makers and their parts suppliers"),
+    "Fast Moving Consumer Goods": ("Consumer: everyday goods", "Food, drink, soap and personal care"),
+    "Chemicals": ("Chemicals", "Specialty and commodity chemicals and fertilisers"),
+    "Information Technology": ("Technology", "Software and IT services"),
+    "Consumer Services": ("Consumer services", "Retail, food delivery, hotels and travel"),
+    "Metals & Mining": ("Metals and mining", "Steel, aluminium, copper and coal"),
+    "Power": ("Power and utilities", "Electricity producers and distributors"),
+    "Oil Gas & Consumable Fuels": ("Oil and gas", "Refiners, explorers and gas utilities"),
+    "Consumer Durables": ("Consumer durables", "Appliances, jewellery, paints and furniture"),
+    "Services": ("Logistics and services", "Ports, airlines, logistics and other services"),
+    "Realty": ("Real estate", "Property developers and landlords"),
+    "Construction": ("Construction", "Roads, buildings and infrastructure"),
+    "Construction Materials": ("Cement and materials", "Cement and building materials"),
+    "Telecommunication": ("Telecom", "Mobile, broadband and towers"),
+    "Textiles": ("Textiles", "Yarn, fabric and clothing makers"),
+    "Media Entertainment & Publication": ("Media and entertainment", "Broadcasters, films and publishing"),
+    "Diversified": ("Diversified", "Companies spread across several businesses"),
 }
 
 
@@ -217,19 +269,17 @@ def weekly_notes(today=None, fetch=fetch_headlines, write=write_note, client=Non
     if client is None:
         import anthropic
         client = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY, timeout=60.0, max_retries=1)
-    sector_of = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
+    details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
     cache = tracker.load()
     done = {}
     for market in ("India", "US"):
         if not force and db.sector_notes_have(market, week):
             continue
-        rows = build(cache, sector_of, market, "1m")["rows"]
+        rows = build(cache, sector_map(market, details), market, "1m")["rows"]
         picks = list({r["key"]: r for r in rows[:NOTE_TOP] + rows[-NOTE_TOP:]}.values())
         notes = {}
         for r in picks:
-            query = QUERIES[market].get(r["sector"])
-            if not query:
-                continue
+            query = QUERIES[market].get(r["sector"]) or f"{'Indian' if market == 'India' else 'US'} {r['name']} stocks"
             heads = fetch(query, market)
             try:
                 notes[r["key"]] = write(client, config.BRIEF_MODEL, r["name"], market, heads)

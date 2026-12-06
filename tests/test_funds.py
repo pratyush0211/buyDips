@@ -628,6 +628,14 @@ def test_a_fund_added_to_a_full_bucket_can_go_to_the_next_one(client):
 
 # ---------------------------------------------------------------- sector performance
 
+@pytest.fixture(autouse=True)
+def _no_nse_list(monkeypatch):
+    """The India sector list is NSE's; these tests give sectors through stored details, so they switch it off (test_the_india_list_... turns it on)."""
+    from buydips import sectors
+    monkeypatch.setattr(sectors, "INDIA_MAP", {})
+    monkeypatch.setattr(sectors, "US_MAP", {})
+
+
 def _sector_market():
     from array import array
     from buydips import catalog, screener, sectors, tracker
@@ -747,3 +755,31 @@ def test_the_sectors_page_has_a_bar_chart_a_pulse_of_blocks_and_a_trend_line_per
     assert sectors.trend(rising[:3], "1m") is None and sectors.trend([array("f", [1.0, 2.0])] * 6, "1m") is None                      # too few stocks or too little history: no line
     falling = sectors.trend([array("f", [200.0 - i for i in range(30)]) for _ in range(6)], "1m")
     assert falling["up"] is False and falling["zero"] is not None
+
+
+def test_the_india_list_is_nses_industry_list_and_us_is_topped_up_from_stored_details(monkeypatch):
+    from buydips import sectors
+    real_india, real_us = sectors._load_india(), sectors._load_us()
+    assert len(real_india) >= 400 and real_india["TCS.NS"] == "Information Technology" and len(real_us) >= 90 and real_us["AAPL"] == "Technology"      # the committed lists are real and big enough
+    assert {sectors.NAMES[v][0] for v in set(real_india.values()) if v in sectors.NAMES} and all(v in sectors.NAMES for v in set(real_india.values()))      # every NSE industry has a plain-English name
+    monkeypatch.setattr(sectors, "INDIA_MAP", {"TCS.NS": "Information Technology"})
+    assert sectors.sector_map("India", {"INFY.NS": "Technology"}) == {"TCS.NS": "Information Technology"}                    # one list for India, never two naming schemes
+    monkeypatch.setattr(sectors, "US_MAP", {"AAPL": "Technology"})
+    assert sectors.sector_map("US", {"AAPL": "Wrong", "XYZ": "Energy"}) == {"AAPL": "Technology", "XYZ": "Energy"}
+    monkeypatch.setattr(sectors, "INDIA_MAP", {})
+    assert sectors.sector_map("India", {"INFY.NS": "Technology"}) == {"INFY.NS": "Technology"}                                 # no list: fall back to stored details
+
+
+def test_the_sectors_page_fills_without_any_background_job_from_the_committed_lists(client, monkeypatch):
+    from array import array
+    from buydips import screener, sectors, tracker
+    monkeypatch.setattr(sectors, "INDIA_MAP", sectors._load_india())
+    db.init_db()
+    rows = []
+    for sym in list(sectors.INDIA_MAP)[:200]:
+        closes = [100.0 + i * 0.1 for i in range(260)]
+        rows.append({"symbol": sym, "market": "India", "as_of": "2026-12-04", "close": closes[-1], "liq": 1e9, "closes": screener.pack_closes(closes)})
+    db.save_screen(rows)
+    tracker.forget()
+    html = client.get("/movers/sectors").get_data(as_text=True)
+    assert "still being gathered" not in html and 'class="sec-row"' in html and "NSE's industry list" in html

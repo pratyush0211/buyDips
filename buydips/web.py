@@ -1711,8 +1711,8 @@ def create_app() -> Flask:
     def _sectors_data(args):
         market = args.get("m") if args.get("m") in ("India", "US") else "India"
         period = args.get("p") if args.get("p") in sectormod.BY_KEY else "1m"
-        sector_of = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
-        return market, period, sectormod.build(tracker.load(), sector_of, market, period)
+        details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
+        return market, period, sectormod.build(tracker.load(), sectormod.sector_map(market, details), market, period)
 
     @app.route("/movers/sectors")
     def movers_sectors():

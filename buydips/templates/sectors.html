@@ -59,6 +59,6 @@
     {% endfor %}
   </ul>
   {% endif %}
-  <p class="fine tight">Each figure is the middle (median) move of the sector's stocks, so one big winner or loser cannot swing it. Based on {{ data.covered }} of the {{ data.total }} actively traded {{ "Indian" if m == "India" else "US" }} stocks we follow whose sector we know; thinly traded and penny stocks, and stocks with a split-like jump, are left out. Sectors are Yahoo Finance's. Past moves, not a forecast. Information only, not advice.</p>
+  <p class="fine tight">Each figure is the middle (median) move of the sector's stocks, so one big winner or loser cannot swing it. Based on {{ data.covered }} of the {{ data.total }} actively traded {{ "Indian" if m == "India" else "US" }} stocks we follow whose sector we know; thinly traded and penny stocks, and stocks with a split-like jump, are left out. {% if m == 'India' %}Sectors follow NSE's industry list for the 500 biggest companies.{% else %}Sectors are Yahoo Finance's.{% endif %} Past moves, not a forecast. Information only, not advice.</p>
 </div>
 {% endblock %}
