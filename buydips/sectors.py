@@ -328,7 +328,19 @@ NOTE_SYSTEM = ("You summarise news headlines about one sector of the stock marke
                "Reply with JSON only: {\"points\": [{\"t\": \"...\", \"i\": 3}]}")
 
 
-_JUNK = re.compile(r"stocks? to (buy|watch)|\bbuy now\b|\btop \d+|^list of|\bbest .{0,25} stocks|\bshare price\b|\bhoroscope\b", re.I)      # listicles and tips, not news
+_JUNK = re.compile(r"stocks? to (buy|watch)|\bbuy now\b|\btop \d+|^list of|\bbest .{0,25} stocks|\bshare price\b|\bhoroscope\b|\((?:ASX|NASDAQ|NYSE|NSEI|BSE|LSE|TSX):|^stock price|official exchange rates|stock analysis|market indices", re.I)      # listicles, tips and auto-made pages, not news
+_JUNK_SOURCES = ("simply wall st", "scanx.trade", "stockinvest", "marketbeat", "tradingview", "bank of russia", "zacks")      # sites whose pages are generated for every stock, not reported
+
+
+def _rss_time(text) -> str:
+    """An RSS pubDate as UTC to the minute, "2026-12-07T09:30", or "" when it has no time we can read."""
+    from datetime import timezone
+    from email.utils import parsedate_to_datetime
+    try:
+        d = parsedate_to_datetime((text or "").strip())
+        return (d.astimezone(timezone.utc) if d.tzinfo else d).strftime("%Y-%m-%dT%H:%M")
+    except (TypeError, ValueError, IndexError):
+        return ""
 
 
 def _rss_date(text) -> str:
@@ -367,13 +379,13 @@ def fetch_headlines(query: str, market: str, days: int = 7, limit: int = HEADLIN
         for it in ET.fromstring(r.content).iter("item"):
             title = " ".join((it.findtext("title") or "").split())
             link = (it.findtext("link") or "").strip()
-            if not title or not link.startswith("https://") or title.lower() in seen or (cap == 160 and _JUNK.search(title)):
+            src = " ".join((it.findtext("source") or "").split())[:40]
+            if not title or not link.startswith("https://") or title.lower() in seen or (cap == 160 and (_JUNK.search(title) or src.lower().startswith(_JUNK_SOURCES))):
                 continue
             seen.add(title.lower())
-            src = " ".join((it.findtext("source") or "").split())[:40]
             if src and title.endswith(f" - {src}"):                                  # Google News adds the outlet to the title; we show it separately
                 title = title[:-len(src) - 3]
-            out.append({"title": title[:cap], "url": link, "source": src, "when": _rss_date(it.findtext("pubDate"))})
+            out.append({"title": title[:cap], "url": link, "source": src, "when": _rss_date(it.findtext("pubDate")), "at": _rss_time(it.findtext("pubDate"))})
             if len(out) >= limit:
                 break
         return out
@@ -506,7 +518,7 @@ def fetch_official(market: str, per_feed: int = 2) -> List[dict]:
                 link = (it.findtext("link") or "").strip().replace("http://", "https://")
                 if not title or not link.startswith("https://") or _ROUTINE.search(title):
                     continue
-                out.append({"title": title[:160], "url": link, "source": name, "when": _rss_date(it.findtext("pubDate"))})
+                out.append({"title": title[:160], "url": link, "source": name, "when": _rss_date(it.findtext("pubDate")), "at": _rss_time(it.findtext("pubDate"))})
                 taken += 1
                 if taken >= per_feed:
                     break
@@ -527,57 +539,122 @@ def fetch_gov(market: str, sector: str, fetch=fetch_headlines, official=fetch_of
     for h in fetch(f"site:pib.gov.in ({terms})", "India", days=GOV_DAYS, limit=20, cap=300):
         title = _SITE_TAIL.sub("", h["title"])[:160]
         if rx.search(title):
-            got.append({"title": title, "url": h["url"], "source": "Press Information Bureau", "when": h.get("when", "")})
+            got.append({"title": title, "url": h["url"], "source": "Press Information Bureau", "when": h.get("when", ""), "at": h.get("at", "")})
     return sorted(got, key=lambda x: x["when"], reverse=True)[:GOV_PER_SECTOR]
 
 
-def daily_feeds(today=None, fetch=fetch_headlines, official=fetch_official, force: bool = False, pause: float = 0.7) -> dict:
-    """Every day, for every sector shown: the newest headlines from Google News (the last two days, widened to a week when a sector is quiet) and, for India and
-    Financial Services, the government's and regulators' announcements. About 60 small requests, no AI. Does nothing twice on the same day unless forced."""
+# Wider than any one sector: what is happening in India and around the world that can move markets. Each topic is one Google News search for the last day, shown with
+# the sectors it often matters to. (Listed as published; we do not say what it will do to prices.)
+WORLD = {
+    "India": [
+        ("markets", "Sensex Nifty market today", "Indian markets", ["All sectors"]),
+        ("flows", "FII DII flows India stocks", "Foreign and domestic investors", ["Financials", "Technology"]),
+        ("policy", "RBI SEBI government policy announcement India economy", "Policy and the economy", ["Financials", "Real estate", "Autos"]),
+        ("budget", "India budget GST tax reform infrastructure spending", "Budget, tax and spending", ["Capital goods", "Construction", "Consumer: everyday goods"]),
+        ("crude", "crude oil price OPEC Brent", "Oil and energy", ["Oil and gas", "Autos", "Chemicals"]),
+        ("rupee", "rupee dollar forex India", "The rupee", ["Technology", "Healthcare", "Textiles"]),
+        ("fed", "US Federal Reserve interest rates inflation", "US interest rates", ["Technology", "Financials"]),
+        ("trade", "tariffs trade deal exports India US China", "Trade and tariffs", ["Technology", "Textiles", "Autos", "Chemicals"]),
+        ("world", "geopolitical conflict war sanctions global markets", "Conflict and global markets", ["Oil and gas", "Capital goods"]),
+    ],
+    "US": [
+        ("markets", "Wall Street stocks Nasdaq S&P 500 today", "US markets", ["All sectors"]),
+        ("fed", "Federal Reserve interest rates inflation jobs report", "Interest rates and the economy", ["Financial Services", "Real Estate", "Technology"]),
+        ("trade", "tariffs trade war China chips export controls", "Trade and tariffs", ["Technology", "Industrials"]),
+        ("crude", "oil price OPEC natural gas", "Oil and energy", ["Energy", "Industrials"]),
+        ("policy", "Congress White House regulation antitrust policy stocks", "Policy and regulation", ["Technology", "Healthcare", "Financial Services"]),
+        ("world", "geopolitical conflict war sanctions global markets", "Conflict and global markets", ["Energy", "Industrials"]),
+    ],
+}
+FRESH_HOURS = 24
+
+
+def refresh_feeds(now=None, fetch=fetch_headlines, official=fetch_official, with_gov: bool = True, pause: float = 0.7) -> dict:
+    """The Sectors page's news, meant to run every two hours: for every sector shown, the newest Google News headlines (the last day, widened to a week only when a
+    sector is quiet, each marked with its time); for the wider picture, what is happening in India and the world; and, once a day (`with_gov`), the government's and
+    regulators' announcements. Each run replaces the day's rows. About 80 small requests, no AI."""
     import time
-    from datetime import date as _date
+    from datetime import datetime as _dt, timezone
 
     from . import db
-    today = today or _date.today()
-    day = today.isoformat()
+    now = now or _dt.now(timezone.utc)
+    day = now.strftime("%Y-%m-%d")
     details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
     cache = tracker.load()
     done = {}
     for market in ("India", "US"):
-        if not force and db.sector_notes_have(tag(market, "n"), day):
-            continue
-        news, gov = {}, {}
+        news, gov, world = {}, {}, {}
+        for key, query, label, matters in WORLD[market]:
+            heads = fetch(query, market, days=1)
+            heads = sorted(heads, key=lambda h: h.get("at", ""), reverse=True)
+            world[key] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", ""), "at": h.get("at", ""), "k": label, "s": matters} for h in heads[:4]]
+            time.sleep(pause)
         for r in build(cache, sector_map(market, details), market, "1m")["rows"]:
             query = QUERIES[market].get(r["sector"]) or f"{'Indian' if market == 'India' else 'US'} {r['name']} sector stocks"
-            got = fetch(query, market, days=2)
-            if len(got) < 3:                                                         # a quiet sector: look back a week rather than show nothing
+            got = fetch(query, market, days=1)
+            if len(got) < 3:                                                         # a quiet sector: look back a week rather than show nothing (each item shows its time)
                 got = fetch(query, market, days=7)
                 time.sleep(pause)
-            news[r["key"]] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", "")} for h in got[:NEWS_PER_SECTOR]]
+            got = sorted(got, key=lambda h: h.get("at", ""), reverse=True)
+            news[r["key"]] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", ""), "at": h.get("at", "")} for h in got[:NEWS_PER_SECTOR]]
             time.sleep(pause)
-            try:
-                gov[r["key"]] = [{"t": g["title"], "u": g["url"], "d": g["source"], "w": g.get("when", "")} for g in fetch_gov(market, r["sector"], fetch, official)]
-            except Exception:  # noqa: BLE001  (one sector failing must not lose the rest)
-                gov[r["key"]] = []
-            time.sleep(pause)
+            if with_gov:
+                try:
+                    gov[r["key"]] = [{"t": g["title"], "u": g["url"], "d": g["source"], "w": g.get("when", ""), "at": g.get("at", "")} for g in fetch_gov(market, r["sector"], fetch, official)]
+                except Exception:  # noqa: BLE001  (one sector failing must not lose the rest)
+                    gov[r["key"]] = []
+                time.sleep(pause)
         if news:
             db.sector_notes_save(tag(market, "n"), day, news)
-            db.sector_notes_save(tag(market, "g"), day, gov)
-        done[market] = {"news": sum(1 for v in news.values() if v), "gov": sum(1 for v in gov.values() if v)}
+            db.sector_notes_save(tag(market, "w"), day, world)
+            if with_gov:
+                db.sector_notes_save(tag(market, "g"), day, gov)
+        done[market] = {"news": sum(1 for v in news.values() if v), "world": sum(1 for v in world.values() if v), "gov": sum(1 for v in gov.values() if v)}
     return {"day": day, "feeds": done}
 
 
-def top_news(rows: List[dict], limit: int = 8) -> List[dict]:
-    """The newest headlines across all sectors for the "latest" strip: [{t, u, d, w, sector, key}], newest first, one per title, at most 2 per sector."""
+def hours_ago(at: str, now=None) -> Optional[float]:
+    """Hours since a stored UTC time ("2026-12-07T09:30"), or None when it is missing."""
+    from datetime import datetime as _dt, timezone
+    try:
+        then = _dt.strptime(at, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+    return ((now or _dt.now(timezone.utc)) - then).total_seconds() / 3600
+
+
+def ago_text(at: str, when: str = "", now=None) -> str:
+    """"just now", "3 hours ago", "yesterday", or a date: how long ago a headline was published, so no headline passes as today's when it is not."""
+    h = hours_ago(at, now)
+    if h is None:
+        return ""
+    if h < 0.75:
+        return "just now"
+    if h < 24:
+        return f"{round(h)} hour{'s' if round(h) != 1 else ''} ago"
+    if h < 48:
+        return "yesterday"
+    return f"{int(h // 24)} days ago"
+
+
+def top_news(rows: List[dict], limit: int = 10, now=None) -> List[dict]:
+    """Today's headlines only: those published in the last FRESH_HOURS hours, across all sectors, newest first, one per title, at most 2 per sector:
+    [{t, u, d, at, sector, key}]. A headline with no readable time is left out of "today"."""
     seen, per, out = set(), {}, []
     for r in rows:
         for h in r.get("news", []):
-            if h["t"].lower() in seen or per.get(r["key"], 0) >= 2:
+            hrs = hours_ago(h.get("at", ""), now)
+            if hrs is None or hrs > FRESH_HOURS or hrs < -1 or h["t"].lower() in seen or per.get(r["key"], 0) >= 2:
                 continue
             seen.add(h["t"].lower())
             per[r["key"]] = per.get(r["key"], 0) + 1
             out.append({**h, "sector": r["name"], "key": r["key"]})
-    return sorted(out, key=lambda h: h.get("w", ""), reverse=True)[:limit]
+    return sorted(out, key=lambda h: h["at"], reverse=True)[:limit]
+
+
+def fresh_count(points: List[dict], now=None) -> int:
+    """How many of a sector's headlines are from the last FRESH_HOURS hours."""
+    return sum(1 for h in points if (hrs := hours_ago(h.get("at", ""), now)) is not None and -1 <= hrs <= FRESH_HOURS)
 
 
 # What sectors are often watched alongside: the move in each over the same periods as the sectors. Not a cause, only what moved at the same time.

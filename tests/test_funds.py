@@ -805,29 +805,37 @@ def test_whats_coming_lists_dated_events_and_who_reports_results_without_predict
     assert "will rise" not in html.lower() and "will fall" not in html.lower()
 
 
+def _stamp(hours_old):
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=hours_old)).strftime("%Y-%m-%dT%H:%M")
+
+
 def test_government_announcements_headlines_and_drivers_are_stored_shown_and_never_ranked(client, monkeypatch):
-    from array import array
-    from datetime import date
+    from datetime import date, datetime, timezone
     from buydips import db, sectors
     _sector_market()
-    heads = [{"title": f"Story {i} about Technology firms", "url": f"https://news.example.com/{i}", "source": "Example", "when": "2026-12-03"} for i in range(1, 7)]
+    heads = [{"title": f"Story {i} about Technology firms", "url": f"https://news.example.com/{i}", "source": "Example", "when": "2026-12-03", "at": _stamp(2 + i)} for i in range(1, 7)]
     seen = []
     def fake_fetch(q, m, **kw):
-        seen.append(q)
+        seen.append((q, kw.get("days")))
         if q.startswith("site:pib.gov.in"):
-            return [{"title": "Digital India push - pib.gov.in", "url": "https://pib.gov.in/1", "source": "pib.gov.in", "when": "2026-12-04"},
-                    {"title": "Prime Minister greets the nation", "url": "https://pib.gov.in/2", "source": "pib.gov.in", "when": "2026-12-04"}]
+            return [{"title": "Digital India push - pib.gov.in", "url": "https://pib.gov.in/1", "source": "pib.gov.in", "when": "2026-12-04", "at": ""},
+                    {"title": "Prime Minister greets the nation", "url": "https://pib.gov.in/2", "source": "pib.gov.in", "when": "2026-12-04", "at": ""}]
         return heads
     official = lambda market: [{"title": "RBI publishes a notice", "url": "https://rbi.org.in/x", "source": "Reserve Bank of India", "when": "2026-12-04"}]
     monkeypatch.setattr(sectors, "INDIA_MAP", {})
-    got = sectors.daily_feeds(date(2026, 12, 5), fetch=fake_fetch, official=official, pause=0)
-    assert got["day"] == "2026-12-05" and got["feeds"]["India"]["news"] >= 1
-    assert sectors.daily_feeds(date(2026, 12, 5), fetch=fake_fetch, official=official, pause=0)["feeds"].get("India") is None             # once a day
+    got = sectors.refresh_feeds(datetime(2026, 12, 5, 9, 0, tzinfo=timezone.utc), fetch=fake_fetch, official=official, pause=0)
+    assert got["day"] == "2026-12-05" and got["feeds"]["India"]["news"] >= 1 and got["feeds"]["India"]["world"] == len(sectors.WORLD["India"]) and got["feeds"]["India"]["gov"] >= 0
+    assert ("Sensex Nifty market today", 1) in seen and any(d == 1 for q, d in seen)                                                         # the wider search asks for the last day
+    again = sectors.refresh_feeds(datetime(2026, 12, 5, 11, 0, tzinfo=timezone.utc), fetch=fake_fetch, official=official, with_gov=False, pause=0)
+    assert again["feeds"]["India"]["gov"] == 0 and db.sector_notes_latest("IN-g")                                                            # every run replaces the day's news; government items are kept between their daily runs
     assert [g["title"] for g in sectors.fetch_gov("India", "Information Technology", fake_fetch, official)] == ["Digital India push"]     # off-topic release dropped, site tail removed
     assert sectors.fetch_gov("India", "Financial Services", fake_fetch, official)[0]["source"] == "Reserve Bank of India" and sectors.fetch_gov("US", "Energy", fake_fetch, official) == []
     assert db.sector_notes_latest("IN-n")["technology"]["points"][0]["u"].startswith("https://news.example.com/") and len(db.sector_notes_latest("IN-n")["technology"]["points"]) == sectors.NEWS_PER_SECTOR
     assert sectors._rss_date("04 Dec, 2026 +0530") == "2026-12-04" and sectors._rss_date("Fri, 4 Dec 2026 21:30:00 GMT") == "2026-12-04" and sectors._rss_date("x") == ""
+    assert sectors._rss_time("Fri, 4 Dec 2026 21:30:00 GMT") == "2026-12-04T21:30" and sectors._rss_time("Fri, 4 Dec 2026 21:30:00 +0530") == "2026-12-04T16:00" and sectors._rss_time("x") == ""
     assert sectors._JUNK.search("5 Stocks to buy now") and not sectors._JUNK.search("Infosys wins a large deal")
+    assert sectors._JUNK.search("Laser Power (NSEI:LASERPOWER) - Stock Analysis") and sectors._JUNK.search("Official exchange rates on selected date") and "simply wall st".startswith(sectors._JUNK_SOURCES)
 
     series = [100.0 + i for i in range(260)]
     moves = sectors.driver_moves(series)
@@ -838,25 +846,32 @@ def test_government_announcements_headlines_and_drivers_are_stored_shown_and_nev
     assert set(stored) == {d["key"] for d in sectors.DRIVERS} and stored["us10y"]["1w"] == 5.0                                      # a rate is a change in points
     assert sectors.refresh_drivers(date(2026, 12, 6), download=lambda t: (_ for _ in ()).throw(RuntimeError("blocked"))) == {}       # Yahoo failing stores nothing
 
-    db.sector_notes_save("IN-g", "2026-12-07", {"technology": [{"t": "Digital India push", "u": "https://pib.gov.in/1", "d": "Press Information Bureau", "w": "2026-12-04"}]})
+    db.sector_notes_save("IN-g", "2026-12-07", {"technology": [{"t": "Digital India push", "u": "https://pib.gov.in/1", "d": "Press Information Bureau", "w": "2026-12-04", "at": ""}]})
+    stale = [{"t": "Old technology story", "u": "https://news.example.com/old", "d": "Example", "w": "2026-12-01", "at": _stamp(80)}, {"t": "Fresh technology story", "u": "https://news.example.com/new", "d": "Example", "w": "2026-12-07", "at": _stamp(3)}]
+    db.sector_notes_save("IN-n", "2026-12-07", {"technology": stale})
     html = client.get("/movers/sectors?m=India&p=1m").get_data(as_text=True)
-    assert "What sectors are often watched alongside" in html and "Crude oil" in html and "Story 1 about Technology firms" in html and "Digital India push" in html and "4 Dec" in html
-    assert "Watched alongside" in html and "Latest headlines" in html and "From the government and regulators" in html and "not what caused what" in " ".join(html.split())
+    today = html.split('id="sec-today-h"')[1].split('id="sec-over-h"')[0]
+    assert "Fresh technology story" in today and "3 hours ago" in today and "Old technology story" not in today                                 # today's section holds only the last 24 hours
+    assert "Old technology story" in html and "3 days ago" in html                                                                              # the sector's card still lists older ones, each with how long ago
+    assert "In India and around the world today" in today and "Indian markets" in today
+    assert "What sectors are often watched alongside" in html and "Crude oil" in html and "Digital India push" in html
+    assert "Watched alongside" in html and "Headlines, newest first" in html and "From the government and regulators" in html and "not what caused what" in " ".join(html.split())
     assert "will rise" not in html.lower() and "stocks to buy" not in html.lower()
-    assert "Latest sector news" in html and "refreshed every day" in html and "(last on 5 Dec 2026)" in html and 'href="#s-technology"' in html
-    nxt = sectors.daily_feeds(date(2026, 12, 6), fetch=fake_fetch, official=official, pause=0)                                           # a new day fetches again
-    assert nxt["day"] == "2026-12-06" and nxt["feeds"]["India"]["news"] >= 1
-    assert [h["t"] for h in sectors.top_news([{"key": "a", "name": "A", "news": [{"t": "Old", "w": "2026-12-01"}, {"t": "New", "w": "2026-12-05"}, {"t": "Third", "w": "2026-12-06"}]}])] == ["New", "Old"]      # newest first, two per sector
+    assert "refreshed every two hours" in html and "Today's headlines by sector" in html
+    assert [h["t"] for h in sectors.top_news([{"key": "a", "name": "A", "news": [{"t": "Old", "at": _stamp(70)}, {"t": "New", "at": _stamp(1)}, {"t": "Mid", "at": _stamp(5)}, {"t": "Undated", "at": ""}]}])] == ["New", "Mid"]
+    assert sectors.fresh_count(stale) == 1 and sectors.ago_text(_stamp(0.2)) == "just now" and sectors.ago_text(_stamp(30)) == "yesterday" and sectors.ago_text("") == ""
+    ordered = sectors.refresh_feeds(datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc), fetch=lambda q, m, **kw: [{"title": "A", "url": "https://x.com/a", "source": "S", "when": "", "at": "2026-12-05T01:00"}, {"title": "B", "url": "https://x.com/b", "source": "S", "when": "", "at": "2026-12-05T09:00"}], official=official, with_gov=False, pause=0)
+    assert [p["t"] for p in db.sector_notes_latest("IN-w")["markets"]["points"]] == ["B", "A"]                                              # newest first
 
 
 def test_todays_heat_map_shows_each_sectors_last_session_move_with_a_news_badge_and_can_be_shared(client):
     from buydips import card, db, sectors
     _sector_market()
-    db.sector_notes_save("IN-n", "2026-12-05", {"technology": [{"t": "Tech headline", "u": "https://news.example.com/1", "d": "Example", "w": "2026-12-05"}] * 3})
+    db.sector_notes_save("IN-n", "2026-12-05", {"technology": [{"t": "Tech headline", "u": "https://news.example.com/1", "d": "Example", "w": "2026-12-05", "at": _stamp(2)}] * 3 + [{"t": "Old", "u": "https://news.example.com/2", "d": "Example", "w": "2026-12-01", "at": _stamp(100)}]})
     html = client.get("/movers/sectors").get_data(as_text=True)
     today = html.split('id="sec-today-h"')[1].split("</section>")[0]
-    assert "What's happening today" in html and today.count('class="sec-block ') == 2 and 'href="#s-technology"' in today and "3 news" in today and today.count("sec-badge") == 1
-    assert html.index('id="sec-today-h"') < html.index('id="sec-latest-h"') < html.index('id="sec-over-h"') < html.index('id="sec-chart-h"')            # today first, then the news, then the longer view
+    assert "What's happening today" in html and today.count('class="sec-block ') == 2 and 'href="#s-technology"' in today and "3 news today" in today and today.count("sec-badge") == 1
+    assert html.index('id="sec-today-h"') < html.index('id="sec-over-h"') < html.index('id="sec-chart-h"')            # today first (heat map and its news), then the longer view
     assert 'data-image="/movers/sectors/card.png?m=India&amp;p=today"' in today and "style=" not in today and "one day is a small sample" in today.lower()
     assert 'aria-label="Period"' in html and html.index('aria-label="Period"') > html.index('id="sec-over-h"')
     r = client.get("/movers/sectors/card.png?m=India&p=today")

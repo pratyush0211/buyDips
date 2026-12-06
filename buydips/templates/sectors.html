@@ -8,6 +8,7 @@
   <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
   <meta name="twitter:card" content="summary_large_image">{% endif %}{% endblock %}
 {% macro cell(x, on=false) %}{% if x %}<b class="sec-c lv{{ x.lvl }} tone-{{ 'up' if x.med >= 0 else 'down' }}{{ ' on' if on }}">{{ "%+.1f"|format(x.med) }}%</b>{% else %}<b class="sec-c">&ndash;</b>{% endif %}{% endmacro %}
+{% macro hl(h, sector=false) %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small>{% if sector %}<a class="sec-from" href="#s-{{ h.key }}">{{ h.sector }}</a> &middot; {% endif %}{{ h.d }}{% if h.ago %} &middot; {{ h.ago }}{% endif %}</small></li>{% endmacro %}
 {% block body %}
 <div class="container narrow app-page">
   <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
@@ -21,18 +22,18 @@
   {% else %}
   {% if today_rows %}<section class="sec-today" aria-labelledby="sec-today-h">
     <h2 class="sip-h" id="sec-today-h">What's happening today</h2>
-    <p class="sip-hint">How each sector moved in the last session{% if as_of_text %} ({{ as_of_text }}){% endif %}: <b>{{ today_up }} of {{ today_rows|length }}</b> rose. The number on a tile is how many fresh headlines we have for that sector. One day is a small sample, so read it as a snapshot. Tap a tile for the details.</p>
-    <div class="sec-blocks sec-today-grid">{% for r in today_rows %}{% set st = r.stats["1d"] %}<a class="sec-block t1 tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}" data-open><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b>{% if r.news %}<em class="sec-badge">{{ r.news|length }} news</em>{% endif %}</a>{% endfor %}</div>
+    <p class="sip-hint">How each sector moved in the last session{% if as_of_text %} ({{ as_of_text }}){% endif %}: <b>{{ today_up }} of {{ today_rows|length }}</b> rose. A badge shows how many headlines from the last 24 hours we have for that sector. One day is a small sample, so read it as a snapshot. Tap a tile for the details.</p>
+    <div class="sec-blocks sec-today-grid">{% for r in today_rows %}{% set st = r.stats["1d"] %}<a class="sec-block t1 tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}" data-open><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b>{% if r.fresh %}<em class="sec-badge">{{ r.fresh }} news today</em>{% endif %}</a>{% endfor %}</div>
     <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/movers/sectors/card.png?m={{ m }}&amp;p=today" data-url="{{ base_url }}/movers/sectors?m={{ m }}" data-title="What's happening in {{ 'Indian' if m == 'India' else 'US' }} sectors today" aria-label="Share today's sector heat map as a picture">{{ share_icon() }} Share today</button><p class="fine" data-share-status role="status"></p></div>
-  </section>
-
-{% endif %}
-  {% if latest %}<section class="sec-latest" aria-labelledby="sec-latest-h">
-    <h2 class="sip-h" id="sec-latest-h">Latest sector news</h2>
-    <p class="sip-hint">Headlines from Google News, refreshed every day{% if feed_text %} (last on {{ feed_text }}){% endif %}. Listed as published, with links. We do not rate them or say what they mean for prices.</p>
-    <ul class="sec-feed sec-latest-list">{% for h in latest[:4] %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small><a class="sec-from" href="#s-{{ h.key }}">{{ h.sector }}</a> &middot; {{ h.d }}{% if h.w %} &middot; {{ h.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][h.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>
-    {% if latest|length > 4 %}<details class="sec-more"><summary>Show {{ latest|length - 4 }} more headlines</summary><ul class="sec-feed sec-latest-list">{% for h in latest[4:] %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small><a class="sec-from" href="#s-{{ h.key }}">{{ h.sector }}</a> &middot; {{ h.d }}{% if h.w %} &middot; {{ h.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][h.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul></details>{% endif %}
-  </section>
+      {% if latest %}<h3 class="sec-sub">Today's headlines by sector</h3>
+    <ul class="sec-feed sec-latest-list">{% for h in latest[:4] %}{{ hl(h, true) }}{% endfor %}</ul>
+    {% if latest|length > 4 %}<details class="sec-more"><summary>Show {{ latest|length - 4 }} more headlines</summary><ul class="sec-feed sec-latest-list">{% for h in latest[4:] %}{{ hl(h, true) }}{% endfor %}</ul></details>{% endif %}
+    {% else %}<p class="sip-hint">No sector headlines from the last 24 hours yet.</p>{% endif %}
+    {% if world %}<h3 class="sec-sub">In India and around the world today</h3>
+    <p class="sip-hint">Events that can move markets, from Google News, newest first. We list them as published and do not say what they mean for prices.</p>
+    {% for w in world %}<div class="sec-world"><h4>{{ w.label }}</h4><span class="sec-tags">{% for t in w.matters %}<i>{{ t }}</i>{% endfor %}</span><ul class="sec-feed">{% for h in w["items"] %}{{ hl(h) }}{% endfor %}</ul></div>{% endfor %}{% endif %}
+    {% if feed_text %}<p class="fine">Headlines are refreshed every two hours (last updated {{ feed_text }}).</p>{% endif %}
+</section>
 
 {% endif %}
   <h2 class="sip-h sec-over" id="sec-over-h">Over time</h2>
@@ -92,9 +93,9 @@
         {% if r.watch %}<h3 class="hold-h">Watched alongside</h3>
         <ul class="sec-watch">{% for d in r.watch %}<li>{{ d.name }} <b class="tone-{{ d.tone }}">{{ d.text }}</b> over {{ plabel }}</li>{% endfor %}</ul>{% endif %}
         {% if r.gov %}<h3 class="hold-h">From the government and regulators</h3>
-        <ul class="sec-feed">{% for g in r.gov %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
-        {% if r.news %}<h3 class="hold-h">Latest headlines{% if feed_text %} (to {{ feed_text }}){% endif %}</h3>
-        <ul class="sec-feed">{% for g in r.news %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>
+        <ul class="sec-feed">{% for g in r.gov %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.ago %} &middot; {{ g.ago }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
+        {% if r.news %}<h3 class="hold-h">Headlines, newest first</h3>
+        <ul class="sec-feed">{% for g in r.news %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.ago %} &middot; {{ g.ago }}{% endif %}</small></li>{% endfor %}</ul>
         <p class="fine">Headlines and announcements are listed as published, with links. We do not rate them or say what they mean for prices.</p>{% endif %}
       </div>
     </details></li>

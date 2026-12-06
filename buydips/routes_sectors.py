@@ -32,17 +32,26 @@ def register(app, c):
                                     {k: f.get("next_earnings") for k, f in light.items()})
         news, gov = db.sector_notes_latest(sectormod.tag(market, "n")), db.sector_notes_latest(sectormod.tag(market, "g"))
         drivers = sectormod.drivers_for(market, period, db.sector_notes_latest("drv"))
+        stamp = lambda items: [{**h, "ago": sectormod.ago_text(h.get("at", "")) or (h.get("w") or "")} for h in items]      # noqa: E731  (how long ago each was published)
         for r in rows:
             r["due"] = coming["due"].get(r["sector"], 0)
-            r["news"] = (news.get(r["key"]) or {}).get("points", [])
-            r["gov"] = (gov.get(r["key"]) or {}).get("points", [])
+            r["news"] = stamp((news.get(r["key"]) or {}).get("points", []))
+            r["fresh"] = sectormod.fresh_count(r["news"])
+            r["gov"] = stamp((gov.get(r["key"]) or {}).get("points", []))
             r["watch"] = [d for d in drivers if r["sector"] in d["raws"]]
-        latest = sectormod.top_news(rows)
+        latest = [{**h, "ago": sectormod.ago_text(h["at"])} for h in sectormod.top_news(rows)]
+        stored_world = db.sector_notes_latest(sectormod.tag(market, "w"))
+        world = []
+        for key, _q, label, matters in sectormod.WORLD[market]:                  # the wider picture, in our order, today's headlines only
+            items = [h for h in (stored_world.get(key) or {}).get("points", []) if (hrs := sectormod.hours_ago(h.get("at", ""))) is not None and -1 <= hrs <= 30]
+            items = sorted(items, key=lambda h: h.get("at", ""), reverse=True)
+            if items:
+                world.append({"key": key, "label": label, "matters": matters, "items": stamp(items[:3])})
+        newest = max([v["updated"] for v in news.values() if v.get("updated")] or [None])
+        feed_text = sectormod.ago_text(newest.strftime("%Y-%m-%dT%H:%M")) if newest else ""
         today_rows = sorted([r for r in rows if r["stats"].get("1d")], key=lambda r: r["stats"]["1d"]["med"], reverse=True)
         today_up = sum(1 for r in today_rows if r["stats"]["1d"]["med"] > 0)
-        feed_day = max([v["week"] for v in news.values()] or [""])
-        feed_text = datetime.fromisoformat(feed_day).strftime("%-d %b %Y") if feed_day else ""
-        resp = app.make_response(render_template("sectors.html", today_rows=today_rows, today_up=today_up, coming=coming, drivers=drivers, latest=latest, feed_text=feed_text, user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
+        resp = app.make_response(render_template("sectors.html", today_rows=today_rows, today_up=today_up, coming=coming, drivers=drivers, latest=latest, world=world, feed_text=feed_text, user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
                                                  plabel=sectormod.BY_KEY[period][2], up=up, S=sectormod, steady_up=[r for r in rows if r["steady"] == "up"],
                                                  steady_down=[r for r in rows if r["steady"] == "down"]))
         resp.headers["Cache-Control"] = "private, no-store"
@@ -63,7 +72,7 @@ def register(app, c):
             if not rows:
                 abort(404)
             png = card.render_today({"market_line": label, "sub": f"Last session's move{', ' + nice if nice else ''}",
-                                     "rows": [(r["name"], r["stats"]["1d"]["med"], len((news.get(r["key"]) or {}).get("points", []))) for r in rows]})
+                                     "rows": [(r["name"], r["stats"]["1d"]["med"], sectormod.fresh_count((news.get(r["key"]) or {}).get("points", []))) for r in rows]})
         else:
             png = card.render_sectors({"market_line": label, "sub": f"Over {sectormod.BY_KEY[period][2]}" + (f", to {nice}" if nice else ""),
                                        "rows": [(r["name"], r["stats"][period]["med"]) for r in data["rows"]]})

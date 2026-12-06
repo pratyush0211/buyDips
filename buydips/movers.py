@@ -572,10 +572,9 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     except Exception as exc_:  # noqa: BLE001  (details are an extra: the update goes on without them)
         log.warning("stock details could not be refreshed: %s", exc_)
         out["facts"] = "failed"
-    try:                                     # every night: how crude oil, gold, copper, the rupee and US interest rates moved, and each sector's newest headlines (for the Sectors page)
+    try:                                     # every night: how crude oil, gold, copper, the rupee and US interest rates moved (for the Sectors page; the headlines are refreshed every two hours by run_news.py)
         from . import sectors as _sectors
         out["drivers"] = len(_sectors.refresh_drivers(today))
-        out["sector_feeds"] = _sectors.daily_feeds(today)          # every sector's newest Google News headlines and government announcements, no AI
     except Exception as exc_:  # noqa: BLE001  (extras: the update goes on without them)
         log.warning("sector extras failed: %s", exc_)
         out["drivers"] = "failed"

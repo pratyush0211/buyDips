@@ -1242,7 +1242,7 @@ def sector_notes_latest(market: str) -> Dict[str, dict]:
         if not week:
             return {}
         rows = conn.execute(select(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.week == week))).mappings().all()
-    return {r["sector"]: {"week": r["week"], "points": json.loads(r["points"])} for r in rows if json.loads(r["points"])}
+    return {r["sector"]: {"week": r["week"], "points": json.loads(r["points"]), "updated": r["created_at"]} for r in rows if json.loads(r["points"])}
 
 
 def holdings_save(scheme: str, as_of: str, rows: List[dict], source: str, amc: str, keep: int = 2) -> None:
