@@ -29,9 +29,9 @@ def test_sections_pick_the_right_stocks():
     cache, syms = _cache()
     wake = digest._waking_and_dipping(cache)
     woke = {r["symbol"]: r for r in wake["wake"]}
-    assert syms[1] in woke and "three quiet months" in woke[syms[1]]["line"] and syms[3] not in woke and syms[2] not in woke
-    assert [r["symbol"] for r in wake["dip"]] == [syms[2]] and "first real dip" in wake["dip"][0]["line"]
-    mv = digest._movers(cache, "India")
+    assert syms[1] in woke and "flat for about three months" in woke[syms[1]]["line"] and syms[3] not in woke and syms[2] not in woke
+    assert [r["symbol"] for r in wake["dip"]] == [syms[2]] and "yearly high a week ago" in wake["dip"][0]["line"]
+    mv = digest._movers(cache, "India", {})
     assert mv["up"][0]["symbol"] == syms[0] or mv["up"][0]["symbol"] == syms[1]
     assert digest._signals(cache) and digest._signals(cache)[0]["symbol"] == syms[0]
 
@@ -48,8 +48,9 @@ def test_the_email_has_a_watchlist_nudge_when_there_are_no_stocks_and_the_links_
     shared = digest.build_shared(date(2026, 12, 7), cache, fund_rows=[])
     subject, text, html = digest.render(digest.build(uid, shared, cache))
     assert subject.startswith("Your market morning") and "Start your watchlist" in html and "START A WATCHLIST" in text
-    for part in ("/watchlist", "/buckets", "/sip", "Unsubscribe", "not investment advice"):
+    for part in ("/watchlist", "/buckets", "/sip", "Unsubscribe", "not a recommendation to buy, sell or hold"):
         assert part in html and part in text
+    assert "At a glance" in html and "Information only, not investment advice." in text
     assert "Learn today" in html and "Reading charts" in html and "Company numbers" in html
     assert "buy now" not in html.lower() and "will rise" not in html.lower()
 
@@ -109,3 +110,15 @@ def test_a_test_send_finds_the_person_even_when_nobody_has_been_sent_anything_ye
     sent = []
     send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append(to) or True      # noqa: E731
     assert digest.send_all(send, date(2026, 12, 7), only="A@X.com") == {"people": 1, "sent": 1, "failed": 0} and sent == ["a@x.com"]
+
+
+def test_us_news_and_the_footer_are_in_the_email_and_preview_headlines_are_dropped(client):
+    from buydips import sectors
+    soft = [h for h in ("Nifty Outlook for December 7: What should investors watch", "Stock Market Next Week: Will Sensex rise?", "The pack that can make or break consumer giants", "These 2 Stocks Dropped in 2026. Here's Why They Could Bounce") if digest.SOFT_NEWS.search(h)]
+    assert len(soft) == 4 and not digest.SOFT_NEWS.search("Infosys wins a large deal with a European bank")
+    cache, _ = _cache()
+    shared = digest.build_shared(date(2026, 12, 7), cache, fund_rows=[])
+    shared["news"] = {"India": [], "US": [{"t": "Nvidia supplier warns on chip demand", "u": "https://x.test/a", "d": "Reuters", "ago": "2 hours ago", "sector": "Technology"}]}
+    html = digest.render(digest.build(db.get_or_create_user("a@x.com")["id"], shared, cache))[2]
+    assert "News that broke today, US" in html and "Nvidia supplier warns" in html and "News that broke today, India" not in html
+    assert "Important: information only, not advice" in html and "not a SEBI-registered investment adviser" in html and "risk of losing money" in html

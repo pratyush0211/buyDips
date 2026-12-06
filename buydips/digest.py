@@ -3,6 +3,7 @@ little-followed stock that climbed. Built once for everyone (shared), then a sho
 
 Everything is a fact worked out from stored prices, filings and headlines. Nothing here says what to buy or sell, and nothing predicts."""
 import logging
+import re
 from datetime import date, datetime, timezone
 from typing import Dict, List, Optional
 
@@ -15,6 +16,17 @@ WAKE_WEEK, WAKE_QUIET_RANGE = 8.0, 20.0                 # "woke up": +8% in a we
 DIP_WEEK = -5.0                                         # "new dip": fell 5% in a week, having been within 5% of the year's high a week ago
 DARK_MIN_RETURN, DARK_MIN_PRICE = 60.0, 20.0            # "look back": at least +60% over the year, not a penny stock
 SHOW = 5
+DISCLAIMER = [
+    "This email is information only. It is not investment, tax or legal advice, and it is not a recommendation to buy, sell or hold any stock, fund or other security.",
+    "buyDips is not a SEBI-registered investment adviser or research analyst, and nothing here is a research report.",
+    "A stock appears here because of how its price moved or because it met a rule (for example, the most traded, or up several weeks in a row). It does not appear because we think you should act on it.",
+    "Charts, patterns and the 'looking back' section describe what already happened. They do not predict what will happen, and past returns do not guarantee future returns.",
+    "Prices, news and filings come from third-party sources and may be delayed, incomplete or wrong. Check the original source before you rely on anything.",
+    "Investing in markets carries the risk of losing money. Speak to a SEBI-registered adviser about your own situation before you decide.",
+]
+SHORT = 3                                               # the pattern lists (streaks, woke up, dips, signals) stay short: three is enough to act on
+STREAK_POOL = 400                                       # streaks and "woke up" come from the 400 most traded Indian stocks, not the thin tail
+SOFT_NEWS = re.compile(r"\boutlook for\b|what (should|to) (investors |you )?(watch|know)|things to know|here'?s (what|why|how)|\bnext week\b|make or break|\bwill .{0,30} rise further|\bpredictions?\b|\b\d+ stocks\b|\bcould (bounce|surge|soar|jump|rally|double)\b|\bexplained\b|\bwhy .{0,40}\?$|\?$", re.I)     # preview and opinion headlines, not something that happened
 
 
 def _liquid(cache: Dict[str, dict], market: str, lo: int = 0, hi: Optional[int] = None) -> List[tuple]:
@@ -39,7 +51,11 @@ def _sector_block(cache: Dict[str, dict], market: str, details: Dict[str, str]) 
     return {"cells": cells, "rows": rows, "as_of": data.get("as_of")}
 
 
-def _movers(cache: Dict[str, dict], market: str) -> dict:
+def _price(market: str, x: float) -> str:
+    return f"{'₹' if market == 'India' else '$'}{x:,.2f}"
+
+
+def _movers(cache: Dict[str, dict], market: str, sector_of: Dict[str, str]) -> dict:
     ups, downs = [], []
     for sym, r in _liquid(cache, market):
         mv = tracker.change(r["closes"], 1)
@@ -49,12 +65,15 @@ def _movers(cache: Dict[str, dict], market: str) -> dict:
     ups.sort(key=lambda t: -t[0])
     downs.sort(key=lambda t: t[0])
     n = SHOW if market == "India" else 3
-    return {"up": [_row(s, mv, f"{mv:+.1f}% in the last session") for mv, s in ups[:n]], "down": [_row(s, mv, f"{mv:+.1f}% in the last session") for mv, s in downs[:n]]}
+    def line(sym):
+        sec = sector_of.get(sym)
+        return (sec + " · " if sec else "") + f"closed at {_price(market, float(cache[sym]['closes'][-1]))}"
+    return {"up": [_row(s, mv, line(s)) for mv, s in ups[:n]], "down": [_row(s, mv, line(s)) for mv, s in downs[:n]]}
 
 
 def _waking_and_dipping(cache: Dict[str, dict]) -> dict:
     wake, dip = [], []
-    for sym, r in _liquid(cache, "India"):
+    for sym, r in _liquid(cache, "India", 0, STREAK_POOL):
         c = r["closes"]
         week = tracker.change(c, 5)
         if week is None:
@@ -68,8 +87,8 @@ def _waking_and_dipping(cache: Dict[str, dict]) -> dict:
             dip.append((week, sym, (c[-1] / peak - 1) * 100))
     wake.sort(key=lambda t: -t[0])
     dip.sort(key=lambda t: t[0])
-    return {"wake": [_row(s, w, f"+{w:.1f}% this week after about three quiet months (it stayed inside a {rng:.0f}% range)") for w, s, rng in wake[:SHOW]],
-            "dip": [_row(s, w, f"{w:.1f}% this week, its first real dip: it was within 5% of its yearly high a week ago, now {abs(off):.0f}% below it") for w, s, off in dip[:SHOW]]}
+    return {"wake": [_row(s, w, f"flat for about three months (inside a {rng:.0f}% range), then this week's jump") for w, s, rng in wake[:SHORT]],
+            "dip": [_row(s, w, f"within 5% of its yearly high a week ago, now {abs(off):.0f}% below it") for w, s, off in dip[:SHORT]]}
 
 
 def _signals(cache: Dict[str, dict]) -> List[dict]:
@@ -79,17 +98,17 @@ def _signals(cache: Dict[str, dict]) -> List[dict]:
         n = r.get("nums") or {}
         if n.get("cross") and 0 < n["cross"] <= 3 and tech.trend_of(n) in ("up", "mixed"):
             days = int(n["cross"])
-            out.append(_row(sym, tracker.change(r["closes"], 5) or 0.0, f"MACD turned up {days} day{'s' if days != 1 else ''} ago; the price trend is {'up' if tech.trend_of(n) == 'up' else 'mixed'}"))
-    return out[:SHOW]
+            out.append(_row(sym, tracker.change(r["closes"], 5) or 0.0, f"MACD turned up {days} day{'s' if days != 1 else ''} ago; trend {'up' if tech.trend_of(n) == 'up' else 'mixed'}"))
+    return out[:SHORT]
 
 
 def _streaks(cache: Dict[str, dict]) -> dict:
     """Stocks up or down for two or more whole weeks, among the most traded only (a streak in a thinly traded stock is mostly noise)."""
-    liquid = {s for s, _ in _liquid(cache, "India", 0, 1200)} | {s for s, _ in _liquid(cache, "US", 0, 400)}
+    liquid = {s for s, _ in _liquid(cache, "India", 0, STREAK_POOL)} | {s for s, _ in _liquid(cache, "US", 0, 150)}
     out: Dict[str, list] = {"up": [], "down": []}
     for m in sorted(db.movers_latest("weeks", 0), key=lambda m: (-m["tier"], -abs(m["move"] or 0))):
-        if m["tier"] >= 2 and m["symbol"] in liquid and len(out[m["kind"]]) < SHOW:
-            out[m["kind"]].append(_row(m["symbol"], m["move"] or 0.0, f"{m['kind']} {m['tier']} weeks in a row ({(m['move'] or 0):+.1f}% over {m['tier']} weeks)"))
+        if m["tier"] >= 2 and m["symbol"] in liquid and len(out[m["kind"]]) < SHORT:
+            out[m["kind"]].append(_row(m["symbol"], m["move"] or 0.0, f"{m['kind']} {m['tier']} weeks in a row"))
     return out
 
 
@@ -115,7 +134,7 @@ def _dark_horse(cache: Dict[str, dict], today: date) -> Optional[dict]:
     if not pool:
         return None
     ret, sym, then, now, worst, liq = pool[today.toordinal() % len(pool)]
-    return {"symbol": sym, "name": catalog.name_of(sym), "ret": round(ret), "then": round(then, 1), "now": round(now, 1), "worst": round(worst), "turnover": round(liq / 1e5), "url": f"{config.BASE_URL}/stock/{sym}"}
+    return {"symbol": sym, "name": catalog.name_of(sym), "ret": round(ret), "then": round(then, 1), "now": round(now, 1), "worst": round(worst), "turnover": (f"₹{liq / 1e7:.1f} crore" if liq >= 1e7 else f"₹{liq / 1e5:.0f} lakh"), "url": f"{config.BASE_URL}/stock/{sym}"}
 
 
 def _funds(rows: List[dict]) -> List[dict]:
@@ -134,23 +153,58 @@ def _insiders() -> Optional[dict]:
     return {"day": flows.nice(day["week"]), "buy": flows.usd(d["buy"]), "sell": flows.usd(d["sell"]), "bought": notes.get("bought", [])[:3], "sold": notes.get("sold", [])[:3], "url": f"{config.BASE_URL}/movers/flows"}
 
 
+def _news(rows: List[dict], limit: int, now=None) -> List[dict]:
+    """Headlines from the last 24 hours, with previews and opinion pieces dropped, newest first."""
+    found = sectors.top_news(rows, limit * 4, now)
+    return [{**h, "ago": sectors.ago_text(h["at"])} for h in found if not SOFT_NEWS.search(h["t"])][:limit]
+
+
+def _world(market: str, limit: int) -> List[dict]:
+    notes = db.sector_notes_latest(sectors.tag(market, "w"))
+    out = []
+    for key, _q, label, _matters in sectors.WORLD[market]:
+        fresh = [h for h in sectors.fresh_items((notes.get(key) or {}).get("points", [])) if not SOFT_NEWS.search(h["t"])]
+        if fresh:
+            out.append({"t": fresh[0]["t"], "u": fresh[0]["u"], "d": fresh[0]["d"], "ago": sectors.ago_text(fresh[0].get("at", "")), "label": label})
+    return out[:limit]
+
+
 def build_shared(today: Optional[date] = None, cache: Optional[dict] = None, fund_rows: Optional[list] = None) -> dict:
     """Everything that is the same for every reader."""
     today = today or datetime.now(timezone.utc).date()
     cache = tracker.load() if cache is None else cache
     details = {s: f["sector"] for s, f in db.facts_light().items() if f.get("sector")}
+    maps = {m: sectors.sector_map(m, details) for m in ("India", "US")}
     sect = {m: _sector_block(cache, m, details) for m in ("India", "US")}
-    news_rows = [{"key": r["key"], "name": r["name"], "news": r["news"]} for r in sect["India"]["rows"]]
-    world_notes = db.sector_notes_latest(sectors.tag("India", "w"))
-    world = []
-    for key, _q, label, _matters in sectors.WORLD["India"]:
-        fresh = sectors.fresh_items((world_notes.get(key) or {}).get("points", []))
-        if fresh:
-            world.append({"label": label, "item": {**fresh[0], "ago": sectors.ago_text(fresh[0].get("at", ""))}})
-    upcoming = sectors.upcoming(today, "India", sectors.sector_map("India", details), {})
-    return {"day": today, "sectors": sect, "movers": {m: _movers(cache, m) for m in ("India", "US")}, **_waking_and_dipping(cache), "signals": _signals(cache), "streaks": _streaks(cache),
-            "news": [{**h, "ago": sectors.ago_text(h["at"])} for h in sectors.top_news(news_rows, 5)], "world": world[:3], "dark": _dark_horse(cache, today),
-            "funds": _funds(fundstats.load() if fund_rows is None else fund_rows), "insiders": _insiders(), "lesson": lessons.lesson_for(today), "events": upcoming["events"][:4]}
+    news = {m: _news([{"key": r["key"], "name": r["name"], "news": r["news"]} for r in sect[m]["rows"]], 5 if m == "India" else 3) for m in ("India", "US")}
+    world = {"India": _world("India", 2), "US": _world("US", 2)}
+    upcoming = sectors.upcoming(today, "India", maps["India"], {})
+    shared = {"day": today, "sectors": sect, "movers": {m: _movers(cache, m, maps[m]) for m in ("India", "US")}, **_waking_and_dipping(cache), "signals": _signals(cache), "streaks": _streaks(cache),
+              "news": news, "world": world, "dark": _dark_horse(cache, today), "funds": _funds(fundstats.load() if fund_rows is None else fund_rows), "insiders": _insiders(),
+              "lesson": lessons.lesson_for(today), "events": upcoming["events"][:4]}
+    shared["takeaways"] = _takeaways(shared)
+    return shared
+
+
+def _takeaways(s: dict) -> List[str]:
+    """Three plain facts for the top of the email: what the markets did, what is unusual, what is near. No advice."""
+    out = []
+    ind, us = s["sectors"]["India"]["cells"], s["sectors"]["US"]["cells"]
+    if ind:
+        t = f"India: {ind[0]['name']} led ({ind[0]['med']:+.1f}%)" + (f", {ind[-1]['name']} lagged ({ind[-1]['med']:+.1f}%)" if ind[-1]["med"] < 0 and len(ind) > 1 else "")
+        if us:
+            t += f". US: {us[0]['name']} led ({us[0]['med']:+.1f}%)" + (f", {us[-1]['name']} lagged ({us[-1]['med']:+.1f}%)" if us[-1]["med"] < 0 and len(us) > 1 else "")
+        out.append(t + ".")
+    ups, downs = s["movers"]["India"]["up"], s["movers"]["India"]["down"]
+    if ups and downs:
+        out.append(f"Biggest moves among India's most traded stocks: {ups[0]['name']} {ups[0]['move']:+.1f}% and {downs[0]['name']} {downs[0]['move']:+.1f}%.")
+    fresh = len(s["news"]["India"]) + len(s["news"]["US"])
+    if s["events"]:
+        e = s["events"][0]
+        out.append(f"Next on the calendar: {e['title']} ({e['when']}). {fresh} headlines from the last 24 hours are below.")
+    elif fresh:
+        out.append(f"{fresh} headlines from the last 24 hours are below.")
+    return out[:3]
 
 
 def build_personal(user_id: int, cache: Dict[str, dict]) -> dict:
@@ -184,12 +238,12 @@ def subject_for(shared: dict, personal: dict) -> str:
 def build(user_id: int, shared: dict, cache: dict) -> dict:
     p = build_personal(user_id, cache)
     return {"shared": shared, "personal": p, "subject": subject_for(shared, p), "base": config.BASE_URL, "unsubscribe_url": links.unsubscribe_url(user_id),
-            "settings_url": f"{config.BASE_URL}/settings", "disclaimer": emails.BRIEF_DISCLAIMER}
+            "settings_url": f"{config.BASE_URL}/settings", "disclaimer": DISCLAIMER}
 
 
 def plain_text(d: dict) -> str:
     s, p = d["shared"], d["personal"]
-    out = [d["subject"], f"For {s['day'].strftime('%A %d %B %Y')}", ""]
+    out = [d["subject"], f"For {s['day'].strftime('%A %d %B %Y')}", "Information only, not investment advice.", ""] + [f"* {t}" for t in s["takeaways"]] + [""]
     if p["count"]:
         out += ["YOUR STOCKS"] + [f"- {r['name']}: {r['line']}" for r in p["rows"][:6]] + [""]
     else:
@@ -202,8 +256,10 @@ def plain_text(d: dict) -> str:
                         ("WOKE UP AFTER A QUIET SPELL", s["wake"]), ("NEW DIPS", s["dip"]), ("NEW BULLISH CHART SIGNALS", s["signals"])):
         if rows:
             out += [title] + [f"- {r['name']}: {r['line']}" for r in rows] + [""]
-    if s["news"]:
-        out += ["NEWS THAT BROKE TODAY"] + [f"- {h['t']} ({h['d']}, {h['ago']}): {h['u']}" for h in s["news"]] + [""]
+    for m in ("India", "US"):
+        items = s["news"][m] + s["world"][m]
+        if items:
+            out += [f"NEWS THAT BROKE TODAY, {m.upper()}"] + [f"- {h['t']} ({h['d']}, {h['ago']}): {h['u']}" for h in items] + [""]
     if s["funds"]:
         out += ["FUNDS THAT ROSE THIS WEEK"] + [f"- {f['name']}: {f['move']:+.1f}%" for f in s["funds"]] + [""]
     tech, fund = s["lesson"]
@@ -211,7 +267,7 @@ def plain_text(d: dict) -> str:
     if s["dark"]:
         k = s["dark"]
         out += ["LOOKING BACK: A LITTLE-FOLLOWED STOCK THAT CLIMBED", f"{k['name']}: a year ago Rs {k['then']}, now Rs {k['now']} (+{k['ret']}%), with a worst fall of {abs(k['worst'])}% on the way. History, not a recommendation.", ""]
-    out += [f"Watchlist: {d['base']}/watchlist", f"Buckets: {d['base']}/buckets", f"SIP calculator: {d['base']}/sip", "", d["disclaimer"], "", f"Settings: {d['settings_url']}", f"Unsubscribe from everything: {d['unsubscribe_url']}"]
+    out += [f"Watchlist: {d['base']}/watchlist", f"Buckets: {d['base']}/buckets", f"SIP calculator: {d['base']}/sip", "", "IMPORTANT: INFORMATION ONLY, NOT ADVICE"] + [f"- {x}" for x in DISCLAIMER] + ["", f"Settings: {d['settings_url']}", f"Unsubscribe from everything: {d['unsubscribe_url']}"]
     return "\n".join(out)
 
 
