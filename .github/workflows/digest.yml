@@ -1,0 +1,44 @@
+name: buyDips daily email
+
+on:
+  schedule:
+    # 02:15 UTC is 07:45 IST, Monday to Friday. GitHub can start a run several minutes late.
+    - cron: "15 2 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      to:
+        description: "Send only to this address (a test: nothing is marked as sent). Leave empty to send to everyone due."
+        required: false
+        default: ""
+
+concurrency:
+  group: buydips-digest
+  cancel-in-progress: false
+
+jobs:
+  digest:
+    # Scheduled runs email everyone, so they stay off until the repository variable DIGEST_LIVE is set to "true" (Settings, Secrets and variables, Actions, Variables).
+    # A manual run always works, and with "to" filled in it sends only to that address.
+    if: github.event_name == 'workflow_dispatch' || vars.DIGEST_LIVE == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Build and send the daily email
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          BASE_URL: ${{ vars.BASE_URL }}
+          EMAIL_PROVIDER: resend
+          EMAIL_API_KEY: ${{ secrets.EMAIL_API_KEY }}
+          MAIL_FROM: alerts@buydips.in
+          TO: ${{ inputs.to }}
+        run: python run_digest.py ${TO:+--to "$TO"}

@@ -1,0 +1,102 @@
+"""The daily market email: what each section picks, who gets it, the preview page and the Settings switch."""
+from array import array
+from datetime import date
+
+from buydips import catalog, db, digest, lessons, tracker
+from tests.test_web import client, sign_in  # noqa: F401
+
+
+def _closes(n=300, start=100.0, drift=0.0, tail=None):
+    c = [start * (1 + drift) ** i for i in range(n)]
+    if tail:
+        c = c[:-len(tail)] + list(tail)
+    return array("f", c)
+
+
+def _cache():
+    syms = [s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS")][:8]
+    flat = [100.0] * 295
+    rows = {
+        syms[0]: _closes(tail=[100, 101, 99, 100, 102, 104, 106, 110, 116, 119]),                     # a one-day rise
+        syms[1]: array("f", [100.0 + (i % 3) * 0.5 for i in range(295)] + [100, 100, 101, 100, 112]),   # flat for months, then a strong week
+        syms[2]: array("f", [100 + i * 0.3 for i in range(295)] + [189, 190, 189, 188, 176]),           # near its high a week ago, now falling
+        syms[3]: array("f", flat + [100, 100, 100, 100, 100]),
+    }
+    return {s: {"market": "India", "liq": 1e9 - n * 1e6, "closes": c, "as_of": "2026-12-04", "nums": {"cross": 2 if n == 0 else None, "d50": 5, "d200": 5}} for n, (s, c) in enumerate(rows.items())}, list(rows)
+
+
+def test_sections_pick_the_right_stocks():
+    cache, syms = _cache()
+    wake = digest._waking_and_dipping(cache)
+    woke = {r["symbol"]: r for r in wake["wake"]}
+    assert syms[1] in woke and "three quiet months" in woke[syms[1]]["line"] and syms[3] not in woke and syms[2] not in woke
+    assert [r["symbol"] for r in wake["dip"]] == [syms[2]] and "first real dip" in wake["dip"][0]["line"]
+    mv = digest._movers(cache, "India")
+    assert mv["up"][0]["symbol"] == syms[0] or mv["up"][0]["symbol"] == syms[1]
+    assert digest._signals(cache) and digest._signals(cache)[0]["symbol"] == syms[0]
+
+
+def test_lessons_rotate_and_every_one_has_a_link():
+    a, b = lessons.lesson_for(date(2026, 12, 7)), lessons.lesson_for(date(2026, 12, 8))
+    assert a != b and all(L["path"].startswith("/") and len(L["body"]) > 80 for L in lessons.TECHNICAL + lessons.FUNDAMENTAL)
+    assert len(lessons.TECHNICAL) >= 10 and len(lessons.FUNDAMENTAL) >= 10
+
+
+def test_the_email_has_a_watchlist_nudge_when_there_are_no_stocks_and_the_links_at_the_bottom(client):
+    uid = db.get_or_create_user("a@x.com")["id"]
+    cache, _ = _cache()
+    shared = digest.build_shared(date(2026, 12, 7), cache, fund_rows=[])
+    subject, text, html = digest.render(digest.build(uid, shared, cache))
+    assert subject.startswith("Your market morning") and "Start your watchlist" in html and "START A WATCHLIST" in text
+    for part in ("/watchlist", "/buckets", "/sip", "Unsubscribe", "not investment advice"):
+        assert part in html and part in text
+    assert "Learn today" in html and "Reading charts" in html and "Company numbers" in html
+    assert "buy now" not in html.lower() and "will rise" not in html.lower()
+
+
+def test_people_who_follow_stocks_get_them_first_and_everyone_active_is_sent_to_once_a_day(client):
+    cache, syms = _cache()
+    a = db.get_or_create_user("a@x.com")["id"]
+    b = db.get_or_create_user("b@x.com")["id"]
+    db.set_subscriptions(a, {syms[0]: 3.0})
+    tracker._cache.update(sig="x", checked=10**12, rows=cache)
+    sent = []
+    send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append((to, subject, html)) or True      # noqa: E731
+    out = digest.send_all(send, date(2026, 12, 7))
+    assert out == {"people": 2, "sent": 2, "failed": 0}
+    mine = next(h for to, s, h in sent if to == "a@x.com")
+    assert "Your stocks" in mine and catalog.name_of(syms[0]) in mine and "Open your watchlist" in mine
+    assert "Start your watchlist" in next(h for to, s, h in sent if to == "b@x.com")
+    assert digest.send_all(send, date(2026, 12, 7)) == {"people": 0, "sent": 0, "failed": 0}                        # not twice in a day
+    db.set_digest_email(b, False)
+    assert [u["email"] for u in db.users_for_digest("2026-12-08")] == ["a@x.com"]
+    assert digest.send_all(send, date(2026, 12, 8), only="a@x.com") == {"people": 1, "sent": 1, "failed": 0}         # a test send marks nothing
+
+
+def test_settings_switch_and_the_preview_page(client):
+    sign_in(client)
+    uid = db.get_or_create_user("a@x.com")["id"]
+    page = client.get("/settings").get_data(as_text=True)
+    assert "Daily market email, 7:45 AM IST" in page and 'id="digest-on"' in page and "/digest/preview" in page
+    from tests.test_web import csrf
+    client.post("/settings/digest", data={"csrf": csrf(client, "/settings")})
+    assert db.get_user(uid)["digest_email"] is False
+    client.post("/settings/digest", data={"csrf": csrf(client, "/settings"), "on": "1"})
+    assert db.get_user(uid)["digest_email"] is True
+    r = client.get("/digest/preview")
+    assert r.status_code == 200 and "Your market morning" in r.get_data(as_text=True) and r.headers["Cache-Control"] == "private, no-store"
+    assert client.application.test_client().get("/digest/preview").status_code == 302
+
+
+def test_look_back_picks_a_little_followed_stock_that_climbed_and_says_it_is_history(client, monkeypatch):
+    cache, syms = _cache()
+    quiet = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS") and s not in syms)
+    cache[quiet] = {"market": "India", "liq": 5e7, "closes": array("f", [50 + i * 0.4 for i in range(246)]), "as_of": "2026-12-04", "nums": {}}      # 50 to about 148 in a year
+    monkeypatch.setattr(digest, "_liquid", lambda c, m, lo=0, hi=None: [(s, r) for s, r in c.items() if s == quiet])
+    dark = digest._dark_horse(cache, date(2026, 12, 7))
+    assert dark and dark["symbol"] == quiet and dark["ret"] > 150 and dark["worst"] == 0
+    monkeypatch.undo()
+    shared = digest.build_shared(date(2026, 12, 7), cache, fund_rows=[])
+    shared["dark"] = dark
+    html = digest.render(digest.build(db.get_or_create_user("a@x.com")["id"], shared, cache))[2]
+    assert "Looking back: a little-followed stock that climbed" in html and "not a recommendation" in html and "hard to buy or sell" in html

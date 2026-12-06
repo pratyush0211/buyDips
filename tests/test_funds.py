@@ -834,6 +834,7 @@ def test_government_announcements_headlines_and_drivers_are_stored_shown_and_nev
     assert sectors._rss_date("04 Dec, 2026 +0530") == "2026-12-04" and sectors._rss_date("Fri, 4 Dec 2026 21:30:00 GMT") == "2026-12-04" and sectors._rss_date("x") == ""
     assert sectors._rss_time("Fri, 4 Dec 2026 21:30:00 GMT") == "2026-12-04T21:30" and sectors._rss_time("Fri, 4 Dec 2026 21:30:00 +0530") == "2026-12-04T16:00" and sectors._rss_time("x") == ""
     assert sectors._JUNK.search("5 Stocks to buy now") and not sectors._JUNK.search("Infosys wins a large deal")
+    assert sectors._JUNK.search("Silver Rate Today in Uttar Pradesh (07 Dec 2026)") and sectors._JUNK.search("Petrol price today: check rates in your city") and not sectors._JUNK.search("Gold prices hit a record as the dollar slips")
     assert sectors._JUNK.search("Laser Power (NSEI:LASERPOWER) - Stock Analysis") and sectors._JUNK.search("Official exchange rates on selected date") and "simply wall st".startswith(sectors._JUNK_SOURCES)
 
     series = [100.0 + i for i in range(260)]

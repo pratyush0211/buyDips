@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>{{ subject }}</title>
+</head>
+{% set sans = "-apple-system,'Segoe UI',Roboto,Helvetica,Arial,sans-serif" %}
+{% set serif = "Georgia,'Iowan Old Style','Times New Roman',serif" %}
+{% macro head(title, sub="") %}
+<tr><td style="padding:26px 28px 6px;font-family:{{ serif }};font-size:23px;line-height:1.2;color:#11201e;">{{ title }}{% if sub %}<div style="padding-top:4px;font-family:{{ sans }};font-size:13px;line-height:1.45;color:#5c6764;">{{ sub }}</div>{% endif %}</td></tr>
+{% endmacro %}
+{% macro pill(v) %}<span style="display:inline-block;padding:2px 8px;border-radius:99px;font-family:{{ sans }};font-size:13px;font-weight:700;color:{{ '#166534' if v >= 0 else '#c62828' }};background:{{ '#e8f3ec' if v >= 0 else '#fbeaea' }};">{{ "%+.1f"|format(v) }}%</span>{% endmacro %}
+{% macro stocks(rows) %}{% for r in rows %}
+<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #ece9df;"><tr>
+  <td style="padding:12px 0;font-family:{{ sans }};"><a href="{{ r.url }}" style="font-size:16px;font-weight:600;line-height:1.3;color:#11201e;text-decoration:none;">{{ r.name }}</a>
+    <div style="padding-top:2px;font-size:13px;line-height:1.5;color:#5c6764;">{{ r.line }}</div></td>
+  <td align="right" valign="top" style="padding:12px 0 0 12px;white-space:nowrap;">{{ pill(r.move) }}</td></tr></table></td></tr>
+{% endfor %}{% endmacro %}
+{% macro bars(cells) %}{% for c in cells %}
+<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+  <td width="42%" style="padding:6px 0;font-family:{{ sans }};font-size:14px;color:#11201e;">{{ c.name }}</td>
+  <td width="42%" style="padding:6px 0;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td width="{{ c.bar }}%" height="10" bgcolor="{{ '#2f8f5b' if c.med >= 0 else '#d64545' }}" style="border-radius:5px;font-size:1px;line-height:1px;">&nbsp;</td><td style="font-size:1px;">&nbsp;</td></tr></table></td>
+  <td width="16%" align="right" style="padding:6px 0;font-family:{{ sans }};font-size:14px;font-weight:700;color:{{ '#166534' if c.med >= 0 else '#c62828' }};">{{ "%+.1f"|format(c.med) }}%</td></tr></table></td></tr>
+{% endfor %}{% endmacro %}
+{% macro button(url, label, solid=true) %}<a href="{{ url }}" style="display:inline-block;margin:4px 6px 4px 0;padding:12px 20px;border-radius:10px;font-family:{{ sans }};font-size:15px;font-weight:600;text-decoration:none;{% if solid %}background:#0f766e;color:#ffffff;{% else %}border:1px solid #0f766e;color:#0f766e;{% endif %}">{{ label }}</a>{% endmacro %}
+{% macro news(items) %}{% for h in items %}
+<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #ece9df;"><tr><td style="padding:12px 0;font-family:{{ sans }};">
+  <a href="{{ h.u }}" style="font-size:15px;font-weight:600;line-height:1.4;color:#11201e;text-decoration:none;">{{ h.t }}</a>
+  <div style="padding-top:3px;font-size:12.5px;color:#5c6764;">{% if h.sector %}<b style="color:#0f766e;">{{ h.sector }}</b> &middot; {% endif %}{% if h.label %}<b style="color:#0f766e;">{{ h.label }}</b> &middot; {% endif %}{{ h.d }}{% if h.ago %} &middot; {{ h.ago }}{% endif %}</div></td></tr></table></td></tr>
+{% endfor %}{% endmacro %}
+<body style="margin:0;padding:0;background:#f7f6f1;">
+<div style="display:none;max-height:0;overflow:hidden;opacity:0;">{{ shared.news[0].t if shared.news else "Sectors, movers, news, and one thing to learn today." }}</div>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f7f6f1;padding:24px 10px 34px;"><tr><td align="center">
+<table role="presentation" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;">
+  <tr><td style="padding:0 4px 14px;font-family:{{ serif }};font-size:26px;line-height:1;color:#11201e;">buy<span style="color:#0f766e;font-style:italic;">Dips</span></td></tr>
+  <tr><td style="background:#ffffff;border:1px solid #e3e0d6;border-radius:16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+
+    <tr><td style="padding:28px 28px 8px;font-family:{{ sans }};font-size:11.5px;letter-spacing:.16em;text-transform:uppercase;color:#0f766e;font-weight:600;">{{ shared.day.strftime("%A, %d %B") }}</td></tr>
+    <tr><td style="padding:0 28px 6px;font-family:{{ serif }};font-size:30px;line-height:1.15;color:#11201e;">Your market morning</td></tr>
+    {% set top = shared.sectors.India.cells %}
+    <tr><td style="padding:0 28px 8px;font-family:{{ sans }};font-size:15px;line-height:1.55;color:#3d4a47;">{% if top %}India's last session: <b style="color:#166534;">{{ top[0].name }} {{ "%+.1f"|format(top[0].med) }}%</b> led{% if top[-1].med < 0 %}, <b style="color:#c62828;">{{ top[-1].name }} {{ "%+.1f"|format(top[-1].med) }}%</b> lagged{% endif %}. {% endif %}Here is what moved, what broke today, and one thing to learn.</td></tr>
+
+    {{ head("Your stocks") }}
+    {% if personal.count %}
+      <tr><td style="padding:0 28px 6px;font-family:{{ sans }};font-size:14px;color:#5c6764;">{{ personal.up }} up, {{ personal.down }} down of the {{ personal.count }} you follow, last session.</td></tr>
+      {{ stocks(personal.rows[:6]) }}
+      <tr><td style="padding:12px 28px 4px;">{{ button(base ~ "/watchlist", "Open your watchlist", false) }}</td></tr>
+    {% else %}
+      <tr><td style="padding:0 28px 8px;font-family:{{ sans }};font-size:15px;line-height:1.55;color:#3d4a47;">You are not following any stocks yet. Pick the ones you care about and this email will start with how each of them did.</td></tr>
+      <tr><td style="padding:4px 28px 4px;">{{ button(base ~ "/watchlist", "Start your watchlist") }}</td></tr>
+    {% endif %}
+
+    {% if top %}{{ head("Sectors: India", "The middle move of each sector's stocks in the last session.") }}
+    {{ bars(top[:4] + (top[-4:] if top|length > 8 else top[4:])) }}
+    <tr><td style="padding:6px 28px 2px;font-family:{{ sans }};font-size:13px;"><a href="{{ base }}/movers/sectors" style="color:#0f766e;font-weight:600;text-decoration:none;">All sectors, with headlines &rarr;</a></td></tr>{% endif %}
+    {% set us = shared.sectors.US.cells %}{% if us %}{{ head("Sectors: US (Nasdaq-100)") }}{{ bars(us[:2] + (us[-2:] if us|length > 4 else us[2:])) }}{% endif %}
+
+    {% if shared.movers.India.up or shared.movers.India.down %}{{ head("Biggest movers, India", "Among the most traded stocks, last session.") }}
+    {% if shared.movers.India.up %}<tr><td style="padding:2px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#166534;font-weight:700;">Rising</td></tr>{{ stocks(shared.movers.India.up) }}{% endif %}
+    {% if shared.movers.India.down %}<tr><td style="padding:12px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#c62828;font-weight:700;">Falling</td></tr>{{ stocks(shared.movers.India.down) }}{% endif %}{% endif %}
+
+    {% if shared.streaks.up or shared.streaks.down %}{{ head("On a weekly streak", "Whole weeks in a row, so single-day noise is filtered out.") }}
+    {% if shared.streaks.up %}<tr><td style="padding:2px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#166534;font-weight:700;">Up</td></tr>{{ stocks(shared.streaks.up) }}{% endif %}
+    {% if shared.streaks.down %}<tr><td style="padding:12px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#c62828;font-weight:700;">Down</td></tr>{{ stocks(shared.streaks.down) }}{% endif %}{% endif %}
+
+    {% if shared.wake %}{{ head("Woke up after a quiet spell", "Flat for about three months, then a strong week. A move after a pause is worth a look, not a conclusion.") }}{{ stocks(shared.wake) }}{% endif %}
+    {% if shared.dip %}{{ head("New dips", "Stocks that were near their yearly high a week ago and have just started to fall.") }}{{ stocks(shared.dip) }}{% endif %}
+
+    {% if shared.news or shared.world %}{{ head("News that broke today", "Last 24 hours, sector news first, then what is moving markets.") }}{{ news(shared.news) }}
+    {% for w in shared.world %}{{ news([{"t": w.item.t, "u": w.item.u, "d": w.item.d, "ago": w.item.ago, "label": w.label}]) }}{% endfor %}{% endif %}
+
+    {% if shared.signals %}{{ head("New bullish chart signals", "A pattern is what a chart did, not what it will do.") }}{{ stocks(shared.signals) }}
+    <tr><td style="padding:6px 28px 2px;font-family:{{ sans }};font-size:13px;"><a href="{{ base }}/movers/patterns" style="color:#0f766e;font-weight:600;text-decoration:none;">All chart patterns &rarr;</a></td></tr>{% endif %}
+
+    {% if shared.insiders %}{% set ins = shared.insiders %}{{ head("US insiders, " ~ ins.day, "Company directors and officers, open-market trades filed with the SEC, in US dollars millions.") }}
+    <tr><td style="padding:0 28px 6px;font-family:{{ sans }};font-size:15px;color:#3d4a47;">Bought <b style="color:#166534;">${{ ins.buy }}m</b> &middot; Sold <b style="color:#c62828;">${{ ins.sell }}m</b>
+      {% for r in ins.sold[:2] %}<div style="padding-top:4px;font-size:13px;color:#5c6764;">Most sold: {{ r.name }} (${{ "%.1f"|format(r.sell) }}m)</div>{% endfor %}{% for r in ins.bought[:2] %}<div style="padding-top:2px;font-size:13px;color:#5c6764;">Most bought: {{ r.name }} (${{ "%.1f"|format(r.buy) }}m)</div>{% endfor %}</td></tr>
+    <tr><td style="padding:2px 28px 2px;font-family:{{ sans }};font-size:13px;"><a href="{{ ins.url }}" style="color:#0f766e;font-weight:600;text-decoration:none;">US insider flows &rarr;</a></td></tr>{% endif %}
+    {% if shared.movers.US.up or shared.movers.US.down %}{{ head("Biggest movers, US") }}{{ stocks(shared.movers.US.up[:3]) }}{{ stocks(shared.movers.US.down[:3]) }}{% endif %}
+
+    {% if shared.funds %}{{ head("Mutual funds that rose this week", "Equity funds, Direct plans, one week's NAV change.") }}
+    {% for f in shared.funds %}<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #ece9df;"><tr><td style="padding:11px 0;font-family:{{ sans }};font-size:15px;line-height:1.4;"><a href="{{ f.url }}" style="color:#11201e;text-decoration:none;font-weight:600;">{{ f.name }}</a></td><td align="right" style="padding:11px 0;white-space:nowrap;">{{ pill(f.move) }}</td></tr></table></td></tr>{% endfor %}
+    <tr><td style="padding:6px 28px 2px;font-family:{{ sans }};font-size:13px;"><a href="{{ base }}/funds/movers" style="color:#0f766e;font-weight:600;text-decoration:none;">Funds on the move &rarr;</a></td></tr>{% endif %}
+
+    {% if shared.events %}{{ head("Coming up", "Dates already on the calendar.") }}
+    {% for e in shared.events %}<tr><td style="padding:0 28px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #ece9df;"><tr><td style="padding:10px 0;font-family:{{ sans }};font-size:14px;line-height:1.45;color:#11201e;"><b>{{ e.title }}</b> <span style="color:#5c6764;">&middot; {{ e.text }}, {{ e.when }}{% if e.expected %} (expected){% endif %}</span></td></tr></table></td></tr>{% endfor %}{% endif %}
+
+    {% set tech, fund = shared.lesson %}
+    {{ head("Learn today", "Two minutes, in plain words.") }}
+    {% for L, kind in ((tech, "Reading charts"), (fund, "Company numbers")) %}
+    <tr><td style="padding:6px 28px 10px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f8f6;border-radius:12px;"><tr><td style="padding:16px 18px;font-family:{{ sans }};">
+      <div style="font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#0f766e;font-weight:700;">{{ kind }}</div>
+      <div style="padding-top:4px;font-family:{{ serif }};font-size:19px;line-height:1.3;color:#11201e;">{{ L.title }}</div>
+      <div style="padding-top:6px;font-size:14.5px;line-height:1.6;color:#3d4a47;">{{ L.body }}</div>
+      <div style="padding-top:8px;font-size:13px;"><a href="{{ base }}{{ L.path }}" style="color:#0f766e;font-weight:600;text-decoration:none;">{{ L.where }} &rarr;</a></div></td></tr></table></td></tr>{% endfor %}
+
+    {% if shared.dark %}{% set k = shared.dark %}{{ head("Looking back: a little-followed stock that climbed", "History from our price data, not a recommendation.") }}
+    <tr><td style="padding:0 28px 6px;font-family:{{ sans }};font-size:15px;line-height:1.6;color:#3d4a47;"><a href="{{ k.url }}" style="color:#11201e;font-weight:700;text-decoration:none;">{{ k.name }}</a> was about &#8377;{{ k.then }} a year ago and is &#8377;{{ k.now }} now, up <b style="color:#166534;">{{ k.ret }}%</b>. On the way it fell as much as {{ k.worst|abs }}% from a peak, so the climb was not smooth. It trades about &#8377;{{ k.turnover }} lakh a day, so it can be hard to buy or sell in size. Past climbs do not repeat on schedule.</td></tr>{% endif %}
+
+    <tr><td style="padding:24px 28px 8px;font-family:{{ sans }};"><div style="font-size:13px;letter-spacing:.12em;text-transform:uppercase;color:#5c6764;font-weight:700;padding-bottom:8px;">Your tools</div>
+      {{ button(base ~ "/watchlist", "Watchlist") }}{{ button(base ~ "/buckets", "Buckets", false) }}{{ button(base ~ "/sip", "SIP calculator", false) }}</td></tr>
+    <tr><td style="padding:14px 28px 28px;font-family:{{ sans }};font-size:12px;line-height:1.6;color:#7a8480;">{{ disclaimer }}<br><br>You get this email because you have a buyDips account. <a href="{{ settings_url }}" style="color:#5c6764;">Turn it off in Settings</a> &middot; <a href="{{ unsubscribe_url }}" style="color:#5c6764;">Unsubscribe from all email</a></td></tr>
+  </table></td></tr>
+</table>
+</td></tr></table>
+</body>
+</html>

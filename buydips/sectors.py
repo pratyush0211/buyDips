@@ -307,7 +307,7 @@ NOTE_SYSTEM = ("You summarise news headlines about one sector of the stock marke
                "Reply with JSON only: {\"points\": [{\"t\": \"...\", \"i\": 3}]}")
 
 
-_JUNK = re.compile(r"stocks? to (buy|watch)|\bbuy now\b|\btop \d+|^list of|\bbest .{0,25} stocks|\bshare price\b|\bhoroscope\b|\((?:ASX|NASDAQ|NYSE|NSEI|BSE|LSE|TSX):|^stock price|official exchange rates|stock analysis|market indices", re.I)      # listicles, tips and auto-made pages, not news
+_JUNK = re.compile(r"stocks? to (buy|watch)|\bbuy now\b|\btop \d+|^list of|\bbest .{0,25} stocks|\bshare price\b|\bhoroscope\b|\b(?:gold|silver|petrol|diesel|lpg|cng)\b[^-]{0,25}\b(?:rate|price)s?\b[^-]{0,12}\btoday\b|\b(?:rate|price)s? today\b|\bpanchang\b|\((?:ASX|NASDAQ|NYSE|NSEI|BSE|LSE|TSX):|^stock price|official exchange rates|stock analysis|market indices", re.I)      # listicles, tips and auto-made pages, not news
 _JUNK_SOURCES = ("simply wall st", "scanx.trade", "stockinvest", "marketbeat", "tradingview", "bank of russia", "zacks")      # sites whose pages are generated for every stock, not reported
 
 

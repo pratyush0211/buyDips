@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import flows, fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import digest, flows, fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1016,6 +1016,28 @@ def create_app() -> Flask:
         if request.form.get("back") == "movers":
             return redirect(url_for("movers_page", emailed="1" if on else None))
         return redirect(url_for("settings", changed="brief_on" if on else "brief_off"))
+
+    @app.route("/settings/digest", methods=["POST"])
+    def settings_digest():
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        on = request.form.get("on") == "1"
+        db.set_digest_email(user["id"], on)
+        return redirect(url_for("settings", changed="digest_on" if on else "digest_off"))
+
+    @app.route("/digest/preview")
+    def digest_preview():
+        """The signed-in person's own copy of today's market email, in the browser, so they can see exactly what is sent (nothing is emailed)."""
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        cache = tracker.load()
+        _subject, _text, html = digest.render(digest.build(user["id"], digest.build_shared(cache=cache), cache))
+        resp = Response(html, mimetype="text/html")
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
 
     @app.route("/settings/alerts", methods=["POST"])
     def settings_alerts():
