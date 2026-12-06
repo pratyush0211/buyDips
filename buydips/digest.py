@@ -223,7 +223,7 @@ def render(d: dict) -> tuple:
 def send_all(send, today: Optional[date] = None, only: Optional[str] = None, limit: Optional[int] = None) -> dict:
     """Send today's email to everyone who has not turned it off and has not had it today. `only`: one address (a test; marks nothing as sent)."""
     day = (today or datetime.now(timezone.utc).date()).isoformat()
-    people = db.users_for_digest("" if only else day)
+    people = db.users_for_digest("never" if only else day)                      # a test send ignores whether they already had today's
     if only:
         people = [u for u in people if u["email"].lower() == only.lower()]
     if limit:

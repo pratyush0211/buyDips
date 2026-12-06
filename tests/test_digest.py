@@ -100,3 +100,12 @@ def test_look_back_picks_a_little_followed_stock_that_climbed_and_says_it_is_his
     shared["dark"] = dark
     html = digest.render(digest.build(db.get_or_create_user("a@x.com")["id"], shared, cache))[2]
     assert "Looking back: a little-followed stock that climbed" in html and "not a recommendation" in html and "hard to buy or sell" in html
+
+
+def test_a_test_send_finds_the_person_even_when_nobody_has_been_sent_anything_yet(client):
+    cache, _ = _cache()
+    db.get_or_create_user("a@x.com")
+    tracker._cache.update(sig="x", checked=10**12, rows=cache)
+    sent = []
+    send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append(to) or True      # noqa: E731
+    assert digest.send_all(send, date(2026, 12, 7), only="A@X.com") == {"people": 1, "sent": 1, "failed": 0} and sent == ["a@x.com"]
