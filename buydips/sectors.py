@@ -287,27 +287,6 @@ def build(cache: Dict[str, dict], sector_of: Dict[str, str], market: str, sort: 
     return {"rows": rows, "covered": covered, "total": total, "as_of": as_of}
 
 
-_built: Dict[tuple, tuple] = {}
-BUILD_KEEP_SECONDS = 600
-
-
-def build_cached(cache: Dict[str, dict], sector_of: Dict[str, str], market: str, sort: str = "1m") -> dict:
-    """build() remembered for ten minutes (it goes through every stock's year of prices, about 50 ms) and handed out as a copy, so a page can add to it.
-    A new load of prices (tracker.generation) or a change in the sector list makes a new answer straight away."""
-    import copy
-    import time
-    key = (market, sort, tracker.generation(), len(sector_of), hash(frozenset(sector_of.items())))
-    now = time.monotonic()
-    hit = _built.get(key)
-    if hit and now - hit[0] < BUILD_KEEP_SECONDS:
-        return copy.deepcopy(hit[1])
-    got = build(cache, sector_of, market, sort)
-    if len(_built) > 24:
-        _built.clear()
-    _built[key] = (now, got)
-    return copy.deepcopy(got)
-
-
 # ---------------------------------------------------------------- the weekly "what the news said" note (the only place AI is used: once a week, headlines in, two lines out)
 
 QUERIES = {                        # what to ask Google News about each sector, per market

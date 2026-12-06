@@ -1479,23 +1479,14 @@ def screen_counts() -> tuple:
     return total, sized
 
 
-FACTS_MEMO_SECONDS = 60
-
-
-def forget_facts() -> None:
-    """Drop what facts_light() remembers (after a change made outside facts_save)."""
-    forget_cache("facts:")
-
-
 def facts_light() -> Dict[str, dict]:
-    """{symbol: {sector, industry, beta, avg_volume, next_earnings}} for every stock whose details are stored: what cards use. Remembered for a minute with the
-    other short-lived reads (a few thousand rows, wanted by most pages); saving details starts it afresh. Callers get their own copy of the dictionary."""
-    def read() -> Dict[str, dict]:
-        with _auto() as conn:
-            rows = conn.execute(select(facts.c.symbol, facts.c.sector, facts.c.industry, facts.c.beta, facts.c.avg_volume, facts.c.next_earnings)
-                                .where(facts.c.updated_at.is_not(None))).mappings().all()
-        return {r["symbol"]: dict(r) for r in rows}
-    return dict(cached("facts:light", FACTS_MEMO_SECONDS, read))
+    """{symbol: {sector, industry, beta, avg_volume, next_earnings}} for every stock whose details are stored: what cards use."""
+    with _auto() as conn:
+        rows = conn.execute(select(facts.c.symbol, facts.c.sector, facts.c.industry, facts.c.beta, facts.c.avg_volume, facts.c.next_earnings)
+                            .where(facts.c.updated_at.is_not(None))).mappings().all()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
 
 
 def facts_todo(symbols, max_age_days: int, limit: int) -> list:
@@ -1514,7 +1505,6 @@ def facts_save(found: Dict[str, dict]) -> None:
     """Store gathered details (replacing older ones for the same stocks), splitting out the few columns that cards read."""
     if not found:
         return
-    forget_facts()                                                        # what facts_light() remembers is out of date
     now = _now()
     rows = []
     for sym, d in found.items():

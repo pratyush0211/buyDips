@@ -44,11 +44,6 @@ def parse_period(args) -> dict:
 # ---- the stored closes, kept in memory (about 5 MB) and reloaded only when the nightly run has saved something new ----
 log = logging.getLogger("buyDips.tracker")
 _cache: Dict[str, object] = {"sig": None, "checked": 0.0, "rows": {}}
-_generation = [0]                                            # goes up each time the loaded prices are replaced, so anything worked out from them knows when to start again
-
-
-def generation() -> int:
-    return _generation[0]
 _lock = threading.Lock()
 CHECK_EVERY = 30.0
 
@@ -74,7 +69,6 @@ def _refresh(blocking: bool = False) -> None:
         if sig != _cache["sig"] or not _cache["rows"]:
             _cache.update(sig=None, rows={})                       # drop the old copy first: two at once is too much memory for a small server
             _cache.update(sig=sig, rows=_read_all(sig))
-            _generation[0] += 1
         _cache["checked"] = time.monotonic()
     except Exception as exc:  # noqa: BLE001  (keep serving the copy we have; try again at the next look)
         log.warning("Market list refresh failed: %s", exc)
@@ -106,7 +100,6 @@ def preload() -> None:
 
 
 def forget() -> None:
-    _generation[0] += 1
     _cache.update(sig=None, checked=0.0, rows={})
 
 

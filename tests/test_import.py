@@ -1,7 +1,5 @@
 """Importing the stocks someone already owns, from a broker's holdings file or pasted names."""
-import gc
 import io
-import warnings
 import zipfile
 
 import pytest
@@ -165,11 +163,8 @@ def test_empty_wrong_and_huge_submissions_get_clear_answers(client):
     assert upload(client, None).status_code == 400
     assert "PDF" in upload(client, b"%PDF-1.4 xx", "h.pdf").get_data(as_text=True)
     assert "couldn't find any stocks" in upload(client, b"Name,Qty,P\nFoo Bar,1,1\n", "h.csv").get_data(as_text=True)
-    with warnings.catch_warnings():                       # Werkzeug's test encoder spools a big upload to a temporary file and never closes it: not ours to fix
-        warnings.simplefilter("ignore", ResourceWarning)
-        assert "too large" in upload(client, b"a" * (importer.MAX_BYTES + 10), "h.csv").get_data(as_text=True)
-        assert upload(client, b"a" * (importer.MAX_BYTES + 400_000), "h.csv").status_code == 413      # refused before it is read
-        gc.collect()
+    assert "too large" in upload(client, b"a" * (importer.MAX_BYTES + 10), "h.csv").get_data(as_text=True)
+    assert upload(client, b"a" * (importer.MAX_BYTES + 400_000), "h.csv").status_code == 413          # refused before it is read
     assert client.post("/watchlist", data={"csrf": "x", "pad": "a" * 70_000}).status_code == 413      # other pages keep the small limit
 
 
