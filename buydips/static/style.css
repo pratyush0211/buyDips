@@ -1333,3 +1333,8 @@ html, body { overflow-x: clip; }
 .sec-feed li { padding: 8px 0; border-top: 1px solid var(--line); } .sec-feed li:first-child { border-top: 0; }
 .sec-feed a { display: block; font: 500 15px/1.4 var(--sans); color: var(--text); text-decoration: none; min-height: 24px; } .sec-feed a:hover { text-decoration: underline; } .sec-feed small { display: block; font: 400 14px/1.4 var(--sans); color: var(--muted); margin-top: 2px; }
 .sec-feed a, .sec-watch li { overflow-wrap: anywhere; }
+.sec-et { font: 500 15px/1.35 var(--sans); } .sec-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; } .sec-tags i { font: 500 14px/1 var(--sans); font-style: normal; padding: 6px 10px; border-radius: 14px; background: var(--surface-2); color: var(--text); }
+.sec-more summary { cursor: pointer; display: inline-flex; align-items: center; min-height: 44px; font: 600 15px var(--sans); color: var(--brand); }
+.sec-latest { margin-top: 18px; } .sec-latest-list { margin-top: 8px; } .sec-latest-list li { padding: 10px 0; } .sec-from { display: inline !important; min-height: 0; color: var(--brand); text-decoration: none; font: 500 14px var(--sans); }
+.sec-today { margin-top: 18px; } .sec-today-grid .sec-block { flex: 1 1 30%; min-height: 84px; position: relative; } .sec-badge { font: 600 14px/1 var(--sans); font-style: normal; align-self: flex-start; padding: 5px 9px; border-radius: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
+.sec-over { margin-top: 26px; }

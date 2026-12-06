@@ -423,7 +423,7 @@ def test_saving_500_prices_is_a_few_statements_not_a_thousand():
 def test_old_prices_are_pruned_and_fresh_ones_kept():
     db.save_quotes([Quote("OLD", 1.0, 1.0, 0, "d"), Quote("NEW", 1.0, 1.0, 0, "d")])
     with db.engine().begin() as c:
-        c.execute(text("update quotes_cache set updated_at = :t where symbol = 'OLD'"), {"t": datetime.utcnow() - timedelta(days=45)})
+        c.execute(text("update quotes_cache set updated_at = :t where symbol = 'OLD'"), {"t": db._now() - timedelta(days=45)})
     assert db.prune_quotes(30) == 1
     assert set(db.quotes_for(["OLD", "NEW"])) == {"NEW"}
 
@@ -695,7 +695,7 @@ class SplitProvider(FakeProvider):
 
 
 def _today():
-    return datetime.utcnow().date()
+    return db._now().date()
 
 
 def _item(bid, symbol="TCS.NS"):

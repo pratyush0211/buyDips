@@ -1,8 +1,16 @@
 import re
 
 import pytest
+from flask.testing import FlaskClient
 
 from buydips import config, db, links, web
+
+
+class BufferedClient(FlaskClient):
+    """A test client that reads each response fully (and so closes the file behind a static file), so tests leave no open files behind."""
+    def open(self, *args, **kwargs):
+        kwargs.setdefault("buffered", True)
+        return super().open(*args, **kwargs)
 
 
 @pytest.fixture()
@@ -11,6 +19,7 @@ def client(monkeypatch):
     monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a) or True)
     app = web.create_app()
     app.testing = True
+    app.test_client_class = BufferedClient
     c = app.test_client()
     c.sent = sent
     return c
@@ -124,6 +133,7 @@ def test_production_refuses_weak_secret_key(monkeypatch):
 def test_login_reports_failure_when_email_cannot_be_sent(monkeypatch):
     monkeypatch.setattr(web, "send_email", lambda *a, **k: False)
     app = web.create_app(); app.testing = True
+    app.test_client_class = BufferedClient
     c = app.test_client()
     r = c.post("/login", data={"email": "a@x.com", "csrf": csrf(c)})
     assert r.status_code == 503 and "on our side" in r.get_data(as_text=True)
@@ -565,8 +575,8 @@ def test_a_daily_cap_on_first_time_addresses_leaves_existing_people_able_to_sign
     monkeypatch.setattr(web, "send_email", lambda *a, **k: sent.append(a[0]) or True)
     old = db.get_or_create_user("old@x.com")
     with db.engine().begin() as c:                                                           # someone who joined long ago and has signed in before
-        c.execute(db.users.update().where(db.users.c.id == old["id"]).values(first_signin_at=db.datetime.utcnow(),
-                                                                              created_at=db.datetime.utcnow() - db.timedelta(days=30)))
+        c.execute(db.users.update().where(db.users.c.id == old["id"]).values(first_signin_at=db._now(),
+                                                                              created_at=db._now() - db.timedelta(days=30)))
     assert [send_login(client, f"n{i}@x.com", ip=f"5.5.5.{i}").status_code for i in range(4)] == [200, 200, 429, 429]
     r = send_login(client, "old@x.com", ip="7.7.7.7")
     assert r.status_code == 200 and "old@x.com" in sent                                       # a returning person gets through
@@ -630,7 +640,7 @@ def test_the_daily_cap_counts_real_sign_ups_too(client, monkeypatch):
         send_login(client, f"real{i}@x.com", ip=f"6.6.6.{i}")
         u = db.get_or_create_user(f"real{i}@x.com")
         with db.engine().begin() as c:
-            c.execute(db.users.update().where(db.users.c.id == u["id"]).values(first_signin_at=db.datetime.utcnow()))
+            c.execute(db.users.update().where(db.users.c.id == u["id"]).values(first_signin_at=db._now()))
     assert send_login(client, "third@x.com", ip="6.6.6.9").status_code == 429                # they still count against the day's allowance
 
 

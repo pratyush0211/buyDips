@@ -684,6 +684,71 @@ def _sectors_card(m: dict) -> Image.Image:
     return img.resize((W, H), Image.LANCZOS)
 
 
+def _mix(a: str, b: str, t: float) -> str:
+    """Colour a blended toward colour b by t (0 to 1), as a hex string."""
+    ca, cb = [int(a[i:i + 2], 16) for i in (1, 3, 5)], [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(ca, cb))
+
+
+def _wrap2(text: str, limit: int) -> list:
+    """Split a name into at most two lines of about `limit` characters, at spaces."""
+    words, lines, cur = text.split(), [], ""
+    for w in words:
+        if cur and len(cur) + 1 + len(w) > limit and len(lines) < 1:
+            lines.append(cur)
+            cur = w
+        else:
+            cur = f"{cur} {w}".strip()
+    lines.append(cur if len(cur) <= limit + 4 else cur[:limit + 3] + "…")
+    return lines[:2]
+
+
+def _today_card(m: dict) -> Image.Image:
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 40, 48)
+    _wordmark(d, 120, 80, 44)
+    _t(d, (W - 60, 62), m["market_line"], font("Geist-Medium.ttf", 26), MUTED, anchor="rm")
+    _t(d, (60, 150), "What's happening today", font("Geist-Bold.ttf", 46), INK, anchor="lm")
+    _t(d, (60, 196), m["sub"], font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+    rows = m["rows"][:20]
+    cols = 5
+    gap, left, top, bottom = 12, 60, 232, H - 56
+    n_rows = max(1, -(-len(rows) // cols))
+    tw = (W - 2 * left - gap * (cols - 1)) / cols
+    th = (bottom - top - gap * (n_rows - 1)) / n_rows
+    big = max((abs(v) for _, v, _ in rows), default=1.0) or 1.0
+    nf, vf, bf = font("Geist-Medium.ttf", 18), font("Geist-Bold.ttf", 26), font("Geist-Medium.ttf", 16)
+    for i, (name, v, news) in enumerate(rows):
+        x0, y0 = left + (i % cols) * (tw + gap), top + (i // cols) * (th + gap)
+        base = UP if v >= 0 else DOWN
+        _box(d, x0, y0, x0 + tw, y0 + th, 14, _mix("#ffffff", base, 0.10 + 0.42 * min(1.0, abs(v) / big)))
+        for j, line in enumerate(_wrap2(name, 19)):
+            _t(d, (x0 + 14, y0 + 17 + j * 20), line, nf, INK, anchor="lm")
+        _t(d, (x0 + 14, y0 + th - 17), f"{v:+.1f}%", vf, base, anchor="lm")
+        if news:
+            _t(d, (x0 + tw - 14, y0 + th - 17), f"{news} news", bf, INK, anchor="rm")
+    _t(d, (60, H - 22), "buydips.in/movers/sectors  ·  Middle move of each sector's stocks at the last close. Past moves, not a forecast", font("Geist-Medium.ttf", 19), MUTED, anchor="lm")
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_today(model: dict) -> bytes:
+    """PNG of today's sector heat map. `model`: market_line, sub, rows [(sector name, median move percent, headlines)] best first."""
+    key = repr(("today", model["market_line"], model["sub"], tuple((n, round(v, 1), c) for n, v, c in model["rows"])))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    buf = io.BytesIO()
+    _today_card(model).save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data
+
+
 def render_sectors(model: dict) -> bytes:
     """PNG of the sector scoreboard. `model`: market_line, sub, rows [(sector name, median move percent)] best first."""
     key = repr(("sectors", model["market_line"], model["sub"], tuple((n, round(v, 1)) for n, v in model["rows"])))

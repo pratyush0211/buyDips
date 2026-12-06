@@ -69,7 +69,7 @@ from tests.test_web import client, sign_in  # noqa: F401,E402
 
 
 def _history(sym, start=100.0, step=0.5, n=80):
-    today = datetime.utcnow().date()
+    today = db._now().date()
     rows = [[(today - timedelta(days=n - 1 - i)).isoformat(), round(start + step * i, 2)] for i in range(n)]
     db.save_perf({sym: {"last_date": rows[-1][0], "last_price": rows[-1][1], "r1w": 1.0, "r1m": 2.0, "r3m": 3.0, "r1y": 10.0, "from_high": 0.0,
                         "series": json.dumps(rows), "signals": "[]"}})
@@ -83,8 +83,8 @@ def _bucket(client, quotes=True):
     db.add_bucket_items(bid, [("TCS.NS", 110.0), ("INFY.NS", 130.0)], limit=25)
     from sqlalchemy import update
     with db.engine().begin() as c:
-        c.execute(update(db.bucket_items).values(added_at=datetime.utcnow() - timedelta(days=40)))
-        c.execute(update(db.buckets).values(created_at=datetime.utcnow() - timedelta(days=40)))
+        c.execute(update(db.bucket_items).values(added_at=db._now() - timedelta(days=40)))
+        c.execute(update(db.buckets).values(created_at=db._now() - timedelta(days=40)))
     _history("TCS.NS"), _history("INFY.NS", 120.0, 0.4)
     if quotes:
         db.save_quotes([Quote("TCS.NS", 143.0, 142.0, 0, "2026-12-03"), Quote("INFY.NS", 143.0, 142.0, 0, "2026-12-03")])

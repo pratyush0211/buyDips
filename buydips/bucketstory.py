@@ -2,7 +2,7 @@
 "if you had put in X" figure. Everything works from the daily closes already stored for followed stocks, so none of it asks Yahoo for anything.
 Pure functions, so they are easy to test."""
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Dict, List, Optional, Tuple
 
 Point = Tuple[str, float]
@@ -107,7 +107,7 @@ def invested(amount: float, moves: List[Optional[float]]) -> Optional[dict]:
 
 def age_text(created: datetime, now: Optional[datetime] = None) -> str:
     """'Created 12 Nov 2026 · 22 days ago'."""
-    now = now or datetime.utcnow()
+    now = now or datetime.now(timezone.utc).replace(tzinfo=None)
     days = max(0, (now.date() - created.date()).days)
     ago = "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago" if days < 60 else f"{days // 30} months ago"
     return f"Created {created.strftime('%d %b %Y')} · {ago}"

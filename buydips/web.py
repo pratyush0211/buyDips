@@ -112,7 +112,7 @@ def _starting_prices(symbols: list) -> dict:
     out, missing = {}, []
     for s in symbols:
         c = cached.get(s)
-        if c and datetime.utcnow() - c["updated_at"] < timedelta(hours=6):
+        if c and db._now() - c["updated_at"] < timedelta(hours=6):
             out[s] = c["price"]
         else:
             missing.append(s)
@@ -1321,7 +1321,7 @@ def create_app() -> Flask:
         return "&".join(f"{k}={val}" for k, val in q), v["base"]["name"], summary[:240]
 
     def _ago(when) -> str:
-        secs = max(0, (datetime.utcnow() - when).total_seconds())
+        secs = max(0, (db._now() - when).total_seconds())
         if secs < 90:
             return "just now"
         if secs < 3600:
@@ -1710,7 +1710,7 @@ def create_app() -> Flask:
 
     def _sectors_data(args):
         market = args.get("m") if args.get("m") in ("India", "US") else "India"
-        period = args.get("p") if args.get("p") in sectormod.BY_KEY else "1m"
+        period = args.get("p") if args.get("p") in sectormod.BY_KEY and args.get("p") != "1d" else "1m"
         details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
         return market, period, sectormod.build(tracker.load(), sectormod.sector_map(market, details), market, period)
 
@@ -1734,7 +1734,12 @@ def create_app() -> Flask:
             r["news"] = (news.get(r["key"]) or {}).get("points", [])
             r["gov"] = (gov.get(r["key"]) or {}).get("points", [])
             r["watch"] = [d for d in drivers if r["sector"] in d["raws"]]
-        resp = app.make_response(render_template("sectors.html", coming=coming, drivers=drivers, user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
+        latest = sectormod.top_news(rows)
+        today_rows = sorted([r for r in rows if r["stats"].get("1d")], key=lambda r: r["stats"]["1d"]["med"], reverse=True)
+        today_up = sum(1 for r in today_rows if r["stats"]["1d"]["med"] > 0)
+        feed_day = max([v["week"] for v in news.values()] or [""])
+        feed_text = datetime.fromisoformat(feed_day).strftime("%-d %b %Y") if feed_day else ""
+        resp = app.make_response(render_template("sectors.html", today_rows=today_rows, today_up=today_up, coming=coming, drivers=drivers, latest=latest, feed_text=feed_text, user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
                                                  plabel=sectormod.BY_KEY[period][2], up=up, S=sectormod, steady_up=[r for r in rows if r["steady"] == "up"],
                                                  steady_down=[r for r in rows if r["steady"] == "down"]))
         resp.headers["Cache-Control"] = "private, no-store"
@@ -1747,8 +1752,17 @@ def create_app() -> Flask:
         if not data["rows"]:
             abort(404)
         nice = datetime.fromisoformat(data["as_of"]).strftime("%-d %b %Y") if data["as_of"] else ""
-        png = card.render_sectors({"market_line": "India" if market == "India" else "US (Nasdaq-100)", "sub": f"Over {sectormod.BY_KEY[period][2]}" + (f", to {nice}" if nice else ""),
-                                   "rows": [(r["name"], r["stats"][period]["med"]) for r in data["rows"]]})
+        label = "India" if market == "India" else "US (Nasdaq-100)"
+        if request.args.get("p") == "today":                          # today's heat map: the last session's move, with a count where a sector has headlines
+            news = db.sector_notes_latest(sectormod.tag(market, "n"))
+            rows = sorted([r for r in data["rows"] if r["stats"].get("1d")], key=lambda r: r["stats"]["1d"]["med"], reverse=True)
+            if not rows:
+                abort(404)
+            png = card.render_today({"market_line": label, "sub": f"Last session's move{', ' + nice if nice else ''}",
+                                     "rows": [(r["name"], r["stats"]["1d"]["med"], len((news.get(r["key"]) or {}).get("points", []))) for r in rows]})
+        else:
+            png = card.render_sectors({"market_line": label, "sub": f"Over {sectormod.BY_KEY[period][2]}" + (f", to {nice}" if nice else ""),
+                                       "rows": [(r["name"], r["stats"][period]["med"]) for r in data["rows"]]})
         resp = Response(png, mimetype="image/png")
         resp.headers["Cache-Control"] = "public, max-age=1800"
         return resp

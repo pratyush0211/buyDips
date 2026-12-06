@@ -16,10 +16,27 @@
     <p>Which sectors did well and which did not{% if as_of_text %}, to {{ as_of_text }}{% endif %}. What already happened, nothing guessed.</p>
   </header>
   <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US (Nasdaq-100)")) %}<a href="/movers/sectors?m={{ k }}&amp;p={{ p }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-  <nav class="gs-chips" aria-label="Period">{% for k, n, short, label in periods %}<a href="/movers/sectors?m={{ m }}&amp;p={{ k }}"{% if p == k %} aria-current="true"{% endif %}>{{ short }}</a>{% endfor %}</nav>
   {% if not data.rows %}
   <p class="mv-calm">{% if data.total %}Sector details are still being gathered for these stocks ({{ data.covered }} of {{ data.total }} so far). Check back in a few days.{% else %}The market list is still being loaded. Check back soon.{% endif %}</p>
   {% else %}
+  {% if today_rows %}<section class="sec-today" aria-labelledby="sec-today-h">
+    <h2 class="sip-h" id="sec-today-h">What's happening today</h2>
+    <p class="sip-hint">How each sector moved in the last session{% if as_of_text %} ({{ as_of_text }}){% endif %}: <b>{{ today_up }} of {{ today_rows|length }}</b> rose. The number on a tile is how many fresh headlines we have for that sector. One day is a small sample, so read it as a snapshot. Tap a tile for the details.</p>
+    <div class="sec-blocks sec-today-grid">{% for r in today_rows %}{% set st = r.stats["1d"] %}<a class="sec-block t1 tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}" data-open><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b>{% if r.news %}<em class="sec-badge">{{ r.news|length }} news</em>{% endif %}</a>{% endfor %}</div>
+    <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/movers/sectors/card.png?m={{ m }}&amp;p=today" data-url="{{ base_url }}/movers/sectors?m={{ m }}" data-title="What's happening in {{ 'Indian' if m == 'India' else 'US' }} sectors today" aria-label="Share today's sector heat map as a picture">{{ share_icon() }} Share today</button><p class="fine" data-share-status role="status"></p></div>
+  </section>
+
+{% endif %}
+  {% if latest %}<section class="sec-latest" aria-labelledby="sec-latest-h">
+    <h2 class="sip-h" id="sec-latest-h">Latest sector news</h2>
+    <p class="sip-hint">Headlines from Google News, refreshed every day{% if feed_text %} (last on {{ feed_text }}){% endif %}. Listed as published, with links. We do not rate them or say what they mean for prices.</p>
+    <ul class="sec-feed sec-latest-list">{% for h in latest[:4] %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small><a class="sec-from" href="#s-{{ h.key }}">{{ h.sector }}</a> &middot; {{ h.d }}{% if h.w %} &middot; {{ h.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][h.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>
+    {% if latest|length > 4 %}<details class="sec-more"><summary>Show {{ latest|length - 4 }} more headlines</summary><ul class="sec-feed sec-latest-list">{% for h in latest[4:] %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small><a class="sec-from" href="#s-{{ h.key }}">{{ h.sector }}</a> &middot; {{ h.d }}{% if h.w %} &middot; {{ h.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][h.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul></details>{% endif %}
+  </section>
+
+{% endif %}
+  <h2 class="sip-h sec-over" id="sec-over-h">Over time</h2>
+  <nav class="gs-chips" aria-label="Period">{% for k, n, short, label in periods %}<a href="/movers/sectors?m={{ m }}&amp;p={{ k }}"{% if p == k %} aria-current="true"{% endif %}>{{ short }}</a>{% endfor %}</nav>
   <section class="sec-hero" aria-label="Summary">
     <div class="sec-hero-in"><small>Leading, {{ plabel }}</small><b>{{ data.rows[0].name }}</b><span class="tone-up">{{ "%+.1f"|format(data.rows[0].stats[p].med) }}%</span></div>
     <div class="sec-hero-in"><small>Lagging, {{ plabel }}</small><b>{{ data.rows[-1].name }}</b><span class="tone-{{ 'up' if data.rows[-1].stats[p].med >= 0 else 'down' }}">{{ "%+.1f"|format(data.rows[-1].stats[p].med) }}%</span></div>
@@ -46,7 +63,9 @@
   {% if coming.events or coming.due %}<section class="sec-coming" aria-labelledby="sec-coming-h">
     <h2 class="sip-h" id="sec-coming-h">What is coming up</h2>
     <p class="sip-hint">Dates already on the calendar. These are facts about when things happen, not a guess at what the market will do.</p>
-    {% if coming.events %}<ul class="sec-events">{% for e in coming.events %}<li><b>{{ e.text }}</b> <span class="sec-when">{{ e.when }}</span><a href="{{ e.source }}" rel="noopener" target="_blank">{{ e.title }}</a><small>{{ e.note }}</small></li>{% endfor %}</ul>{% endif %}
+    {% macro ev(e) %}<li><b>{{ e.text }}</b> <span class="sec-when">{{ e.when }}{% if e.expected %} &middot; expected{% endif %}</span>{% if e.source %}<a href="{{ e.source }}" rel="noopener" target="_blank">{{ e.title }}</a>{% else %}<span class="sec-et">{{ e.title }}</span>{% endif %}<small>{{ e.note }}</small>{% if e.sectors %}<span class="sec-tags">{% for t in e.sectors %}<i>{{ t }}</i>{% endfor %}</span>{% endif %}</li>{% endmacro %}
+    {% if coming.events %}<ul class="sec-events">{% for e in coming.events[:5] %}{{ ev(e) }}{% endfor %}</ul>
+    {% if coming.events|length > 5 %}<details class="sec-more"><summary>Show {{ coming.events|length - 5 }} more dates</summary><ul class="sec-events">{% for e in coming.events[5:] %}{{ ev(e) }}{% endfor %}</ul></details>{% endif %}{% endif %}
     {% set dues = data.rows|selectattr("due")|list %}{% if dues %}<p class="sec-due-h">Companies reporting results in the next two weeks</p>
     <ul class="sec-due">{% for r in dues|sort(attribute="due", reverse=True) %}<li><a href="#s-{{ r.key }}"><span>{{ r.name }}</span><b>{{ r.due }}</b></a></li>{% endfor %}</ul>{% endif %}
   </section>
@@ -74,7 +93,7 @@
         <ul class="sec-watch">{% for d in r.watch %}<li>{{ d.name }} <b class="tone-{{ d.tone }}">{{ d.text }}</b> over {{ plabel }}</li>{% endfor %}</ul>{% endif %}
         {% if r.gov %}<h3 class="hold-h">From the government and regulators</h3>
         <ul class="sec-feed">{% for g in r.gov %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
-        {% if r.news %}<h3 class="hold-h">Latest headlines</h3>
+        {% if r.news %}<h3 class="hold-h">Latest headlines{% if feed_text %} (to {{ feed_text }}){% endif %}</h3>
         <ul class="sec-feed">{% for g in r.news %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>
         <p class="fine">Headlines and announcements are listed as published, with links. We do not rate them or say what they mean for prices.</p>{% endif %}
       </div>
@@ -85,3 +104,4 @@
   <p class="fine tight">Each figure is the middle (median) move of the sector's stocks, so one big winner or loser cannot swing it. Based on {{ data.covered }} of the {{ data.total }} actively traded {{ "Indian" if m == "India" else "US" }} stocks we follow whose sector we know; thinly traded and penny stocks, and stocks with a split-like jump, are left out. {% if m == 'India' %}Sectors follow NSE's industry list for the 500 biggest companies.{% else %}Sectors are Yahoo Finance's.{% endif %} Past moves, not a forecast. Information only, not advice.</p>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ static('sectors.js') }}" defer></script>{% endblock %}

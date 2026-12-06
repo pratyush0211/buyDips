@@ -866,7 +866,7 @@ def test_stored_prices_show_at_once_while_stale_ones_refresh_in_the_background(c
     seed_prices("TCS.NS", 4, 4, 4)
     from datetime import datetime, timedelta
     with db.engine().begin() as c:                                                           # make the stored prices a day old
-        c.execute(db.perf_cache.update().values(updated_at=datetime.utcnow() - timedelta(days=1)))
+        c.execute(db.perf_cache.update().values(updated_at=db._now() - timedelta(days=1)))
     import time
     t0 = time.time()
     html = client.get("/movers/streaks").get_data(as_text=True)

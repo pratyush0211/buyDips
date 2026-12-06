@@ -1,8 +1,142 @@
 [
- {"date": "2026-12-09", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's December meeting. Interest rates matter most for banks, property and growth companies.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
- {"date": "2027-01-27", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's January meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
- {"date": "2027-03-17", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's March meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
- {"date": "2027-04-28", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's April meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
- {"date": "2027-02-05", "market": "India", "title": "RBI interest-rate decision", "note": "Last day of the RBI's February meeting (3 to 5 February). Rates matter most for banks, property, autos and other borrowers.", "source": "https://www.rbi.org.in/scripts/Annualpolicy.aspx"},
- {"date": "2027-02-01", "market": "India", "title": "Union Budget (usually presented on 1 February)", "note": "Tax and spending announcements often move infrastructure, defence, consumer and financial companies. Date as usually scheduled; the government confirms it.", "source": "https://www.indiabudget.gov.in"}
+ {
+  "date": "2026-12-09",
+  "market": "US",
+  "title": "US Federal Reserve rate decision",
+  "note": "Second day of the Fed's December meeting. Interest rates matter most for banks, property and growth companies.",
+  "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "sectors": [
+   "Financial Services",
+   "Real Estate",
+   "Technology"
+  ]
+ },
+ {
+  "date": "2027-01-27",
+  "market": "US",
+  "title": "US Federal Reserve rate decision",
+  "note": "Second day of the Fed's January meeting.",
+  "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "sectors": [
+   "Financial Services",
+   "Real Estate",
+   "Technology"
+  ]
+ },
+ {
+  "date": "2027-03-17",
+  "market": "US",
+  "title": "US Federal Reserve rate decision",
+  "note": "Second day of the Fed's March meeting.",
+  "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "sectors": [
+   "Financial Services",
+   "Real Estate",
+   "Technology"
+  ]
+ },
+ {
+  "date": "2027-04-28",
+  "market": "US",
+  "title": "US Federal Reserve rate decision",
+  "note": "Second day of the Fed's April meeting.",
+  "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+  "sectors": [
+   "Financial Services",
+   "Real Estate",
+   "Technology"
+  ]
+ },
+ {
+  "date": "2027-02-05",
+  "market": "India",
+  "title": "RBI interest-rate decision",
+  "note": "Last day of the RBI's February meeting (3 to 5 February). Rates matter most for banks, property, autos and other borrowers.",
+  "source": "https://www.rbi.org.in/scripts/Annualpolicy.aspx",
+  "sectors": [
+   "Financials",
+   "Real estate",
+   "Autos"
+  ]
+ },
+ {
+  "date": "2027-02-01",
+  "market": "India",
+  "title": "Union Budget (usually presented on 1 February)",
+  "note": "Tax and spending announcements often move infrastructure, defence, consumer and financial companies. Date as usually scheduled; the government confirms it.",
+  "source": "https://www.indiabudget.gov.in",
+  "sectors": [
+   "Capital goods",
+   "Construction",
+   "Consumer: everyday goods",
+   "Financials"
+  ]
+ },
+ {
+  "date": "2026-12-25",
+  "market": "India",
+  "title": "Indian stock markets closed (Christmas)",
+  "note": "No trading on NSE and BSE.",
+  "sectors": [
+   "All sectors"
+  ]
+ },
+ {
+  "date": "2027-01-26",
+  "market": "India",
+  "title": "Indian stock markets closed (Republic Day)",
+  "note": "No trading on NSE and BSE.",
+  "sectors": [
+   "All sectors"
+  ]
+ },
+ {
+  "date": "2027-01-11",
+  "market": "India",
+  "title": "Third-quarter results season begins",
+  "note": "The big IT companies usually report first, around the second week of January. Banks, then other sectors, follow through February. Exact dates are set by each company.",
+  "sectors": [
+   "Technology",
+   "Financials"
+  ],
+  "expected": true
+ },
+ {
+  "date": "2026-12-25",
+  "market": "US",
+  "title": "US stock markets closed (Christmas)",
+  "note": "No trading on the NYSE and Nasdaq.",
+  "sectors": [
+   "All sectors"
+  ]
+ },
+ {
+  "date": "2027-01-01",
+  "market": "US",
+  "title": "US stock markets closed (New Year's Day)",
+  "note": "No trading on the NYSE and Nasdaq.",
+  "sectors": [
+   "All sectors"
+  ]
+ },
+ {
+  "date": "2027-01-18",
+  "market": "US",
+  "title": "US stock markets closed (Martin Luther King Jr. Day)",
+  "note": "No trading on the NYSE and Nasdaq.",
+  "sectors": [
+   "All sectors"
+  ]
+ },
+ {
+  "date": "2027-01-13",
+  "market": "US",
+  "title": "Fourth-quarter earnings season begins",
+  "note": "The big banks usually report first, around the second week of January, then technology and other sectors. Exact dates are set by each company.",
+  "sectors": [
+   "Financial Services",
+   "Technology"
+  ],
+  "expected": true
+ }
 ]

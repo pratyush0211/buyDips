@@ -10,7 +10,7 @@ from contextlib import contextmanager
 import hashlib
 import secrets
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
 from sqlalchemy import event, exc
@@ -474,7 +474,7 @@ def _migrate() -> None:
 
 
 def _now() -> datetime:
-    return datetime.utcnow()
+    return datetime.now(timezone.utc).replace(tzinfo=None)                  # naive UTC, as stored (datetime.utcnow() is deprecated)
 
 
 def normalize_email(email: str) -> str:

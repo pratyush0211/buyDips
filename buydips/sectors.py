@@ -45,24 +45,92 @@ def _load_events() -> list:
 
 EVENTS = _load_events()
 RESULTS_DAYS = 14
+HORIZON_DAYS = 75
+SHOWN_AT_FIRST = 5
+
+# Things that come round every month or season on a known pattern. Their dates are "expected" (the agencies move them by a day or two), and the page says so.
+# (title, note, which sectors it usually matters to). Sector names are the page's own friendly names, or "All sectors".
+_RECURRING = {
+    "India": {
+        "first": ("Monthly sales and business figures", "Carmakers report last month's sales, and the GST collection and factory-activity (PMI) figures come out around the 1st.", ["Autos", "Consumer durables", "Capital goods"]),
+        "cpi": ("India's inflation figure for last month", "Inflation affects what the RBI does with interest rates, and so banks, property and consumer companies.", ["Financials", "Real estate", "Consumer: everyday goods"]),
+        "trade": ("India's trade figures for last month", "Exports and imports, which matter for IT, chemicals, textiles and oil.", ["Technology", "Chemicals", "Textiles", "Oil and gas"]),
+        "iip": ("India's factory output for last month", "How much industry produced, which matters for capital goods, metals and cement.", ["Capital goods", "Metals and mining", "Cement and materials"]),
+        "expiry": ("Monthly futures and options expiry", "The day the month's derivative contracts end. Trading can be busier and swingier.", ["All sectors"]),
+    },
+    "US": {
+        "jobs": ("US jobs report for last month", "How many jobs were added, which shapes what people expect the Fed to do with interest rates.", ["All sectors"]),
+        "cpi": ("US inflation figure for last month", "Inflation affects what the Fed does with interest rates, and so banks, property and growth companies.", ["Financial Services", "Real Estate", "Technology"]),
+        "witch": ("Quarterly options and futures expiry", "Contracts on the big indexes end on the same day, so trading can be heavy.", ["All sectors"]),
+    },
+}
 
 
-def upcoming(today, market: str, sector_of: Dict[str, str], next_dates: Dict[str, Optional[str]], limit: int = 3) -> dict:
-    """What is scheduled, as facts and not predictions: the next few rate decisions and budgets for this market (from sectordata/events.json) and, for each sector,
-    how many of its stocks report results in the next two weeks (from the stored next-results dates)."""
+def _nth_weekday(year: int, month: int, weekday: int, n: int):
+    """The n-th (1 = first, -1 = last) given weekday (Monday = 0) of a month."""
+    import calendar
+    from datetime import date
+    days = [d for d in range(1, calendar.monthrange(year, month)[1] + 1) if date(year, month, d).weekday() == weekday]
+    return date(year, month, days[n - 1] if n > 0 else days[-1])
+
+
+def recurring(today, market: str) -> list:
+    """Dated events from the patterns above, for the next HORIZON_DAYS, each marked expected. Nothing here is a forecast of what the market will do."""
+    from datetime import date, timedelta
+    out = []
+    end = today + timedelta(days=HORIZON_DAYS)
+    for k in range(4):
+        y, m = today.year + (today.month - 1 + k) // 12, (today.month - 1 + k) % 12 + 1
+        rules = _RECURRING[market]
+        picks = []
+        if market == "India":
+            picks = [("first", date(y, m, 1)), ("cpi", date(y, m, 12)), ("trade", date(y, m, 15)), ("iip", date(y, m, 28)), ("expiry", _nth_weekday(y, m, 1, -1))]
+        else:
+            picks = [("jobs", _nth_weekday(y, m, 4, 1)), ("cpi", date(y, m, 13))] + ([("witch", _nth_weekday(y, m, 4, 3))] if m in (3, 6, 9, 12) else [])
+        closed = {e["date"] for e in EVENTS if e.get("market") == market and "closed" in e.get("title", "")}
+        for key, d in picks:
+            if key == "expiry":
+                while d.isoformat() in closed:                                       # expiry falls on a holiday: the day before
+                    d -= timedelta(days=1)
+            elif key == "jobs":
+                while d.isoformat() in closed:                                       # the first Friday is a holiday: the next Friday
+                    d += timedelta(days=7)
+            else:
+                while d.weekday() >= 5 or d.isoformat() in closed:                   # a figure due on a weekend or a market holiday comes the next working day
+                    d += timedelta(days=1)
+            if today <= d <= end:
+                title, note, sectors = rules[key]
+                out.append({"date": d.isoformat(), "market": market, "title": title, "note": note, "sectors": sectors, "expected": True})
+    return out
+
+
+def _load_events() -> list:
+    try:
+        return json.loads((DATA / "events.json").read_text())
+    except (OSError, ValueError):
+        return []
+
+
+EVENTS = _load_events()
+
+
+def upcoming(today, market: str, sector_of: Dict[str, str], next_dates: Dict[str, Optional[str]], limit: int = 14) -> dict:
+    """What is scheduled, as facts and not predictions: dated events for this market (confirmed ones from sectordata/events.json, the monthly and seasonal ones
+    from patterns, marked expected) and, for each sector, how many of its stocks report results in the next two weeks (from the stored next-results dates)."""
     from datetime import date, timedelta
     events = []
-    for e in EVENTS:
+    for e in EVENTS + recurring(today, market):
         if e.get("market") != market:
             continue
         try:
             d = date.fromisoformat(e["date"])
         except (KeyError, ValueError):
             continue
-        if today <= d <= today + timedelta(days=75):
+        if today <= d <= today + timedelta(days=HORIZON_DAYS):
             days = (d - today).days
-            events.append({**e, "day": d, "when": "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days", "text": f"{d.day} {d.strftime('%B %Y')}"})
-    events.sort(key=lambda e: e["day"])
+            events.append({**e, "day": d, "when": "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days",
+                           "text": f"{d.day} {d.strftime('%B %Y')}" if not e.get("expected") else f"Around {d.day} {d.strftime('%B %Y')}"})
+    events.sort(key=lambda e: (e["day"], not e.get("source")))
     due: Dict[str, int] = {}
     for sym, sector in sector_of.items():
         nxt = next_dates.get(sym)
@@ -84,6 +152,9 @@ def sector_map(market: str, from_details: Dict[str, str]) -> Dict[str, str]:
 
 PERIODS = (("1w", 5, "1W", "1 week"), ("1m", 21, "1M", "1 month"), ("3m", 63, "3M", "3 months"), ("6m", 126, "6M", "6 months"), ("1y", 250, "1Y", "1 year"))
 BY_KEY = {k: (n, short, label) for k, n, short, label in PERIODS}
+BY_KEY["1d"] = (1, "Today", "today")      # the last session: for the "what's happening today" heat map (not one of the period chips)
+ALL_KEYS = [k for k, *_ in PERIODS] + ["1d"]
+PERIOD_ITEMS = [(k, (n, short, label)) for k, n, short, label in PERIODS]
 MIN_STOCKS = 5                     # a sector with fewer stocks than this (for a period) is not summarised: three stocks are not "a sector"
 MIN_YEAR_CLOSES = 240              # a stock needs about a full year of closes to count in the 1-year column
 NAMES = {                          # Yahoo's sector -> (what we call it, what is in it)
@@ -177,8 +248,8 @@ def build(cache: Dict[str, dict], sector_of: Dict[str, str], market: str, sort: 
         if not sector:
             continue
         covered += 1
-        per = groups.setdefault(sector, {k: [] for k, *_ in PERIODS})
-        for k, *_ in PERIODS:
+        per = groups.setdefault(sector, {k: [] for k in ALL_KEYS})
+        for k in ALL_KEYS:
             ret = _move(c, k)
             if ret is not None:
                 per[k].append((ret, sym, item["name"]))
@@ -187,7 +258,7 @@ def build(cache: Dict[str, dict], sector_of: Dict[str, str], market: str, sort: 
     rows = []
     for sector, per in groups.items():
         stats = {}
-        for k, *_ in PERIODS:
+        for k in ALL_KEYS:
             moves = per[k]
             stats[k] = {"med": statistics.median(m[0] for m in moves), "up": round(100 * sum(1 for m in moves if m[0] > 0) / len(moves)), "n": len(moves)} if len(moves) >= MIN_STOCKS else None
         if stats[sort] is None:
@@ -205,7 +276,7 @@ def build(cache: Dict[str, dict], sector_of: Dict[str, str], market: str, sort: 
     top = max((abs(r["stats"][sort]["med"]) for r in rows), default=1.0) or 1.0
     for r in rows:
         r["bar"] = round(abs(r["stats"][sort]["med"]) / top * 100, 1)
-    for k, *_ in PERIODS:                                    # how strong each cell is compared with the rest of its column: 1 (faint) to 3 (strong), for the colour
+    for k in ALL_KEYS:                                       # how strong each cell is compared with the rest of its column: 1 (faint) to 3 (strong), for the colour
         col = max((abs(r["stats"][k]["med"]) for r in rows if r["stats"][k]), default=1.0) or 1.0
         for r in rows:
             if r["stats"][k]:
@@ -278,7 +349,10 @@ def fetch_headlines(query: str, market: str, days: int = 7, limit: int = HEADLIN
             if not title or not link.startswith("https://") or title.lower() in seen or (cap == 160 and _JUNK.search(title)):
                 continue
             seen.add(title.lower())
-            out.append({"title": title[:cap], "url": link, "source": " ".join((it.findtext("source") or "").split())[:40], "when": _rss_date(it.findtext("pubDate"))})
+            src = " ".join((it.findtext("source") or "").split())[:40]
+            if src and title.endswith(f" - {src}"):                                  # Google News adds the outlet to the title; we show it separately
+                title = title[:-len(src) - 3]
+            out.append({"title": title[:cap], "url": link, "source": src, "when": _rss_date(it.findtext("pubDate"))})
             if len(out) >= limit:
                 break
         return out
@@ -436,25 +510,29 @@ def fetch_gov(market: str, sector: str, fetch=fetch_headlines, official=fetch_of
     return sorted(got, key=lambda x: x["when"], reverse=True)[:GOV_PER_SECTOR]
 
 
-def weekly_feeds(today=None, fetch=fetch_headlines, official=fetch_official, force: bool = False, pause: float = 0.7) -> dict:
-    """Once a week, for every sector shown: the week's top headlines and, for India and Financial Services, the government's and regulators' announcements.
-    About 60 small requests, no AI. Does nothing again the same week unless forced."""
+def daily_feeds(today=None, fetch=fetch_headlines, official=fetch_official, force: bool = False, pause: float = 0.7) -> dict:
+    """Every day, for every sector shown: the newest headlines from Google News (the last two days, widened to a week when a sector is quiet) and, for India and
+    Financial Services, the government's and regulators' announcements. About 60 small requests, no AI. Does nothing twice on the same day unless forced."""
     import time
-    from datetime import date as _date, timedelta
+    from datetime import date as _date
 
     from . import db
     today = today or _date.today()
-    week = (today - timedelta(days=today.weekday())).isoformat()
+    day = today.isoformat()
     details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
     cache = tracker.load()
     done = {}
     for market in ("India", "US"):
-        if not force and db.sector_notes_have(tag(market, "n"), week):
+        if not force and db.sector_notes_have(tag(market, "n"), day):
             continue
         news, gov = {}, {}
         for r in build(cache, sector_map(market, details), market, "1m")["rows"]:
             query = QUERIES[market].get(r["sector"]) or f"{'Indian' if market == 'India' else 'US'} {r['name']} sector stocks"
-            news[r["key"]] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", "")} for h in fetch(query, market)[:NEWS_PER_SECTOR]]
+            got = fetch(query, market, days=2)
+            if len(got) < 3:                                                         # a quiet sector: look back a week rather than show nothing
+                got = fetch(query, market, days=7)
+                time.sleep(pause)
+            news[r["key"]] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", "")} for h in got[:NEWS_PER_SECTOR]]
             time.sleep(pause)
             try:
                 gov[r["key"]] = [{"t": g["title"], "u": g["url"], "d": g["source"], "w": g.get("when", "")} for g in fetch_gov(market, r["sector"], fetch, official)]
@@ -462,10 +540,23 @@ def weekly_feeds(today=None, fetch=fetch_headlines, official=fetch_official, for
                 gov[r["key"]] = []
             time.sleep(pause)
         if news:
-            db.sector_notes_save(tag(market, "n"), week, news)
-            db.sector_notes_save(tag(market, "g"), week, gov)
+            db.sector_notes_save(tag(market, "n"), day, news)
+            db.sector_notes_save(tag(market, "g"), day, gov)
         done[market] = {"news": sum(1 for v in news.values() if v), "gov": sum(1 for v in gov.values() if v)}
-    return {"week": week, "feeds": done}
+    return {"day": day, "feeds": done}
+
+
+def top_news(rows: List[dict], limit: int = 8) -> List[dict]:
+    """The newest headlines across all sectors for the "latest" strip: [{t, u, d, w, sector, key}], newest first, one per title, at most 2 per sector."""
+    seen, per, out = set(), {}, []
+    for r in rows:
+        for h in r.get("news", []):
+            if h["t"].lower() in seen or per.get(r["key"], 0) >= 2:
+                continue
+            seen.add(h["t"].lower())
+            per[r["key"]] = per.get(r["key"], 0) + 1
+            out.append({**h, "sector": r["name"], "key": r["key"]})
+    return sorted(out, key=lambda h: h.get("w", ""), reverse=True)[:limit]
 
 
 # What sectors are often watched alongside: the move in each over the same periods as the sectors. Not a cause, only what moved at the same time.
@@ -483,7 +574,7 @@ def driver_moves(closes) -> Dict[str, float]:
     """{period: change} from a driver's daily closes: percent, or for an interest rate see driver_changes. Needs the period's days of history."""
     out = {}
     series = [float(x) for x in closes if x == x]
-    for key, (n, _, _) in BY_KEY.items():
+    for key, (n, _, _) in PERIOD_ITEMS:
         n = min(n, len(series) - 1)                       # a year is about 250 trading days: a little short is fine (240), as for stocks
         if n >= (239 if key == "1y" else n_for(key)) and series[-1 - n] > 0:
             out[key] = round((series[-1] / series[-1 - n] - 1) * 100, 2)
@@ -511,7 +602,7 @@ def refresh_drivers(today=None, download=None) -> dict:
             col = frame[d["ticker"]].dropna()
             if d["unit"] == "pts":                          # an interest rate: the change in percentage points, not percent of percent
                 series = [float(x) for x in col]
-                moves = {k: round(series[-1] - series[-1 - min(n, len(series) - 1)], 2) for k, (n, _, _) in BY_KEY.items() if len(series) > (239 if k == "1y" else n)}
+                moves = {k: round(series[-1] - series[-1 - min(n, len(series) - 1)], 2) for k, (n, _, _) in PERIOD_ITEMS if len(series) > (239 if k == "1y" else n)}
             else:
                 moves = driver_moves(col.tolist())
             if moves:
