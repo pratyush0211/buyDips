@@ -122,3 +122,12 @@ def test_us_news_and_the_footer_are_in_the_email_and_preview_headlines_are_dropp
     html = digest.render(digest.build(db.get_or_create_user("a@x.com")["id"], shared, cache))[2]
     assert "News that broke today, US" in html and "Nvidia supplier warns" in html and "News that broke today, India" not in html
     assert "Important: information only, not advice" in html and "not a SEBI-registered investment adviser" in html and "risk of losing money" in html
+
+
+def test_the_email_says_which_close_the_prices_are_from():
+    assert digest._day_text("2026-12-04") == "Fri 4 Dec" and digest._day_text("") == ""
+    cache, _ = _cache()
+    shared = digest.build_shared(date(2026, 12, 7), cache, fund_rows=[])
+    assert shared["as_of"].get("India") == "Fri 4 Dec"
+    html = digest.render(digest.build(1, shared, cache))[2]
+    assert "Prices as of the last close: India Fri 4 Dec" in html

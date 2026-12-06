@@ -183,7 +183,17 @@ def build_shared(today: Optional[date] = None, cache: Optional[dict] = None, fun
               "news": news, "world": world, "dark": _dark_horse(cache, today), "funds": _funds(fundstats.load() if fund_rows is None else fund_rows), "insiders": _insiders(),
               "lesson": lessons.lesson_for(today), "events": upcoming["events"][:4]}
     shared["takeaways"] = _takeaways(shared)
+    shared["as_of"] = {m: _day_text(sect[m]["as_of"]) for m in ("India", "US") if sect[m]["as_of"]}
     return shared
+
+
+def _day_text(iso: str) -> str:
+    """"2026-12-04" as "Fri 4 Dec"."""
+    try:
+        d = date.fromisoformat(iso[:10])
+    except (TypeError, ValueError):
+        return ""
+    return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
 
 
 def _takeaways(s: dict) -> List[str]:
@@ -243,7 +253,7 @@ def build(user_id: int, shared: dict, cache: dict) -> dict:
 
 def plain_text(d: dict) -> str:
     s, p = d["shared"], d["personal"]
-    out = [d["subject"], f"For {s['day'].strftime('%A %d %B %Y')}", "Information only, not investment advice.", ""] + [f"* {t}" for t in s["takeaways"]] + [""]
+    out = [d["subject"], f"For {s['day'].strftime('%A %d %B %Y')}", "Information only, not investment advice.", "Prices as of the close: " + ", ".join(f"{m} {t}" for m, t in s.get("as_of", {}).items()) if s.get("as_of") else "", ""] + [f"* {t}" for t in s["takeaways"]] + [""]
     if p["count"]:
         out += ["YOUR STOCKS"] + [f"- {r['name']}: {r['line']}" for r in p["rows"][:6]] + [""]
     else:

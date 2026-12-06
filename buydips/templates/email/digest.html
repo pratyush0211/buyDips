@@ -43,7 +43,7 @@
     <tr><td style="padding:0 28px 6px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f8f6;border-radius:12px;"><tr><td style="padding:14px 18px;font-family:{{ sans }};">
       <div style="font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:#0f766e;font-weight:700;padding-bottom:6px;">At a glance</div>
       {% for t in shared.takeaways %}<div style="padding:3px 0;font-size:14.5px;line-height:1.55;color:#11201e;">&bull;&nbsp;{{ t }}</div>{% endfor %}
-      <div style="padding-top:8px;font-size:12px;color:#5c6764;">Facts from prices and headlines. Information only, not advice to buy or sell.</div></td></tr></table></td></tr>
+      <div style="padding-top:8px;font-size:12px;color:#5c6764;">{% if shared.as_of %}Prices as of the last close: {% for m, t in shared.as_of.items() %}{{ m }} {{ t }}{{ " &middot; "|safe if not loop.last }}{% endfor %}. {% endif %}Facts from prices and headlines. Information only, not advice to buy or sell.</div></td></tr></table></td></tr>
 
     {{ head("Your stocks") }}
     {% if personal.count %}
