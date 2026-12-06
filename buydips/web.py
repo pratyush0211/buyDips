@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import flows, fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -287,7 +287,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/", "/sip/", "/movers/sectors/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/", "/sip/", "/movers/sectors/", "/movers/flows/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -1774,6 +1774,31 @@ def create_app() -> Flask:
                                        "rows": [(r["name"], r["stats"][period]["med"]) for r in data["rows"]]})
         resp = Response(png, mimetype="image/png")
         resp.headers["Cache-Control"] = "public, max-age=1800"
+        return resp
+
+    def _flows_view():
+        days = [{"date": d["week"], **d["notes"]["day"][0]} for d in db.sector_notes_days(flows.TAG_US_DAY, flows.HISTORY_DAYS) if d["notes"].get("day")]
+        deals_all = db.sector_notes_days(flows.TAG_US_DEALS, 1)
+        news = (db.sector_notes_latest(flows.TAG_US_NEWS).get("news") or {}).get("points", [])
+        return flows.view_us(days, deals_all[0] if deals_all else None, news)
+
+    @app.route("/movers/flows/card.png")
+    def movers_flows_card():
+        """The US insider figures as a picture for sharing and link previews."""
+        model = flows.card_model(_flows_view())
+        if not model:
+            abort(404)
+        resp = Response(card.render_flows(model), mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=1800"
+        return resp
+
+    @app.route("/movers/flows")
+    def movers_flows():
+        """US: what company insiders bought and sold (SEC Form 4) in the stocks we follow, stored a day at a time. India: links to NSE's own FII/DII and large-deals pages
+        (NSE's terms do not allow us to collect and republish its figures). Public, like the sector page."""
+        market = "India" if request.args.get("m") == "India" else "US"
+        resp = app.make_response(render_template("flows.html", user=safe_user(), tab="flows", v=_flows_view() if market == "US" else {}, m=market, fmt=flows.usd))
+        resp.headers["Cache-Control"] = "private, no-store"
         return resp
 
     @app.route("/movers/patterns")

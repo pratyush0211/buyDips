@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
+{% block title %}{{ "FII and DII buying and selling in India" if m == "India" else "Insider buying and selling in US stocks" }} · buyDips{% endblock %}
+{% block description %}{% if m == "India" %}Where to see today's FII and DII buying and selling and the largest bulk and block deals in India, on NSE's own pages.{% else %}What company insiders bought and sold in US stocks, from SEC filings, today and over the last 30 sessions.{% endif %}{% endblock %}
+{% block ogtitle %}{{ "FII and DII flows in India" if m == "India" else "Insider buying and selling in US stocks" }}{% endblock %}
+{% block ogdesc %}{% if m == "India" %}Today's FII and DII buying and selling, on NSE's own pages.{% else %}What company insiders bought and sold in US stocks, from SEC filings.{% endif %}{% endblock %}
+{% block ogextra %}{% if m == "US" and v.today %}<meta property="og:image" content="{{ base_url }}/movers/flows/card.png">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">{% endif %}{% endblock %}
+{% macro deals(rows, side) %}<ul class="fl-deals">{% for r in rows %}<li><div><b>{{ r.name }}</b> <small>{{ r.sym }}</small></div>
+  <span class="tone-{{ 'up' if side == 'buy' else 'down' }}">${{ fmt(r.net, true) }} million</span>
+  <small>Bought ${{ fmt(r.buy) }}m, sold ${{ fmt(r.sell) }}m{% if side == 'buy' and r.buyers %} &middot; largest buyer: {{ r.buyers[0].c }}{% elif side == 'sell' and r.sellers %} &middot; largest seller: {{ r.sellers[0].c }}{% endif %}</small></li>{% endfor %}</ul>{% endmacro %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>{{ "FII and DII flows" if m == "India" else "Insider flows" }}</h1>
+    <p>{% if m == "India" %}What foreign and domestic institutions bought and sold in India, on NSE's own pages.{% else %}What company directors and officers bought and sold in their own US-listed shares. Filed with the SEC, nothing guessed.{% endif %}</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("US", "US"), ("India", "India")) %}<a href="/movers/flows?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+
+  {% if m == "India" %}
+  <section aria-labelledby="fl-in-h">
+    <h2 class="sip-h" id="fl-in-h">See it on NSE</h2>
+    <p class="sip-hint">NSE publishes these figures itself after each market close, and its terms do not let us collect and show them here. These links open the exact pages.</p>
+    <ul class="fl-links">
+      <li><a href="https://www.nseindia.com/reports/fii-dii" target="_blank" rel="noopener"><b>FII/FPI and DII trading activity</b><small>The day's buying, selling and net, for foreign and domestic institutions, in rupees crore. NSE nseindia.com</small></a></li>
+      <li><a href="https://www.nseindia.com/report-detail/display-bulk-and-block-deals" target="_blank" rel="noopener"><b>Bulk and block deals</b><small>The day's large trades by stock, with the buyer or seller named. NSE nseindia.com</small></a></li>
+    </ul>
+    <p class="fine tight">FII (or FPI) means foreign institutional investors. DII means domestic ones such as mutual funds and insurers. The figures are provisional until NSE confirms them.</p>
+  </section>
+
+  {% else %}
+  {% if not v.today %}
+  <p class="mv-calm">The first insider figures arrive after the next US trading day is filed. Check back tomorrow.</p>
+  {% else %}
+  <section aria-labelledby="fl-today-h">
+    <h2 class="sip-h" id="fl-today-h">Latest filings, {{ v.today_text }}</h2>
+    <p class="sip-hint">Open-market purchases and sales reported on Form 4 by insiders of the {{ v.today.stocks }} stock{{ "s" if v.today.stocks != 1 }} with filings (of the Nasdaq-100 stocks we follow), in US dollars millions. Grants, option exercises and tax withholding are not counted.</p>
+    <div class="fl-tiles">
+      <div class="fl-tile tone-up"><span>Insiders bought</span><b>{{ fmt(v.today.buy) }}</b><em>{{ v.today.buyers }} stock{{ "s" if v.today.buyers != 1 }}</em><small>${{ fmt(v.today.buy) }} million</small></div>
+      <div class="fl-tile tone-down"><span>Insiders sold</span><b>{{ fmt(v.today.sell) }}</b><em>{{ v.today.sellers }} stock{{ "s" if v.today.sellers != 1 }}</em><small>${{ fmt(v.today.sell) }} million</small></div>
+    </div>
+    <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/movers/flows/card.png" data-url="{{ base_url }}/movers/flows" data-title="Insider buying and selling in US stocks" aria-label="Share the latest insider figures as a picture">{{ share_icon() }} Share</button><p class="fine" data-share-status role="status"></p></div>
+  </section>
+  {% if v.count > 1 %}<section aria-labelledby="fl-30-h">
+    <h2 class="sip-h" id="fl-30-h">The last {{ v.count }} sessions</h2>
+    <figure class="fl-chart">
+      <figcaption>Insiders' net buying (up) or selling (down) each day, US dollars millions</figcaption>
+      <svg viewBox="0 0 300 90" preserveAspectRatio="none" role="img" aria-label="Insiders' net buying and selling for each of the last {{ v.count }} sessions">
+        <line class="fl-zero" x1="0" x2="300" y1="45" y2="45"/>
+        {% set w = 300 / (v.bars|length) %}
+        {% for b in v.bars %}<rect class="tone-{{ 'up' if b.h >= 0 else 'down' }}" x="{{ (loop.index0 * w + w * 0.15)|round(1) }}" width="{{ (w * 0.7)|round(1) }}" y="{{ 45 - (b.h if b.h > 0 else 0) * 0.42 }}" height="{{ [b.h|abs * 0.42, 0.8]|max }}" rx="1.5"><title>{{ b.text }}: {{ fmt(b.net, true) }} million</title></rect>{% endfor %}
+      </svg>
+      <p class="fl-axis"><span>{{ v.first_text }}</span><span>{{ v.last_text }}</span></p>
+    </figure>
+  </section>{% endif %}
+  <section aria-labelledby="fl-sum-h">
+    <h2 class="sip-h" id="fl-sum-h">What it adds up to</h2>
+    <ul class="fl-lines">{% for l in v.lines %}<li>{{ l }}</li>{% endfor %}</ul>
+    <p class="fine tight">This describes what already happened. It is not a forecast, and insider trades do not decide where prices go.</p>
+  </section>
+  {% endif %}
+  {% if v.bought or v.sold %}<section aria-labelledby="fl-deal-h">
+    <h2 class="sip-h" id="fl-deal-h">Biggest insider trades by stock{% if v.deal_text %}, {{ v.deal_text }}{% endif %}</h2>
+    <p class="sip-hint">Ranked by net value in US dollars millions, with the insider as named in the filing.</p>
+    {% if v.bought %}<h3 class="sec-sub">Most bought</h3>{{ deals(v.bought, "buy") }}{% endif %}
+    {% if v.sold %}<h3 class="sec-sub">Most sold</h3>{{ deals(v.sold, "sell") }}{% endif %}
+  </section>{% endif %}
+  {% if v.news %}<section aria-labelledby="fl-news-h">
+    <h2 class="sip-h" id="fl-news-h">In the news</h2>
+    <ul class="sec-feed">{% for h in v.news %}<li><a href="{{ h.u }}" target="_blank" rel="noopener nofollow">{{ h.t }}</a><small>{{ h.d }}{% if h.ago %} &middot; {{ h.ago }}{% endif %}</small></li>{% endfor %}</ul>
+  </section>{% endif %}
+  <p class="fine tight">Source: SEC EDGAR, Form 4 filings by companies in the Nasdaq-100 list we follow. Insiders must file within two business days, so a day's figures can grow as late filings arrive. History is stored from the day we began, up to 30 sessions. Updated each weekday morning.</p>
+  {% endif %}
+</div>
+{% endblock %}

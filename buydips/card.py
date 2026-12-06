@@ -749,6 +749,57 @@ def render_today(model: dict) -> bytes:
     return data
 
 
+def _flows_card(m: dict) -> Image.Image:
+    """Two tiles (who bought or sold, how much) with each one's recent daily bars, for the Flows page."""
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 40, 48)
+    _wordmark(d, 120, 80, 44)
+    _t(d, (W - 60, 62), m["market_line"], font("Geist-Medium.ttf", 26), MUTED, anchor="rm")
+    _t(d, (60, 150), m["title"], font("Geist-Bold.ttf", 46), INK, anchor="lm")
+    _t(d, (60, 196), m["sub"], font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+    tiles = m["tiles"][:2]
+    tw, gap, top, th = 540, 20, 236, 300
+    for i, t in enumerate(tiles):
+        x0 = 60 + i * (tw + gap)
+        col = UP if t["tone"] == "up" else DOWN
+        _box(d, x0, top, x0 + tw, top + th, 22, "#ffffff", outline=LINE)
+        _t(d, (x0 + 28, top + 38), t["label"], font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+        _t(d, (x0 + 28, top + 108), t["big"], font("Geist-Bold.ttf", 66), col, anchor="lm")
+        _t(d, (x0 + 28, top + 164), t["note"], font("Geist-Bold.ttf", 28), col, anchor="lm")
+        _t(d, (x0 + 28, top + 198), t["small"], font("Geist-Medium.ttf", 22), MUTED, anchor="lm")
+        vals = t.get("series") or []
+        if len(vals) > 1:
+            bx0, bx1, by0, by1 = x0 + 28, x0 + tw - 28, top + 222, top + th - 16
+            mid, big = (by0 + by1) / 2, max((abs(v) for v in vals), default=1.0) or 1.0
+            d.line([(bx0 * S, mid * S), (bx1 * S, mid * S)], fill=LINE, width=S)
+            w = (bx1 - bx0) / len(vals)
+            for k, v in enumerate(vals):
+                h = max(1.5, abs(v) / big * (by1 - by0) / 2)
+                xa = bx0 + k * w + w * 0.15
+                ya, yb = (mid - h, mid) if v >= 0 else (mid, mid + h)
+                d.rectangle([xa * S, ya * S, (xa + w * 0.7) * S, yb * S], fill=UP if v >= 0 else DOWN)
+    _t(d, (60, H - 22), m["foot"], font("Geist-Medium.ttf", 19), MUTED, anchor="lm")
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_flows(model: dict) -> bytes:
+    """PNG of the Flows page. `model`: market_line, title, sub, foot, tiles [{label, big, note, small, tone, series}]."""
+    key = repr(("flows", model["market_line"], model["title"], model["sub"], tuple((t["label"], t["big"], t["note"], t["small"], tuple(round(v) for v in t.get("series") or [])) for t in model["tiles"])))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    buf = io.BytesIO()
+    _flows_card(model).save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data
+
+
 def render_sectors(model: dict) -> bytes:
     """PNG of the sector scoreboard. `model`: market_line, sub, rows [(sector name, median move percent)] best first."""
     key = repr(("sectors", model["market_line"], model["sub"], tuple((n, round(v, 1)) for n, v in model["rows"])))

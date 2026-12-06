@@ -1339,3 +1339,16 @@ html, body { overflow-x: clip; }
 .sec-today { margin-top: 18px; } .sec-today-grid .sec-block { flex: 1 1 30%; min-height: 84px; position: relative; } .sec-badge { font: 600 14px/1 var(--sans); font-style: normal; align-self: flex-start; padding: 5px 9px; border-radius: 12px; background: var(--surface); color: var(--text); border: 1px solid var(--line); }
 .sec-over { margin-top: 26px; }
 .sec-sub { font: 600 16px/1.3 var(--sans); margin: 18px 0 4px; } .sec-world { padding: 12px 0; border-top: 1px solid var(--line); } .sec-world h4 { font: 600 15px/1.3 var(--sans); margin: 0 0 6px; }
+.fl-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 12px 0 4px; }
+.fl-tile { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: 16px; background: var(--card, #fff); border: 1px solid var(--line); }
+.fl-tile span { font-size: 14px; color: var(--muted); font-weight: 600; } .fl-tile b { font-size: 28px; line-height: 1.1; } .fl-tile em { font-style: normal; font-size: 14px; font-weight: 600; } .fl-tile small { font-size: 14px; color: var(--muted); }
+.fl-tile.tone-up b, .fl-tile.tone-up em { color: var(--ok); } .fl-tile.tone-down b, .fl-tile.tone-down em { color: var(--down); }
+.fl-chart { margin: 14px 0; } .fl-chart figcaption { font-size: 15px; font-weight: 600; margin-bottom: 6px; } .fl-chart svg { width: 100%; height: 130px; display: block; }
+.fl-chart rect.tone-up { fill: var(--ok); } .fl-chart rect.tone-down { fill: var(--down); } .fl-zero { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.fl-axis { display: flex; justify-content: space-between; font-size: 14px; color: var(--muted); margin: 4px 0 0; }
+.fl-lines { padding-left: 18px; font-size: 16px; line-height: 1.5; } .fl-lines li { margin: 6px 0; }
+.fl-deals { list-style: none; padding: 0; margin: 6px 0 14px; } .fl-deals li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.fl-deals li > span { font-weight: 700; font-size: 16px; } .fl-deals li > small { grid-column: 1 / -1; font-size: 14px; color: var(--muted); } .fl-deals small { color: var(--muted); }
+.fl-deals .tone-up { color: var(--ok); } .fl-deals .tone-down { color: var(--down); }
+.fl-links { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 10px; } .fl-links a { display: block; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--card, #fff); text-decoration: none; color: inherit; }
+.fl-links b { display: block; font-size: 18px; margin-bottom: 4px; } .fl-links small { font-size: 14px; color: var(--muted); }

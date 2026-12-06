@@ -1,0 +1,31 @@
+name: buyDips flows
+
+on:
+  schedule:
+    # The SEC's index of the previous US trading day's Form 4 filings is complete by the early morning, so this runs Tuesday to Saturday at 06:30 UTC.
+    - cron: "30 6 * * 2-6"
+  workflow_dispatch:
+
+concurrency:
+  group: buydips-flows
+  cancel-in-progress: true
+
+jobs:
+  insiders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Fetch insider trades from SEC filings
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        run: python run_flows.py

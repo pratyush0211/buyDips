@@ -1245,6 +1245,20 @@ def sector_notes_latest(market: str) -> Dict[str, dict]:
     return {r["sector"]: {"week": r["week"], "points": json.loads(r["points"]), "updated": r["created_at"]} for r in rows if json.loads(r["points"])}
 
 
+def sector_notes_days(market: str, limit: int = 30) -> List[dict]:
+    """[{"week", "notes": {key: [points]}, "updated"}] for the newest `limit` weeks (or days) stored under a tag, newest first."""
+    with _auto() as conn:
+        weeks = [r[0] for r in conn.execute(select(sector_notes.c.week).where(sector_notes.c.market == market).distinct().order_by(sector_notes.c.week.desc()).limit(limit))]
+        if not weeks:
+            return []
+        rows = conn.execute(select(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.week.in_(weeks)))).mappings().all()
+    by: Dict[str, dict] = {w: {"week": w, "notes": {}, "updated": None} for w in weeks}
+    for r in rows:
+        by[r["week"]]["notes"][r["sector"]] = json.loads(r["points"])
+        by[r["week"]]["updated"] = max(filter(None, [by[r["week"]]["updated"], r["created_at"]]))
+    return [by[w] for w in weeks]
+
+
 def holdings_save(scheme: str, as_of: str, rows: List[dict], source: str, amc: str, keep: int = 2) -> None:
     """Store one scheme's holdings for a month (replacing that month's), and drop all but its newest `keep` months."""
     with engine().begin() as conn:
