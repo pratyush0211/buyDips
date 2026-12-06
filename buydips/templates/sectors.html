@@ -23,7 +23,16 @@
   {% if today_rows %}<section class="sec-today" aria-labelledby="sec-today-h">
     <h2 class="sip-h" id="sec-today-h">What's happening today</h2>
     <p class="sip-hint">How each sector moved in the last session{% if as_of_text %} ({{ as_of_text }}){% endif %}: <b>{{ today_up }} of {{ today_rows|length }}</b> rose. A badge shows how many headlines from the last 24 hours we have for that sector. One day is a small sample, so read it as a snapshot. Tap a tile for the details.</p>
-    <div class="sec-blocks sec-today-grid">{% for r in today_rows %}{% set st = r.stats["1d"] %}<a class="sec-block t1 tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}" data-open><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b>{% if r.fresh %}<em class="sec-badge">{{ r.fresh }} news today</em>{% endif %}</a>{% endfor %}</div>
+    <div class="sec-blocks sec-today-grid">{% for r in today_rows %}{% set st = r.stats["1d"] %}<a class="sec-block t1 tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}" data-open data-sheet-for="{{ r.key }}" aria-haspopup="dialog"><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b>{% if r.fresh %}<em class="sec-badge">{{ r.fresh }} news today</em>{% endif %}</a>{% endfor %}</div>
+    <dialog class="sec-sheet" id="sec-sheet" aria-labelledby="sec-sheet-h">
+      <div class="sec-sheet-head"><h3 id="sec-sheet-h" data-sheet-title></h3><button type="button" class="sec-sheet-x" data-sheet-close aria-label="Close">&times;</button></div>
+      <div class="sec-sheet-body">{% for r in today_rows %}{% set st = r.stats["1d"] %}<section data-sheet="{{ r.key }}" data-title="{{ r.name }}, {{ '%+.1f'|format(st.med) }}% today" hidden>
+        {% if r.today_news %}<p class="sip-hint">{{ r.today_news|length }} headline{{ "s" if r.today_news|length != 1 }} in the last 24 hours, newest first.</p>
+        <ul class="sec-feed">{% for h in r.today_news %}{{ hl(h) }}{% endfor %}</ul>
+        {% else %}<p class="sip-hint">No headlines for this sector in the last 24 hours. The tile shows how its stocks moved in the last session.</p>{% endif %}
+        <a class="sec-more-link" href="#s-{{ r.key }}" data-sheet-card>See the full {{ r.name|lower }} card</a>
+      </section>{% endfor %}</div>
+    </dialog>
     <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/movers/sectors/card.png?m={{ m }}&amp;p=today" data-url="{{ base_url }}/movers/sectors?m={{ m }}" data-title="What's happening in {{ 'Indian' if m == 'India' else 'US' }} sectors today" aria-label="Share today's sector heat map as a picture">{{ share_icon() }} Share today</button><p class="fine" data-share-status role="status"></p></div>
       {% if latest %}<h3 class="sec-sub">Today's headlines by sector</h3>
     <ul class="sec-feed sec-latest-list">{% for h in latest[:4] %}{{ hl(h, true) }}{% endfor %}</ul>

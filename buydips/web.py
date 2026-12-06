@@ -1646,8 +1646,9 @@ def create_app() -> Flask:
             return redirect(url_for("index"))
         if request.args.get("welcome") or request.args.get("emailed"):                      # the first-visit and opt-in notes live on the tracker page
             return redirect(url_for("movers_streaks", scope="mine", **request.args.to_dict()))
-        user, (followed, perf, my_buckets, my_funds) = _load(
-            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.list_buckets(uid), lambda: db.fund_subs_get(uid))
+        user, (followed, perf, my_buckets, my_funds, latest_flow) = _load(
+            lambda: db.followed_symbols(uid), lambda: db.perf_for_followed(uid), lambda: db.list_buckets(uid), lambda: db.fund_subs_get(uid),
+            lambda: db.sector_notes_newest(flows.TAG_US_DAY))
         if not user:
             return redirect(url_for("index"))
         cache = tracker.load()
@@ -1667,6 +1668,9 @@ def create_app() -> Flask:
                 "followed": len(followed), "mine_up": len(up["yours"]), "mine_down": len(down["yours"]),
                 "buckets": len(my_buckets), "bucket_stocks": stocks_in_buckets,
                 "reads": tc["read"], "reads_new": tc["new"]}
+        if latest_flow and latest_flow["points"]:
+            day = latest_flow["points"][0]
+            card["flows"] = {"buy": flows.usd(day["buy"]), "sell": flows.usd(day["sell"]), "text": flows.nice(latest_flow["week"])}
         return render_template("movers_home.html", user=user, tab="movers", c=card, f=_fund_tiles(my_funds))
 
     def _fund_tiles(mine: dict) -> dict:
@@ -1735,6 +1739,7 @@ def create_app() -> Flask:
             r["news"] = stamp((news.get(r["key"]) or {}).get("points", []))
             r["fresh"] = sectormod.fresh_count(r["news"])
             r["gov"] = stamp((gov.get(r["key"]) or {}).get("points", []))
+            r["today_news"] = sectormod.fresh_items(r["news"] + r["gov"])                          # what the pop-up sheet over a tile lists
             r["watch"] = [d for d in drivers if r["sector"] in d["raws"]]
         latest = [{**h, "ago": sectormod.ago_text(h["at"])} for h in sectormod.top_news(rows)]
         stored_world = db.sector_notes_latest(sectormod.tag(market, "w"))
@@ -1797,7 +1802,7 @@ def create_app() -> Flask:
         """US: what company insiders bought and sold (SEC Form 4) in the stocks we follow, stored a day at a time. India: links to NSE's own FII/DII and large-deals pages
         (NSE's terms do not allow us to collect and republish its figures). Public, like the sector page."""
         market = "India" if request.args.get("m") == "India" else "US"
-        resp = app.make_response(render_template("flows.html", user=safe_user(), tab="flows", v=_flows_view() if market == "US" else {}, m=market, fmt=flows.usd))
+        resp = app.make_response(render_template("flows.html", user=safe_user(), tab="movers", v=_flows_view() if market == "US" else {}, m=market, fmt=flows.usd))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 

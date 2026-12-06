@@ -853,6 +853,9 @@ def test_government_announcements_headlines_and_drivers_are_stored_shown_and_nev
     assert "Fresh technology story" in today and "3 hours ago" in today and "Old technology story" not in today                                 # today's section holds only the last 24 hours
     assert "Old technology story" in html and "3 days ago" in html                                                                              # the sector's card still lists older ones, each with how long ago
     assert "In India and around the world today" in today and "Indian markets" in today
+    sheet = today.split('id="sec-sheet"')[1].split("</dialog>")[0]                                                                       # tapping a tile opens this sheet: today's items for that sector only
+    assert 'data-sheet="technology"' in sheet and "Fresh technology story" in sheet and "Old technology story" not in sheet and "Digital India push" not in sheet and "See the full technology card" in sheet
+    assert 'data-sheet-for="technology"' in today and "1 headline in the last 24 hours" in sheet
     assert "What sectors are often watched alongside" in html and "Crude oil" in html and "Digital India push" in html
     assert "Watched alongside" in html and "Headlines, newest first" in html and "From the government and regulators" in html and "not what caused what" in " ".join(html.split())
     assert "will rise" not in html.lower() and "stocks to buy" not in html.lower()
@@ -868,11 +871,12 @@ def test_todays_heat_map_shows_each_sectors_last_session_move_with_a_news_badge_
     _sector_market()
     db.sector_notes_save("IN-n", "2026-12-05", {"technology": [{"t": "Tech headline", "u": "https://news.example.com/1", "d": "Example", "w": "2026-12-05", "at": _stamp(2)}] * 3 + [{"t": "Old", "u": "https://news.example.com/2", "d": "Example", "w": "2026-12-01", "at": _stamp(100)}]})
     html = client.get("/movers/sectors").get_data(as_text=True)
-    today = html.split('id="sec-today-h"')[1].split("</section>")[0]
+    today = html.split('id="sec-today-h"')[1].split('id="sec-over-h"')[0]
     assert "What's happening today" in html and today.count('class="sec-block ') == 2 and 'href="#s-technology"' in today and "3 news today" in today and today.count("sec-badge") == 1
     assert html.index('id="sec-today-h"') < html.index('id="sec-over-h"') < html.index('id="sec-chart-h"')            # today first (heat map and its news), then the longer view
     assert 'data-image="/movers/sectors/card.png?m=India&amp;p=today"' in today and "style=" not in today and "one day is a small sample" in today.lower()
     assert 'aria-label="Period"' in html and html.index('aria-label="Period"') > html.index('id="sec-over-h"')
+    assert today.count("data-sheet-for=") == 2 and "No headlines for this sector in the last 24 hours" in html and html.count('<dialog class="sec-sheet"') == 1          # the quiet sector still opens a sheet
     r = client.get("/movers/sectors/card.png?m=India&p=today")
     assert r.status_code == 200 and r.data[:4] == b"\x89PNG"
     assert client.get("/movers/sectors/card.png?m=India&p=1d").status_code == 200                                                                   # a stray p=1d falls back to the one-month board

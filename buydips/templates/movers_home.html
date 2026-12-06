@@ -96,10 +96,28 @@
       <span class="hub-line">Which sectors did well and which did not, from a week to a year</span>
       <span class="hub-go">See sectors <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
+    <li><a class="hub-card hub-tracker" href="/movers/flows">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M12 100h240" stroke-width="1.5" stroke-opacity=".5" stroke-dasharray="3 7"/>
+        <g fill="#fff" fill-opacity=".45" stroke="none"><rect x="34" y="100" width="14" height="46" rx="3"/><rect x="62" y="100" width="14" height="30" rx="3"/><rect x="90" y="100" width="14" height="62" rx="3"/>
+        <rect x="118" y="64" width="14" height="36" rx="3"/><rect x="146" y="100" width="14" height="24" rx="3"/><rect x="174" y="100" width="14" height="54" rx="3"/><rect x="202" y="78" width="14" height="22" rx="3"/></g></svg>
+      <span class="hub-title">Insider flows</span>
+      {% if c.flows %}
+      <span class="hub-line">US insiders sold ${{ c.flows.sell }}m and bought ${{ c.flows.buy }}m, {{ c.flows.text }}</span>
+      {% else %}
+      <span class="hub-line">What company insiders in US stocks bought and sold, from SEC filings</span>
+      {% endif %}
+      <span class="hub-sub">Plus where to see India's FII and DII figures</span>
+      <span class="hub-go">See flows <i aria-hidden="true">&rsaquo;</i></span>
+    </a></li>
   </ul>
   <h2 class="hub-sec">Mutual funds</h2>
   <ul class="hub">
     <li><a class="hub-card hub-tracker" href="/funds/movers">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M12 168h240" stroke-width="1.5" stroke-opacity=".5" stroke-dasharray="3 7"/>
+        <path d="M20 150C50 140 70 120 100 118S150 90 175 70 220 40 240 28V168H20Z" fill="#fff" fill-opacity=".14" stroke="none"/>
+        <path d="M20 150C50 140 70 120 100 118S150 90 175 70 220 40 240 28" stroke-width="3"/><circle cx="240" cy="28" r="5.5" fill="#fff"/></svg>
       <span class="hub-title">Funds on the move</span>
       {% if f.built and f.top %}
       <span class="hub-big">{{ "%+.1f"|format(f.top.move) }}%</span>
@@ -109,6 +127,10 @@
       <span class="hub-go">See the biggest moves <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
     <li><a class="hub-card hub-tech" href="/funds/dips">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M150 34h100" stroke-width="1.5" stroke-opacity=".55" stroke-dasharray="3 7"/>
+        <path d="M16 120C40 100 60 70 90 50S130 30 150 34C170 40 180 90 200 128S236 150 248 146" stroke-width="3"/>
+        <path d="M222 38v96M214 38h16M214 134h16" stroke-width="2" stroke-opacity=".7"/><circle cx="150" cy="34" r="5.5" fill="#fff"/><circle cx="200" cy="128" r="4.5" fill="#fff" fill-opacity=".6" stroke="none"/></svg>
       <span class="hub-title">Funds in a dip</span>
       {% if f.built %}
       <span class="hub-big">{{ f.dips }}</span>
@@ -118,6 +140,10 @@
       <span class="hub-go">See which <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
     <li><a class="hub-card hub-watch" href="/funds/leaders">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M16 130C60 126 100 118 140 112S210 100 248 92" stroke-width="2.5" stroke-opacity=".6" stroke-dasharray="4 8"/>
+        <path d="M16 132C50 120 90 100 130 80S200 46 248 30" stroke-width="3"/><circle cx="248" cy="30" r="5.5" fill="#fff"/>
+        <path d="M232 36v52M224 36h16M224 88h16" stroke-width="2" stroke-opacity=".7"/></svg>
       <span class="hub-title">Beating its category</span>
       {% if f.built and f.lead %}
       <span class="hub-big">{{ "%+.1f"|format(f.lead.edge) }}<small> pts</small></span>
@@ -127,6 +153,10 @@
       <span class="hub-go">See leaders and laggards <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
     <li><a class="hub-card hub-buckets" href="/funds/plans">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M16 150C80 138 150 108 248 66L248 92C150 120 80 142 16 150Z" fill="#fff" fill-opacity=".2" stroke="none"/>
+        <path d="M16 150C80 142 150 120 248 92" stroke-width="2.5" stroke-opacity=".6"/><path d="M16 150C80 138 150 108 248 66" stroke-width="3"/>
+        <circle cx="248" cy="66" r="5.5" fill="#fff"/><circle cx="248" cy="92" r="4.5" fill="#fff" fill-opacity=".6" stroke="none"/></svg>
       <span class="hub-title">Direct vs Regular</span>
       {% if f.built and f.gap is not none %}
       <span class="hub-big">{{ "%.1f"|format(f.gap) }}<small> pts</small></span>
@@ -136,6 +166,11 @@
       <span class="hub-go">See the gap <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
     <li><a class="hub-card hub-tech" href="/sip">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <path d="M12 168h240" stroke-width="1.5" stroke-opacity=".5" stroke-dasharray="3 7"/>
+        <g fill="#fff" fill-opacity=".4" stroke="none"><rect x="34" y="150" width="14" height="18" rx="3"/><rect x="62" y="140" width="14" height="28" rx="3"/><rect x="90" y="128" width="14" height="40" rx="3"/><rect x="118" y="114" width="14" height="54" rx="3"/>
+        <rect x="146" y="98" width="14" height="70" rx="3"/><rect x="174" y="80" width="14" height="88" rx="3"/><rect x="202" y="60" width="14" height="108" rx="3"/></g>
+        <path d="M34 140C80 132 120 104 160 82S220 44 248 24" stroke-width="3"/><circle cx="248" cy="24" r="5.5" fill="#fff"/></svg>
       <span class="hub-title">SIP calculator</span>
       <span class="hub-big">&#8377;/mo</span>
       <span class="hub-line">Plan a goal: your child's education, a car, a home, retirement</span>
@@ -143,6 +178,10 @@
       <span class="hub-go">Plan a goal <i aria-hidden="true">&rsaquo;</i></span>
     </a></li>
     <li><a class="hub-card hub-tracker" href="/watchlist">
+      <svg class="hub-art" viewBox="0 0 260 200" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+        <g stroke="none" fill="#fff" fill-opacity=".4"><circle cx="40" cy="52" r="9"/><circle cx="40" cy="100" r="9"/><circle cx="40" cy="148" r="9"/></g>
+        <path d="M70 58L100 48 130 54 160 38 190 44 220 30M70 106L100 114 130 102 160 110 190 96 220 102M70 154L100 144 130 150 160 132 190 138 220 122" stroke-width="2.5"/>
+        <g fill="#fff" stroke="none"><circle cx="220" cy="30" r="4.5"/><circle cx="220" cy="102" r="4.5" fill-opacity=".6"/><circle cx="220" cy="122" r="4.5"/></g></svg>
       <span class="hub-title">Your funds</span>
       {% if f.mine %}
       <span class="hub-big">{{ f.mine }}</span>

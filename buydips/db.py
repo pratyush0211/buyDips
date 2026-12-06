@@ -1228,6 +1228,7 @@ def sector_notes_save(market: str, week: str, notes: Dict[str, list]) -> None:
         for key, points in notes.items():
             conn.execute(delete(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.sector == key) & (sector_notes.c.week == week)))
             conn.execute(insert(sector_notes).values(market=market, sector=key[:40], week=week, points=json.dumps(points, separators=(",", ":")), created_at=now))
+    forget_cache("notes:newest")                                      # a write in this process is shown straight away (other processes see it within five minutes)
 
 
 def sector_notes_have(market: str, week: str) -> bool:
@@ -1257,6 +1258,15 @@ def sector_notes_days(market: str, limit: int = 30) -> List[dict]:
         by[r["week"]]["notes"][r["sector"]] = json.loads(r["points"])
         by[r["week"]]["updated"] = max(filter(None, [by[r["week"]]["updated"], r["created_at"]]))
     return [by[w] for w in weeks]
+
+
+def sector_notes_newest(market: str) -> Optional[dict]:
+    """{"week", "points"} for the newest stored row under a tag (one query, kept for five minutes in this process), or None. For a headline number on a tile."""
+    def read():
+        with _auto() as conn:
+            r = conn.execute(select(sector_notes).where(sector_notes.c.market == market).order_by(sector_notes.c.week.desc()).limit(1)).mappings().first()
+        return {"week": r["week"], "points": json.loads(r["points"])} if r else None
+    return cached(f"notes:newest:{market}", 300, read)
 
 
 def holdings_save(scheme: str, as_of: str, rows: List[dict], source: str, amc: str, keep: int = 2) -> None:

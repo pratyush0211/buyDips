@@ -1352,3 +1352,13 @@ html, body { overflow-x: clip; }
 .fl-deals .tone-up { color: var(--ok); } .fl-deals .tone-down { color: var(--down); }
 .fl-links { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 10px; } .fl-links a { display: block; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--card, #fff); text-decoration: none; color: inherit; }
 .fl-links b { display: block; font-size: 18px; margin-bottom: 4px; } .fl-links small { font-size: 14px; color: var(--muted); }
+.sec-sheet { border: 0; padding: 0; width: min(600px, 100%); max-width: 100%; max-height: 82vh; margin: auto auto 0; border-radius: 22px 22px 0 0; background: var(--surface); color: var(--text); overflow: auto; box-shadow: 0 -8px 40px rgba(10, 30, 28, .25); overscroll-behavior: contain; }
+.sec-sheet::backdrop { background: rgba(10, 24, 22, .45); }
+@media (min-width: 700px) { .sec-sheet { margin: auto; border-radius: 22px; } }
+html:has(dialog[open]) { overflow: hidden; }
+.sec-sheet-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 8px 12px 20px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.sec-sheet-head h3 { margin: 0; font: 700 18px/1.3 var(--sans); }
+.sec-sheet-x { min-width: 44px; min-height: 44px; border: 0; border-radius: 99px; background: transparent; color: var(--muted); font-size: 28px; line-height: 1; cursor: pointer; }
+.sec-sheet-x:active { background: var(--line); }
+.sec-sheet-body { padding: 8px 20px 24px; }
+.sec-more-link { display: inline-block; margin-top: 14px; min-height: 44px; font: 600 15px/44px var(--sans); color: var(--brand); text-decoration: none; }

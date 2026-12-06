@@ -238,14 +238,14 @@ def _bar(html):
     return html.split('<nav class="tabbar"')[1].split("</nav>")[0]
 
 
-def test_the_bar_has_four_tabs_movers_first_and_alerts_and_settings_are_header_icons(client):
+def test_the_bar_has_three_tabs_movers_first_and_alerts_and_settings_are_header_icons(client):
     sign_in(client)
-    selected = {"/movers": "/movers", "/watchlist": "/watchlist", "/markets": "/watchlist", "/buckets": "/buckets", "/movers/flows": "/movers/flows"}  # Markets is a sub-page of Watchlist
+    selected = {"/movers": "/movers", "/watchlist": "/watchlist", "/markets": "/watchlist", "/buckets": "/buckets"}  # Markets is a sub-page of Watchlist
     for path in PAGES:
         html = client.get(path).get_data(as_text=True)
         assert 'class="app"' in html and 'class="tabbar"' in html, path
         bar = _bar(html)
-        assert bar.count("<a ") == 4 and bar.index('href="/movers"') < bar.index('href="/watchlist"') < bar.index('href="/buckets"') < bar.index('href="/movers/flows"'), path
+        assert bar.count("<a ") == 3 and bar.index('href="/movers"') < bar.index('href="/watchlist"') < bar.index('href="/buckets"'), path
         assert 'href="/alerts"' not in bar and 'href="/settings"' not in bar and 'href="/markets"' not in bar
         header = html.split("</header>")[0]
         assert 'class="iconbtn"' in header and 'href="/alerts"' in header and 'href="/settings"' in header, path
@@ -754,7 +754,7 @@ def test_signed_in_pages_load_with_few_sequential_waits(client):
     for path in ("/movers", "/buckets", "/watchlist"):
         with count_queries() as seen:
             assert client.get(path).status_code == 200
-        assert len(seen) <= 10, (path, len(seen))              # Explore also reads followed funds and, the first time, the stored fund prices
+        assert len(seen) <= 11, (path, len(seen))              # Explore also reads followed funds, the insider tile's one cached read (in parallel with the rest) and, the first time, the stored fund prices
 
 
 def test_readyz_checks_the_database_and_terms_is_public_and_linked(client, monkeypatch):

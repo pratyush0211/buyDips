@@ -1360,7 +1360,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     html = client.get("/movers").get_data(as_text=True)
     for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
-    assert html.count('class="hub-card') == 11 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
+    assert html.count('class="hub-card') == 12 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 
@@ -1409,12 +1409,24 @@ def test_the_patterns_page_explains_when_empty_and_the_streaks_page_does_not_car
     assert client.application.test_client().get("/movers/patterns").status_code == 302
 
 
+def test_the_flows_tile_sits_in_the_stocks_section_and_the_bar_has_no_flows_tab(client):
+    from buydips import db, flows
+    sign_in(client)
+    html = client.get("/movers").get_data(as_text=True)
+    stocks = html.split('<h2 class="hub-sec">Stocks</h2>')[1].split('<h2 class="hub-sec">Mutual funds</h2>')[0]
+    assert 'href="/movers/flows"' in stocks and "Insider flows" in stocks and "What company insiders in US stocks bought and sold" in stocks and 'href="/movers/flows"' not in html.split('<nav class="tabbar"')[1]
+    db.sector_notes_save(flows.TAG_US_DAY, "2026-12-04", {"day": [{"buy": 6.36, "sell": 283.9, "buyers": 2, "sellers": 9, "stocks": 11, "filings": 28}]})
+    assert "US insiders sold $283.9m and bought $6.36m, 4 Dec 2026" in client.get("/movers").get_data(as_text=True)
+
+
 def test_each_card_has_decorative_artwork_that_is_hidden_from_screen_readers_and_loads_nothing(client):
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
     hub = html.split('<ul class="hub">')[1].split("</ul>")[0]
-    assert hub.count('class="hub-art"') == 5 and hub.count('aria-hidden="true" focusable="false"') == 5
+    assert hub.count('class="hub-art"') == 6 and hub.count('aria-hidden="true" focusable="false"') == 6
     assert "http" not in hub.replace("http://www.w3.org", "") and "<img" not in hub and "url(" not in hub        # inline drawings: no requests
+    funds = html.split('<h2 class="hub-sec">Mutual funds</h2>')[1].split("</ul>")[0]
+    assert funds.count('class="hub-art"') == 6 and funds.count('aria-hidden="true" focusable="false"') == 6 and "http" not in funds.replace("http://www.w3.org", "") and "url(" not in funds     # every fund tile has its own drawing too
 
 
 def test_the_cards_open_their_own_pages_not_a_scroll_position(client):

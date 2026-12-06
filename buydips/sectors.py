@@ -631,9 +631,15 @@ def top_news(rows: List[dict], limit: int = 10, now=None) -> List[dict]:
     return sorted(out, key=lambda h: h["at"], reverse=True)[:limit]
 
 
+def fresh_items(points: List[dict], now=None) -> List[dict]:
+    """A sector's items published in the last FRESH_HOURS hours, newest first."""
+    keep = [h for h in points if (hrs := hours_ago(h.get("at", ""), now)) is not None and -1 <= hrs <= FRESH_HOURS]
+    return sorted(keep, key=lambda h: h.get("at", ""), reverse=True)
+
+
 def fresh_count(points: List[dict], now=None) -> int:
     """How many of a sector's headlines are from the last FRESH_HOURS hours."""
-    return sum(1 for h in points if (hrs := hours_ago(h.get("at", ""), now)) is not None and -1 <= hrs <= FRESH_HOURS)
+    return len(fresh_items(points, now))
 
 
 # What sectors are often watched alongside: the move in each over the same periods as the sectors. Not a cause, only what moved at the same time.
