@@ -275,6 +275,14 @@ def _chart_png(m: dict, w: int = 1000, h: int = 300) -> Image.Image:
 
 _cache: Dict[str, bytes] = {}
 _lock = threading.Lock()
+MAX_CACHED_BYTES = 24 * 1024 * 1024               # pictures kept for reuse: a size budget (a share picture is 100 to 250 KB), not a count, so memory stays small on a 512 MB server
+
+
+def _remember(key: str, data: bytes) -> None:
+    with _lock:
+        if len(_cache) >= 256 or sum(len(v) for v in _cache.values()) + len(data) > MAX_CACHED_BYTES:
+            _cache.clear()
+        _cache[key] = data
 
 
 def render(model: dict, kind: str = "story") -> bytes:
@@ -289,10 +297,7 @@ def render(model: dict, kind: str = "story") -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -394,10 +399,7 @@ def render_mover(model: dict, kind: str = "story") -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -485,10 +487,7 @@ def render_list(model: dict, kind: str = "story") -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -504,10 +503,7 @@ def render_brief(model: dict, kind: str = "story") -> bytes:
     buf = io.BytesIO()
     img.save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -569,10 +565,7 @@ def render_stock(model: dict) -> bytes:
     buf = io.BytesIO()
     _stock_link(model).save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -643,10 +636,7 @@ def render_sip(model: dict) -> bytes:
     buf = io.BytesIO()
     _sip_card(model).save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -742,10 +732,7 @@ def render_today(model: dict) -> bytes:
     buf = io.BytesIO()
     _today_card(model).save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data
 
 
@@ -758,8 +745,5 @@ def render_sectors(model: dict) -> bytes:
     buf = io.BytesIO()
     _sectors_card(model).save(buf, "PNG", optimize=True)
     data = buf.getvalue()
-    with _lock:
-        if len(_cache) > 256:
-            _cache.clear()
-        _cache[key] = data
+    _remember(key, data)
     return data

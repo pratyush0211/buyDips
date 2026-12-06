@@ -727,6 +727,7 @@ def test_the_sectors_page_says_so_when_sectors_are_not_known_yet(client):
     assert "still being gathered" not in client.get("/movers/sectors").get_data(as_text=True)               # sectors known: a list
     with db.engine().begin() as conn:
         conn.execute(db.facts.delete())
+    db.forget_facts()
     tracker.forget()
     assert "still being gathered" in client.get("/movers/sectors").get_data(as_text=True)
 
@@ -863,3 +864,30 @@ def test_todays_heat_map_shows_each_sectors_last_session_move_with_a_news_badge_
     assert client.get("/movers/sectors/card.png?m=India&p=1d").status_code == 200                                                                   # a stray p=1d falls back to the one-month board
     assert card.render_today({"market_line": "India", "sub": "x", "rows": [("Consumer: everyday goods and more", 1.2, 2), ("Real estate", -3.4, 0)]})[:4] == b"\x89PNG"
     assert "1d" in sectors.BY_KEY and "1d" not in [k for k, *_ in sectors.PERIODS]
+
+
+def test_the_speed_ups_never_serve_stale_or_shared_data(client):
+    from buydips import card, sectors, tracker
+    _sector_market()
+    first = sectors.build_cached(tracker.load(), sectors.sector_map("India", {k: f["sector"] for k, f in db.facts_light().items() if f.get("sector")}), "India", "1m")
+    first["rows"][0]["name"] = "Tampered"                                                                         # a page adds to its copy: the next one must not see it
+    again = sectors.build_cached(tracker.load(), sectors.sector_map("India", {k: f["sector"] for k, f in db.facts_light().items() if f.get("sector")}), "India", "1m")
+    assert again["rows"][0]["name"] != "Tampered" and again["rows"]
+    gen = tracker.generation()
+    tracker.forget()
+    assert tracker.generation() == gen + 1                                                                         # new prices: new answer
+    seen = db.facts_light()
+    seen.clear()
+    assert db.facts_light()                                                                                        # a caller's changes never reach the remembered copy
+    db.facts_save({"TCS.NS": {"profile": {"sector": "Technology", "industry": "x"}}})
+    assert "TCS.NS" in db.facts_light()                                                                            # saving details starts it afresh
+    assert client.get("/healthz").headers["Permissions-Policy"].startswith("camera=()")
+
+
+def test_the_picture_cache_is_kept_to_a_size_budget(monkeypatch):
+    from buydips import card
+    monkeypatch.setattr(card, "MAX_CACHED_BYTES", 1000)
+    card._cache.clear()
+    card._remember("a", b"x" * 600)
+    card._remember("b", b"x" * 600)                                                                                # would go over 1,000 bytes: the old one goes
+    assert list(card._cache) == ["b"]
