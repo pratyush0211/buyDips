@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
+{% block title %}Sector performance: which sectors are leading · buyDips{% endblock %}
+{% block description %}See which sectors of the Indian and US stock markets did well and which did not, over a week, a month, three months, six months and a year.{% endblock %}
+{% block ogtitle %}Sector scoreboard: which sectors are leading{% endblock %}
+{% block ogdesc %}{% if data.rows %}Over {{ S.BY_KEY[p][2] }}, {{ data.rows[0].name }} led and {{ data.rows[-1].name }} lagged. See every sector on buyDips.{% else %}Which sectors did well and which did not, from a week to a year.{% endif %}{% endblock %}
+{% block ogextra %}{% if data.rows %}<meta property="og:image" content="{{ base_url }}/movers/sectors/card.png?{{ qs }}">
+  <meta property="og:image:width" content="1200"><meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">{% endif %}{% endblock %}
+{% macro cell(x, on=false) %}{% if x %}<b class="sec-c lv{{ x.lvl }} tone-{{ 'up' if x.med >= 0 else 'down' }}{{ ' on' if on }}">{{ "%+.1f"|format(x.med) }}%</b>{% else %}<b class="sec-c">&ndash;</b>{% endif %}{% endmacro %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>Sectors</h1>
+    <p>Which sectors did well and which did not{% if as_of_text %}, to {{ as_of_text }}{% endif %}. What already happened, nothing guessed.</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US (Nasdaq-100)")) %}<a href="/movers/sectors?m={{ k }}&amp;p={{ p }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  <nav class="gs-chips" aria-label="Period">{% for k, n, short, label in periods %}<a href="/movers/sectors?m={{ m }}&amp;p={{ k }}"{% if p == k %} aria-current="true"{% endif %}>{{ short }}</a>{% endfor %}</nav>
+  {% if not data.rows %}
+  <p class="mv-calm">{% if data.total %}Sector details are still being gathered for these stocks ({{ data.covered }} of {{ data.total }} so far). Check back in a few days.{% else %}The market list is still being loaded. Check back soon.{% endif %}</p>
+  {% else %}
+  <section class="sec-hero" aria-label="Summary">
+    <div class="sec-hero-in"><small>Leading, {{ plabel }}</small><b>{{ data.rows[0].name }}</b><span class="tone-up">{{ "%+.1f"|format(data.rows[0].stats[p].med) }}%</span></div>
+    <div class="sec-hero-in"><small>Lagging, {{ plabel }}</small><b>{{ data.rows[-1].name }}</b><span class="tone-{{ 'up' if data.rows[-1].stats[p].med >= 0 else 'down' }}">{{ "%+.1f"|format(data.rows[-1].stats[p].med) }}%</span></div>
+  </section>
+  <p class="st-sub"><b>{{ up }} of {{ data.rows|length }}</b> sectors rose over {{ S.BY_KEY[p][2] }}.{% if steady_up %} Up over every period: <b>{{ steady_up|map(attribute="name")|join(", ") }}</b>.{% endif %}{% if steady_down %} Down over every period: <b>{{ steady_down|map(attribute="name")|join(", ") }}</b>.{% endif %}</p>
+  <div class="sip-sharebar"><button type="button" class="btn btn-ghost btn-sm st-share" data-share data-image="/movers/sectors/card.png?{{ qs }}" data-url="{{ base_url }}/movers/sectors?{{ qs }}" data-title="Sector scoreboard: {{ m }}, {{ S.BY_KEY[p][2] }}" aria-label="Share this scoreboard as a picture">{{ share_icon() }} Share</button><p class="fine" data-share-status role="status"></p></div>
+
+  <section class="sec-chart" aria-labelledby="sec-chart-h">
+    <h2 class="sip-h" id="sec-chart-h">Every sector, {{ plabel }}</h2>
+    <ul>{% for r in data.rows %}{% set st = r.stats[p] %}<li><a href="#s-{{ r.key }}"><span class="sec-bn">{{ r.name }}</span><svg class="sec-bar tone-{{ 'up' if st.med >= 0 else 'down' }}" viewBox="0 0 200 10" preserveAspectRatio="none" role="img" aria-label="{{ r.name }}, {{ '%+.1f'|format(st.med) }} percent"><line x1="100" x2="100" y1="0" y2="10"/><rect x="{{ 100 if st.med >= 0 else 100 - r.bar / 2 }}" width="{{ [r.bar / 2, 1.5]|max }}" height="10" rx="3"/></svg><b class="tone-{{ 'up' if st.med >= 0 else 'down' }}">{{ "%+.1f"|format(st.med) }}%</b></a></li>{% endfor %}</ul>
+  </section>
+  <section class="sec-pulse" aria-labelledby="sec-pulse-h">
+    <h2 class="sip-h" id="sec-pulse-h">Pulse: bigger blocks hold more stocks</h2>
+    <div class="sec-blocks">{% for r in data.rows %}{% set st = r.stats[p] %}<a class="sec-block t{{ r.tier }} tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}"><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b></a>{% endfor %}</div>
+  </section>
+
+  <div class="sec-head" aria-hidden="true"><span>Sector</span><span class="sec-cols">{% for k, n, short, label in periods %}<i{% if k == p %} class="on"{% endif %}>{{ short }}</i>{% endfor %}</span></div>
+  <ul class="sec-list">
+    {% for r in data.rows %}{% set st = r.stats[p] %}{% set note = notes.get(r.key) %}
+    <li id="s-{{ r.key }}"><details class="sec-row">
+      <summary>
+        <span class="sec-main"><b>{{ r.name }}</b>{% if r.steady %}<em class="sec-tag tone-{{ r.steady }}">{{ "Up" if r.steady == "up" else "Down" }} over every period</em>{% endif %}<small>{{ st.up }}% of {{ st.n }} stocks rose in {{ plabel }}</small></span>
+        {% if r.spark %}<svg class="sec-spark tone-{{ 'up' if r.spark.up else 'down' }}" viewBox="0 0 120 36" role="img" aria-label="{{ r.name }}, trend over {{ plabel }}">{% if r.spark.zero is not none %}<line x1="0" x2="120" y1="{{ r.spark.zero }}" y2="{{ r.spark.zero }}"/>{% endif %}<path d="{{ r.spark.path }}" fill="none"/><circle cx="{{ r.spark.end[0] }}" cy="{{ r.spark.end[1] }}" r="3"/></svg>{% endif %}
+        <span class="sec-cols">{% for k, n, short, label in periods %}{{ cell(r.stats[k], k == p) }}{% endfor %}</span>
+      </summary>
+      <div class="sec-open">
+        <p class="sec-what">{{ r.blurb }}.</p>
+        <h3 class="hold-h">Best in {{ plabel }}</h3>
+        <ul class="gs-page">{% for s in r.best %}<li><a href="/stock/{{ s.symbol }}"><span class="gs-t"><b>{{ s.name }}</b><small>{{ s.symbol }}</small></span><span class="bpct tone-{{ 'up' if s.ret >= 0 else 'down' }}">{{ "%+.1f"|format(s.ret) }}%</span></a></li>{% endfor %}</ul>
+        <h3 class="hold-h">Weakest in {{ plabel }}</h3>
+        <ul class="gs-page">{% for s in r.worst %}<li><a href="/stock/{{ s.symbol }}"><span class="gs-t"><b>{{ s.name }}</b><small>{{ s.symbol }}</small></span><span class="bpct tone-{{ 'up' if s.ret >= 0 else 'down' }}">{{ "%+.1f"|format(s.ret) }}%</span></a></li>{% endfor %}</ul>
+        {% if note %}<h3 class="hold-h">In the news this week</h3>
+        <ul class="sec-news">{% for pt in note.points %}<li>{{ pt.t }} <a href="{{ pt.u }}" target="_blank" rel="noopener nofollow">{{ pt.d }} &#8599;</a></li>{% endfor %}</ul>
+        <p class="fine">Written by AI from the linked headlines, week of {{ note.week }}. It reports what the news said and does not say what will happen.</p>{% endif %}
+      </div>
+    </details></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="fine tight">Each figure is the middle (median) move of the sector's stocks, so one big winner or loser cannot swing it. Based on {{ data.covered }} of the {{ data.total }} actively traded {{ "Indian" if m == "India" else "US" }} stocks we follow whose sector we know; thinly traded and penny stocks, and stocks with a split-like jump, are left out. Sectors are Yahoo Finance's. Past moves, not a forecast. Information only, not advice.</p>
+</div>
+{% endblock %}

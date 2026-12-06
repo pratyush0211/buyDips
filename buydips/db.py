@@ -207,6 +207,13 @@ fund_holdings = Table(
     Column("rows", Text, nullable=False), Column("source", String(300)), Column("amc", String(60)),
 )
 
+# The weekly "what the news said" note for a leading or lagging sector: two short points, each tied to a headline we fetched. One row per market, sector and week.
+sector_notes = Table(
+    "sector_notes", metadata,
+    Column("market", String(8), primary_key=True), Column("sector", String(40), primary_key=True), Column("week", String(10), primary_key=True),
+    Column("points", Text, nullable=False), Column("created_at", DateTime, nullable=False),
+)
+
 # A signed-in person's recent SIP calculator plans (the last SIP_PLANS_KEPT, newest first), so they can come back to one or remove it. `qs` is the plan's address
 # (everything the calculator needs), `title` and `summary` are what the list shows.
 sip_plans = Table(
@@ -1211,6 +1218,31 @@ def sip_plans_for(user_id: int) -> List[dict]:
 def sip_plan_remove(user_id: int, plan_id: int) -> bool:
     with engine().begin() as conn:
         return bool(conn.execute(delete(sip_plans).where((sip_plans.c.id == plan_id) & (sip_plans.c.user_id == user_id))).rowcount)
+
+
+def sector_notes_save(market: str, week: str, notes: Dict[str, list]) -> None:
+    """Store a week's notes ({sector key: [points]}, an empty list meaning "looked, nothing usable"), replacing that week's, and tidy up old weeks."""
+    now = _now()
+    with engine().begin() as conn:
+        conn.execute(delete(sector_notes).where(sector_notes.c.created_at < now - timedelta(days=40)))
+        for key, points in notes.items():
+            conn.execute(delete(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.sector == key) & (sector_notes.c.week == week)))
+            conn.execute(insert(sector_notes).values(market=market, sector=key[:40], week=week, points=json.dumps(points, separators=(",", ":")), created_at=now))
+
+
+def sector_notes_have(market: str, week: str) -> bool:
+    with _auto() as conn:
+        return bool(conn.execute(select(func.count()).select_from(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.week == week))).scalar())
+
+
+def sector_notes_latest(market: str) -> Dict[str, dict]:
+    """{sector key: {"week", "points"}} from the newest week stored for the market (only sectors with at least one point)."""
+    with _auto() as conn:
+        week = conn.execute(select(func.max(sector_notes.c.week)).where(sector_notes.c.market == market)).scalar()
+        if not week:
+            return {}
+        rows = conn.execute(select(sector_notes).where((sector_notes.c.market == market) & (sector_notes.c.week == week))).mappings().all()
+    return {r["sector"]: {"week": r["week"], "points": json.loads(r["points"])} for r in rows if json.loads(r["points"])}
 
 
 def holdings_save(scheme: str, as_of: str, rows: List[dict], source: str, amc: str, keep: int = 2) -> None:

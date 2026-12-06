@@ -259,6 +259,9 @@ def test_layout_puts_what_you_follow_first_in_full_and_caps_the_rest():
 
 # ---------------------------------------------------------------- the dashboard
 
+_RECENT = (__import__("datetime").date.today() - __import__("datetime").timedelta(days=1)).isoformat()      # a saved answer is only shown for a few days, so tests must not hard-code a date
+
+
 def scan_saved(followed_symbol="TCS.NS"):
     db.save_movers("2026-11-28", [result(followed_symbol, score=5.0), result("INFY.NS", score=20.0),
                                   result("RELIANCE.NS", "down", 2, 11.0)])
@@ -291,8 +294,8 @@ def test_the_dashboard_lists_the_watchlist_before_everything_else_with_1_2_and_3
 def test_a_saved_explanation_is_shown_and_a_checked_nothing_says_so(client, monkeypatch):
     sign_in(client)
     scan_saved()
-    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
-    db.save_brief("TCS.NS", "2026-11-28", False, 0, None, {"checked": "no_news"})
+    db.save_brief("INFY.NS", _RECENT, True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
+    db.save_brief("TCS.NS", _RECENT, False, 0, None, {"checked": "no_news"})
     html = client.get("/movers/streaks").get_data(as_text=True)
     assert "Infosys wins a large deal" in html and "Written by AI from the sources below" in html and 'data-why="INFY.NS"' not in html
     assert "found no important news behind this move" in html and 'data-why="TCS.NS"' not in html
@@ -308,7 +311,7 @@ def post_why(client, sym, token=None):
 def test_why_returns_a_saved_answer_without_asking_ai_or_using_the_allowance(client, ai):
     sign_in(client)
     scan_saved()
-    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
+    db.save_brief("INFY.NS", _RECENT, True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
     r = post_why(client, "INFY.NS")
     assert r.status_code == 200 and "Infosys wins a large deal" in r.get_json()["html"] and ai == []
     uid = db.get_or_create_user("a@x.com")["id"]
@@ -711,7 +714,7 @@ def test_news_on_your_stocks_shows_saved_news_for_what_you_follow_without_runnin
 
 def test_every_flagged_stock_has_a_public_page_and_share_images(client):
     db.save_movers("2026-11-28", month_and_week_rows())
-    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
+    db.save_brief("INFY.NS", _RECENT, True, 8, "Infosys wins a large deal", {"points": [{"t": "Won a deal", "u": "https://economictimes.com/a", "d": "economictimes.com"}], "signals": []})
     page = client.get("/m/2026-11-28/weeks/INFY.NS")                                           # no sign-in needed to open a shared link
     html = page.get_data(as_text=True)
     assert page.status_code == 200 and "Infosys" in html and "Up 3 weeks running" in html and "Infosys wins a large deal" in html
@@ -833,7 +836,7 @@ def test_the_share_picture_has_the_move_the_weekly_figures_the_story_and_the_new
     from io import BytesIO
     from PIL import Image
     db.save_movers("2026-11-28", month_and_week_rows())
-    db.save_brief("INFY.NS", "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
+    db.save_brief("INFY.NS", _RECENT, True, 8, "Infosys wins a large deal", {"points": [], "signals": []})
     for kind, size in (("story", (1080, 1350)), ("link", (1200, 630))):
         r = client.get(f"/m/2026-11-28/weeks/INFY.NS/{kind}.png")
         assert r.status_code == 200 and Image.open(BytesIO(r.data)).size == size
@@ -992,7 +995,7 @@ def test_a_request_that_waited_finds_the_answer_the_first_one_saved_and_is_refun
         class Saves:
             def __enter__(self_inner):
                 got = cm.__enter__()
-                db.save_brief(sym, "2026-11-28", True, 8, "Infosys wins a large deal", {"points": [], "targets": [], "consensus": None, "signals": []})
+                db.save_brief(sym, _RECENT, True, 8, "Infosys wins a large deal", {"points": [], "targets": [], "consensus": None, "signals": []})
                 return got                                                                      # the earlier request saves its answer while this one waited
             def __exit__(self_inner, *exc):
                 return cm.__exit__(*exc)
@@ -1041,7 +1044,7 @@ def test_the_market_list_ranks_risers_and_fallers_over_the_chosen_period_with_sa
     rows = [_flagged(s, "up", [100.0] * 13 + [100.0 + 4 * (i + 1)]) for i, s in enumerate(syms[:3])]        # 1 week +4, +8, +12 and the same over 1 and 3 months
     rows += [_flagged(s, "down", [200.0] + [100.0] * 12 + [100.0 - 3 * (i + 1)]) for i, s in enumerate(syms[3:])]
     db.save_movers("2026-11-28", rows)
-    db.save_brief("WIPRO.NS", "2026-11-28", True, 8, "Wipro wins a large deal", {"points": []})
+    db.save_brief("WIPRO.NS", _RECENT, True, 8, "Wipro wins a large deal", {"points": []})
     before = len(ai)
     html = client.get("/l/2026-11-28?by=1w").get_data(as_text=True)
     assert "Market movers over 1 week" in html and "News: Wipro wins a large deal" in html
@@ -1357,7 +1360,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     html = client.get("/movers").get_data(as_text=True)
     for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
-    assert html.count('class="hub-card') == 10 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
+    assert html.count('class="hub-card') == 11 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 
@@ -1410,7 +1413,7 @@ def test_each_card_has_decorative_artwork_that_is_hidden_from_screen_readers_and
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
     hub = html.split('<ul class="hub">')[1].split("</ul>")[0]
-    assert hub.count('class="hub-art"') == 4 and hub.count('aria-hidden="true" focusable="false"') == 4
+    assert hub.count('class="hub-art"') == 5 and hub.count('aria-hidden="true" focusable="false"') == 5
     assert "http" not in hub.replace("http://www.w3.org", "") and "<img" not in hub and "url(" not in hub        # inline drawings: no requests
 
 

@@ -533,12 +533,13 @@ def refresh_sizes(symbols, fetch=None, also=()) -> dict:
     return {"asked": len(need), "got": len(got)}
 
 
-def refresh_facts(followed, flagged, fetch=None) -> dict:
+def refresh_facts(followed, flagged, fetch=None, also=()) -> dict:
     """Gather the stored details (sector, trading volume, beta, results date) for a share of the stocks that matter: ones people follow first, then
-    the flagged ones, within a per-run limit and a time budget. Pages never wait on this."""
+    the flagged ones, then `also` (the rest of the market list, most traded first, so the Sectors page fills in), within a per-run limit and a time budget.
+    Pages never wait on this."""
     from . import data
     fetch = fetch or data.stock_facts
-    order = sorted(followed) + sorted(flagged)
+    order = sorted(followed) + sorted(flagged) + list(also)
     todo = db.facts_todo(order, config.FACTS_MAX_AGE_DAYS, config.FACTS_PER_RUN)
     got = fetch(todo, budget_seconds=config.FACTS_TIME_BUDGET_SECONDS) if todo else {}
     db.facts_save(got)
@@ -566,10 +567,18 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
         log.warning("company sizes could not be refreshed: %s", exc_)
         out["sizes"] = "failed"
     try:
-        out["facts"] = refresh_facts(followed, {r["symbol"] for r in results} - followed)
+        out["facts"] = refresh_facts(followed, {r["symbol"] for r in results} - followed,
+                                     also=[r["symbol"] for r in sorted(screen_rows, key=lambda r: -(r.get("liq") or 0))])
     except Exception as exc_:  # noqa: BLE001  (details are an extra: the update goes on without them)
         log.warning("stock details could not be refreshed: %s", exc_)
         out["facts"] = "failed"
+    if send_emails:                          # the weekly day: also the sector notes (once a week, headlines in, two lines out per sector)
+        try:
+            from . import sectors
+            out["sector_notes"] = sectors.weekly_notes(today)
+        except Exception as exc_:  # noqa: BLE001  (an extra: the update goes on without it)
+            log.warning("sector notes failed: %s", exc_)
+            out["sector_notes"] = "failed"
     if config.ANTHROPIC_API_KEY:
         out["research"] = research_update(provider, results, followed, day)
     else:

@@ -648,3 +648,53 @@ def render_sip(model: dict) -> bytes:
             _cache.clear()
         _cache[key] = data
     return data
+
+
+# ---------------------------------------------------------------- the sector scoreboard (every sector's move over a period, as a picture to share)
+
+def _sectors_card(m: dict) -> Image.Image:
+    W, H = SIZES["link"]
+    img = Image.new("RGB", (W * S, H * S), PAPER)
+    d = ImageDraw.Draw(img)
+    _logo(d, 60, 40, 48)
+    _wordmark(d, 120, 80, 44)
+    _t(d, (W - 60, 62), m["market_line"], font("Geist-Medium.ttf", 26), MUTED, anchor="rm")
+    _t(d, (60, 150), "Sector scoreboard", font("Geist-Bold.ttf", 46), INK, anchor="lm")
+    _t(d, (60, 196), m["sub"], font("Geist-Medium.ttf", 26), MUTED, anchor="lm")
+    rows = m["rows"][:11]
+    top = 236
+    step = min(34, int((H - 40 - top - 40) / max(len(rows), 1)))
+    big = max((abs(v) for _, v in rows), default=1.0) or 1.0
+    nf, vf = font("Geist-Medium.ttf", 22), font("Geist-Bold.ttf", 22)
+    cx, half = 700, 300                                           # the zero line and the longest bar's reach each way
+    d.line([(cx * S, (top - 6) * S), (cx * S, (top + step * len(rows)) * S)], fill=LINE, width=2 * S)
+    for i, (name, v) in enumerate(rows):
+        y = top + i * step + step / 2
+        _t(d, (60, y), name if len(name) <= 30 else name[:29] + "…", nf, INK, anchor="lm")
+        w = max(11, abs(v) / big * half)
+        col = UP if v >= 0 else DOWN
+        x0, x1 = (cx, cx + w) if v >= 0 else (cx - w, cx)
+        _box(d, x0, y - 9, x1, y + 9, 9, col)
+        label = f"{v:+.1f}%"
+        if v >= 0:
+            _t(d, (x1 + 12, y), label, vf, col, anchor="lm")
+        else:
+            _t(d, (x0 - 12, y), label, vf, col, anchor="rm")
+    _t(d, (60, H - 22), "buydips.in/movers/sectors  ·  Middle move of each sector's stocks. Past moves, not a forecast", font("Geist-Medium.ttf", 19), MUTED, anchor="lm")
+    return img.resize((W, H), Image.LANCZOS)
+
+
+def render_sectors(model: dict) -> bytes:
+    """PNG of the sector scoreboard. `model`: market_line, sub, rows [(sector name, median move percent)] best first."""
+    key = repr(("sectors", model["market_line"], model["sub"], tuple((n, round(v, 1)) for n, v in model["rows"])))
+    with _lock:
+        if key in _cache:
+            return _cache[key]
+    buf = io.BytesIO()
+    _sectors_card(model).save(buf, "PNG", optimize=True)
+    data = buf.getvalue()
+    with _lock:
+        if len(_cache) > 256:
+            _cache.clear()
+        _cache[key] = data
+    return data

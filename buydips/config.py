@@ -123,7 +123,7 @@ CAPS_MAX_AGE_DAYS = int(os.getenv("CAPS_MAX_AGE_DAYS", "30"))                   
 CAPS_TIME_BUDGET_SECONDS = int(os.getenv("CAPS_TIME_BUDGET_SECONDS", "300"))
 CAPS_PER_RUN = int(os.getenv("CAPS_PER_RUN", "1500"))
 FACTS_MAX_AGE_DAYS = int(os.getenv("FACTS_MAX_AGE_DAYS", "14"))                   # a stock's stored details are refreshed this often
-FACTS_PER_RUN = int(os.getenv("FACTS_PER_RUN", "300"))                            # stocks whose details are gathered per nightly run (about 2 s each, six at a time)
+FACTS_PER_RUN = int(os.getenv("FACTS_PER_RUN", "500"))                            # stocks whose details are gathered per nightly run (about 2 s each, six at a time)
 FACTS_TIME_BUDGET_SECONDS = int(os.getenv("FACTS_TIME_BUDGET_SECONDS", "600"))
 MOVERS_MIN_SCAN = int(os.getenv("MOVERS_MIN_SCAN", "40"))     # a saved list shorter than this is treated as "the market scan has not really run"
 BACKGROUND_REFRESH = os.getenv("BACKGROUND_REFRESH", "1") == "1"            # the market list is reloaded in the background when it changes, so nobody waits on it; tests turn this off

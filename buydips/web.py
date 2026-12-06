@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import fundstats, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -287,7 +287,7 @@ def create_app() -> Flask:
         """Share pictures are drawn on request and need a lot of CPU compared with a page, so one network may fetch 40 a minute and the
         whole site 400. Pictures already drawn are served again from memory and a browser or CDN cache, so real use stays well inside this."""
         p = request.path
-        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/", "/sip/")):
+        if not p.endswith(".png") or not p.startswith(("/m/", "/b/", "/p/", "/brief/", "/l/", "/stock/", "/fund/", "/sip/", "/movers/sectors/")):
             return None
         now = datetime.now(timezone.utc).timestamp()
         ip = _client_ip()
@@ -1706,6 +1706,41 @@ def create_app() -> Flask:
                                                  plabel={"1m": "1 month", "2m": "2 months", "3m": "3 months", "6m": "6 months", "1y": "a year"}.get(period, "a year"),
                                                  leader_periods=(("1m", "1M"), ("2m", "2M"), ("3m", "3M"), ("6m", "6M"), ("1y", "1Y"), ("all", "Ahead in every period")), note=funds_mod.SOURCE_NOTE))
         resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    def _sectors_data(args):
+        market = args.get("m") if args.get("m") in ("India", "US") else "India"
+        period = args.get("p") if args.get("p") in sectormod.BY_KEY else "1m"
+        sector_of = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
+        return market, period, sectormod.build(tracker.load(), sector_of, market, period)
+
+    @app.route("/movers/sectors")
+    def movers_sectors():
+        """Which sectors did well and which did not: each sector's middle stock move over a week to a year, for India or the US. Public, like the fund lists.
+        Outcomes only (what already happened); a short weekly note on the news around the leading and lagging sectors, when there is one."""
+        market, period, data = _sectors_data(request.args)
+        rows = data["rows"]
+        up = sum(1 for r in rows if r["stats"][period]["med"] > 0)
+        notes = db.sector_notes_latest(market) if rows else {}
+        qs = f"m={market}&p={period}"
+        as_of_text = datetime.fromisoformat(data["as_of"]).strftime("%-d %b %Y") if data["as_of"] else ""
+        resp = app.make_response(render_template("sectors.html", user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
+                                                 plabel=sectormod.BY_KEY[period][2], up=up, S=sectormod, steady_up=[r for r in rows if r["steady"] == "up"],
+                                                 steady_down=[r for r in rows if r["steady"] == "down"]))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/movers/sectors/card.png")
+    def movers_sectors_card():
+        """The scoreboard as a picture for sharing and link previews: every sector's move for the chosen market and period."""
+        market, period, data = _sectors_data(request.args)
+        if not data["rows"]:
+            abort(404)
+        nice = datetime.fromisoformat(data["as_of"]).strftime("%-d %b %Y") if data["as_of"] else ""
+        png = card.render_sectors({"market_line": "India" if market == "India" else "US (Nasdaq-100)", "sub": f"Over {sectormod.BY_KEY[period][2]}" + (f", to {nice}" if nice else ""),
+                                   "rows": [(r["name"], r["stats"][period]["med"]) for r in data["rows"]]})
+        resp = Response(png, mimetype="image/png")
+        resp.headers["Cache-Control"] = "public, max-age=1800"
         return resp
 
     @app.route("/movers/patterns")

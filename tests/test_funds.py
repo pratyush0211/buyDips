@@ -624,3 +624,126 @@ def test_a_fund_added_to_a_full_bucket_can_go_to_the_next_one(client):
     assert r.status_code == 302 and r.headers["Location"].endswith("/fund/200001?saved=bucket")
     two = next(b for b in db.list_buckets(uid) if b["name"] == "Banks 2")
     assert [f["code"] for f in db.bucket_funds_for([two["id"]])[two["id"]]] == ["200001"]
+
+
+# ---------------------------------------------------------------- sector performance
+
+def _sector_market():
+    from array import array
+    from buydips import catalog, screener, sectors, tracker
+    db.init_db()
+    india = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:14]
+    plan = {"Technology": (india[:6], 0.3), "Financial Services": (india[6:12], -0.2)}            # six stocks each: tech climbing, financials sliding (daily %, from 100)
+    rows, facts = [], {}
+    for sector, (syms, drift) in plan.items():
+        for k, sym in enumerate(syms):
+            closes = [100.0 * (1 + drift / 100 * (1 + k / 10)) ** i for i in range(260)]
+            rows.append({"symbol": sym, "market": "India", "as_of": "2026-12-04", "close": closes[-1], "liq": 1e9, "closes": screener.pack_closes(closes)})
+            facts[sym] = {"profile": {"sector": sector, "industry": "x"}}
+    odd = india[12]                                                                                 # one stock in a sector of one: never summarised
+    rows.append({"symbol": odd, "market": "India", "as_of": "2026-12-04", "close": 150.0, "liq": 1e9, "closes": screener.pack_closes([100.0 + i * 0.2 for i in range(260)])})
+    facts[odd] = {"profile": {"sector": "Utilities", "industry": "x"}}
+    db.save_screen(rows)
+    db.facts_save(facts)
+    tracker.forget()
+    return india
+
+
+def test_sector_figures_are_medians_with_a_minimum_and_split_like_jumps_are_left_out():
+    from array import array
+    from buydips import catalog, sectors
+    syms = [i["symbol"] for i in catalog.ITEMS if i["type"] == "stock" and i["group"] == "India"][:8]
+    def hit(closes):
+        return {"market": "India", "liq": 1e9, "as_of": "2026-12-04", "closes": array("f", closes)}
+    flat = [100.0] * 260
+    cache = {s: hit(flat[:-5] + [100 + 2 * (i + 1)] * 5) for i, s in enumerate(syms[:5])}                       # five stocks up 2..10% over a week
+    cache[syms[5]] = hit(flat[:-5] + [900.0] * 5)                                                                 # a 9x jump in one day: a split, not trading: left out
+    out = sectors.build(cache, {s: "Technology" for s in syms[:6]}, "India", "1w")
+    row = out["rows"][0]
+    assert len(out["rows"]) == 1 and row["name"] == "Technology" and abs(row["stats"]["1w"]["med"] - 6.0) < 0.01 and row["stats"]["1w"]["n"] == 5 and row["stats"]["1w"]["up"] == 100
+    assert row["best"][0]["ret"] > row["worst"][0]["ret"] and out["covered"] == 6 and out["total"] == 6
+    assert sectors.build(cache, {s: "Technology" for s in syms[:4]}, "India", "1w")["rows"] == []                  # four stocks are not a sector
+    assert sectors.build(cache, {s: "Technology" for s in syms[:6]}, "US", "1w")["rows"] == []                     # wrong market
+
+
+def test_the_sectors_page_ranks_sectors_by_period_and_is_public(client):
+    _sector_market()
+    html = client.get("/movers/sectors?p=3m").get_data(as_text=True)                 # signed out: public, like the fund lists
+    body = html.split('class="sec-list"')[1]
+    assert html.index("Technology") < html.index("Financials") and "Utilities" not in body and "Leading, 3 months" in html and "Lagging, 3 months" in html
+    assert "tone-up" in html and "tone-down" in html and "of 6 stocks rose in 3 months" in html and "1 of 2</b> sectors rose" in html
+    assert "Up over every period" in html and "Down over every period" in html                  # the steadiest outcomes are named
+    assert html.count('class="sec-c ') >= 10 and 'lv1' in html or 'lv2' in html or 'lv3' in html
+    for p, label in (("1w", "1 week"), ("1m", "1 month"), ("6m", "6 months"), ("1y", "1 year")):
+        page = client.get(f"/movers/sectors?p={p}").get_data(as_text=True)
+        assert f"Leading, {label}" in page and 'aria-current="true"' in page, p
+    assert "Leading, 1 month" in client.get("/movers/sectors?p=bogus&m=nope").get_data(as_text=True)
+    assert "Past moves, not a forecast" in html and "style=" not in body.split("</ul>")[0]
+    assert 'data-share' in html and 'data-image="/movers/sectors/card.png?m=India&amp;p=3m"' in html and 'property="og:image"' in html and "In the news this week" not in html
+
+
+def test_the_scoreboard_picture_is_drawn_for_every_period_and_market_and_404s_with_no_data(client):
+    assert client.get("/movers/sectors/card.png").status_code == 404
+    _sector_market()
+    for q in ("", "?p=1w", "?p=1y&m=India", "?p=bogus"):
+        r = client.get("/movers/sectors/card.png" + q)
+        assert r.status_code == 200 and r.mimetype == "image/png" and r.data[:8] == b"\x89PNG\r\n\x1a\n" and len(r.data) > 8000, q
+    assert client.get("/movers/sectors/card.png?m=US").status_code == 404                         # no US sectors known in the test data
+
+
+def test_the_weekly_note_ties_each_point_to_our_own_headline_and_shows_on_the_leading_and_lagging_sectors(client, monkeypatch):
+    from buydips import config, sectors
+    heads = [{"title": f"Headline number {i}", "url": f"https://news.example.com/{i}", "source": "Example"} for i in range(1, 6)]
+    good = sectors.parse_note('{"points": [{"t": "Banks were in the news for rate talk.", "i": 2}, {"t": "Bad index point is dropped here.", "i": 9}, {"t": "x", "i": 1}, {"t": "Third point is cut off by the limit.", "i": 3}, {"t": "Fourth point.", "i": 4}]}', heads)
+    assert [p["u"] for p in good] == ["https://news.example.com/2", "https://news.example.com/3"] and good[0]["d"] == "Example"      # bad index and too-short text dropped, at most two kept
+    assert sectors.parse_note("not json", heads) == [] and sectors.parse_note('{"points": "no"}', heads) == [] and sectors.parse_note('{"points": [{"t": "ok text here", "i": true}]}', heads) == []
+    _sector_market()
+    calls = []
+    def fake_write(client, model, name, market, headlines):
+        calls.append((name, market, len(headlines)))
+        return [{"t": f"{name} was in the news for a policy change.", "u": "https://news.example.com/1", "d": "Example"}]
+    from datetime import date
+    out = sectors.weekly_notes(date(2026, 12, 5), fetch=lambda q, m: heads, write=fake_write, client=object(), pause=0)
+    assert out["week"] == "2026-11-30" and out["notes"]["India"] == 2 and {c[0] for c in calls} == {"Technology", "Financials"} and all(c[2] == 5 for c in calls)
+    assert sectors.weekly_notes(date(2026, 12, 6), fetch=lambda q, m: heads, write=fake_write, client=object(), pause=0)["notes"].get("India") is None     # once a week: India is not asked again the same week
+    html = client.get("/movers/sectors").get_data(as_text=True)
+    assert "In the news this week" in html and "Technology was in the news for a policy change." in html and "does not say what will happen" in html and "week of 2026-11-30" in html
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    assert sectors.weekly_notes(date(2026, 12, 12))["skipped"] == "no key"                       # no key: no AI, no cost
+
+
+def test_the_sectors_page_says_so_when_sectors_are_not_known_yet(client):
+    from buydips import tracker
+    _sector_market()
+    db.facts_save({})
+    assert "still being gathered" not in client.get("/movers/sectors").get_data(as_text=True)               # sectors known: a list
+    with db.engine().begin() as conn:
+        conn.execute(db.facts.delete())
+    tracker.forget()
+    assert "still being gathered" in client.get("/movers/sectors").get_data(as_text=True)
+
+
+def test_the_nightly_details_job_also_works_through_the_market_list_most_traded_first():
+    from buydips import movers
+    asked = []
+    movers.refresh_facts({"TCS.NS"}, {"INFY.NS"}, fetch=lambda todo, budget_seconds=0: asked.extend(todo) or {}, also=["WIPRO.NS", "HCLTECH.NS", "TCS.NS"])
+    assert asked[:2] == ["TCS.NS", "INFY.NS"] and asked[2:] == ["WIPRO.NS", "HCLTECH.NS"]
+
+
+def test_the_sectors_page_has_a_bar_chart_a_pulse_of_blocks_and_a_trend_line_per_sector(client):
+    from array import array
+    from buydips import sectors
+    _sector_market()
+    html = client.get("/movers/sectors?p=1m").get_data(as_text=True)
+    chart = html.split('id="sec-chart-h"')[1].split("</section>")[0]
+    pulse = html.split('id="sec-pulse-h"')[1].split("</section>")[0]
+    assert chart.count("<svg") == 2 and "sec-bar tone-up" in chart and "sec-bar tone-down" in chart and 'href="#s-technology"' in chart            # one bar per sector, up one way and down the other
+    assert pulse.count('class="sec-block ') == 2 and "lv" in pulse and 'href="#s-financial-services"' in pulse
+    assert 'id="s-technology"' in html and html.count('class="sec-spark') == 2 and 'aria-label="Technology, trend over 1 month"' in html
+    assert "style=" not in chart + pulse
+    rising = [array("f", [100.0 + i for i in range(30)]) for _ in range(6)]
+    t = sectors.trend(rising, "1m")
+    assert t and t["up"] is True and t["path"].startswith("M0.0 32") and t["end"][0] == 120.0 and t["end"][1] < 8                     # starts at the bottom, ends near the top
+    assert sectors.trend(rising[:3], "1m") is None and sectors.trend([array("f", [1.0, 2.0])] * 6, "1m") is None                      # too few stocks or too little history: no line
+    falling = sectors.trend([array("f", [200.0 - i for i in range(30)]) for _ in range(6)], "1m")
+    assert falling["up"] is False and falling["zero"] is not None
