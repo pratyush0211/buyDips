@@ -572,6 +572,14 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     except Exception as exc_:  # noqa: BLE001  (details are an extra: the update goes on without them)
         log.warning("stock details could not be refreshed: %s", exc_)
         out["facts"] = "failed"
+    try:                                     # every night: how crude oil, gold, copper, the rupee and US interest rates moved (for the Sectors page)
+        from . import sectors as _sectors
+        out["drivers"] = len(_sectors.refresh_drivers(today))
+        if send_emails:                      # the weekly day: every sector's headlines and government announcements, no AI
+            out["sector_feeds"] = _sectors.weekly_feeds(today)
+    except Exception as exc_:  # noqa: BLE001  (extras: the update goes on without them)
+        log.warning("sector extras failed: %s", exc_)
+        out["drivers"] = "failed"
     if send_emails:                          # the weekly day: also the sector notes (once a week, headlines in, two lines out per sector)
         try:
             from . import sectors

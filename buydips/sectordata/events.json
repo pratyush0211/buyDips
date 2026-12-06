@@ -1,0 +1,8 @@
+[
+ {"date": "2026-12-09", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's December meeting. Interest rates matter most for banks, property and growth companies.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+ {"date": "2027-01-27", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's January meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+ {"date": "2027-03-17", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's March meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+ {"date": "2027-04-28", "market": "US", "title": "US Federal Reserve rate decision", "note": "Second day of the Fed's April meeting.", "source": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm"},
+ {"date": "2027-02-05", "market": "India", "title": "RBI interest-rate decision", "note": "Last day of the RBI's February meeting (3 to 5 February). Rates matter most for banks, property, autos and other borrowers.", "source": "https://www.rbi.org.in/scripts/Annualpolicy.aspx"},
+ {"date": "2027-02-01", "market": "India", "title": "Union Budget (usually presented on 1 February)", "note": "Tax and spending announcements often move infrastructure, defence, consumer and financial companies. Date as usually scheduled; the government confirms it.", "source": "https://www.indiabudget.gov.in"}
+]

@@ -783,3 +783,58 @@ def test_the_sectors_page_fills_without_any_background_job_from_the_committed_li
     tracker.forget()
     html = client.get("/movers/sectors").get_data(as_text=True)
     assert "still being gathered" not in html and 'class="sec-row"' in html and "NSE's industry list" in html
+
+
+def test_whats_coming_lists_dated_events_and_who_reports_results_without_predicting(client, monkeypatch):
+    from datetime import date
+    from buydips import sectors
+    today = date(2026, 12, 6)
+    got = sectors.upcoming(today, "US", {"A": "Technology", "B": "Technology", "C": "Energy", "D": "Energy"},
+                           {"A": "2026-12-10", "B": "2026-12-21", "C": "2026-12-06", "D": None})
+    assert [e["text"] for e in got["events"]] == ["9 December 2026", "27 January 2027"] and got["events"][0]["when"] == "in 3 days"            # US only, soonest first, inside 75 days
+    assert got["due"] == {"Technology": 1, "Energy": 1}                                                                                   # B reports in 15 days: not yet; D unknown
+    assert [e["title"] for e in sectors.upcoming(date(2027, 1, 20), "India", {}, {})["events"]] == ["Union Budget (usually presented on 1 February)", "RBI interest-rate decision"]
+    assert all(e["source"].startswith("https://") and e["market"] in ("India", "US") for e in sectors.EVENTS)
+    _sector_market()
+    html = client.get("/movers/sectors").get_data(as_text=True)
+    assert "will rise" not in html.lower() and "will fall" not in html.lower()
+
+
+def test_government_announcements_headlines_and_drivers_are_stored_shown_and_never_ranked(client, monkeypatch):
+    from array import array
+    from datetime import date
+    from buydips import db, sectors
+    _sector_market()
+    heads = [{"title": f"Story {i} about Technology firms", "url": f"https://news.example.com/{i}", "source": "Example", "when": "2026-12-03"} for i in range(1, 7)]
+    seen = []
+    def fake_fetch(q, m, **kw):
+        seen.append(q)
+        if q.startswith("site:pib.gov.in"):
+            return [{"title": "Digital India push - pib.gov.in", "url": "https://pib.gov.in/1", "source": "pib.gov.in", "when": "2026-12-04"},
+                    {"title": "Prime Minister greets the nation", "url": "https://pib.gov.in/2", "source": "pib.gov.in", "when": "2026-12-04"}]
+        return heads
+    official = lambda market: [{"title": "RBI publishes a notice", "url": "https://rbi.org.in/x", "source": "Reserve Bank of India", "when": "2026-12-04"}]
+    monkeypatch.setattr(sectors, "INDIA_MAP", {})
+    got = sectors.weekly_feeds(date(2026, 12, 5), fetch=fake_fetch, official=official, pause=0)
+    assert got["week"] == "2026-11-30" and got["feeds"]["India"]["news"] >= 1
+    assert sectors.weekly_feeds(date(2026, 12, 5), fetch=fake_fetch, official=official, pause=0)["feeds"].get("India") is None             # once a week
+    assert [g["title"] for g in sectors.fetch_gov("India", "Information Technology", fake_fetch, official)] == ["Digital India push"]     # off-topic release dropped, site tail removed
+    assert sectors.fetch_gov("India", "Financial Services", fake_fetch, official)[0]["source"] == "Reserve Bank of India" and sectors.fetch_gov("US", "Energy", fake_fetch, official) == []
+    assert db.sector_notes_latest("IN-n")["technology"]["points"][0]["u"].startswith("https://news.example.com/") and len(db.sector_notes_latest("IN-n")["technology"]["points"]) == sectors.NEWS_PER_SECTOR
+    assert sectors._rss_date("04 Dec, 2026 +0530") == "2026-12-04" and sectors._rss_date("Fri, 4 Dec 2026 21:30:00 GMT") == "2026-12-04" and sectors._rss_date("x") == ""
+    assert sectors._JUNK.search("5 Stocks to buy now") and not sectors._JUNK.search("Infosys wins a large deal")
+
+    series = [100.0 + i for i in range(260)]
+    moves = sectors.driver_moves(series)
+    assert set(moves) == {"1w", "1m", "3m", "6m", "1y"} and moves["1w"] > 0 and sectors.driver_moves(series[:30]).keys() == {"1w", "1m"}
+    import pandas as pd
+    frame = pd.DataFrame({d["ticker"]: series for d in sectors.DRIVERS})
+    stored = sectors.refresh_drivers(date(2026, 12, 5), download=lambda tickers: frame)
+    assert set(stored) == {d["key"] for d in sectors.DRIVERS} and stored["us10y"]["1w"] == 5.0                                      # a rate is a change in points
+    assert sectors.refresh_drivers(date(2026, 12, 6), download=lambda t: (_ for _ in ()).throw(RuntimeError("blocked"))) == {}       # Yahoo failing stores nothing
+
+    db.sector_notes_save("IN-g", "2026-11-30", {"technology": [{"t": "Digital India push", "u": "https://pib.gov.in/1", "d": "Press Information Bureau", "w": "2026-12-04"}]})
+    html = client.get("/movers/sectors?m=India&p=1m").get_data(as_text=True)
+    assert "What sectors are often watched alongside" in html and "Crude oil" in html and "Story 1 about Technology firms" in html and "Digital India push" in html and "4 Dec" in html
+    assert "Watched alongside" in html and "Latest headlines" in html and "From the government and regulators" in html and "not what caused what" in " ".join(html.split())
+    assert "will rise" not in html.lower() and "stocks to buy" not in html.lower()

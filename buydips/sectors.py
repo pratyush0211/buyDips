@@ -8,6 +8,7 @@ import statistics
 import csv
 import json
 import pathlib
+import re
 from typing import Dict, List, Optional
 
 from . import catalog, movers, tracker
@@ -33,6 +34,45 @@ def _load_us() -> Dict[str, str]:
 
 INDIA_MAP = _load_india()
 US_MAP = _load_us()
+
+
+def _load_events() -> list:
+    try:
+        return json.loads((DATA / "events.json").read_text())
+    except (OSError, ValueError):
+        return []
+
+
+EVENTS = _load_events()
+RESULTS_DAYS = 14
+
+
+def upcoming(today, market: str, sector_of: Dict[str, str], next_dates: Dict[str, Optional[str]], limit: int = 3) -> dict:
+    """What is scheduled, as facts and not predictions: the next few rate decisions and budgets for this market (from sectordata/events.json) and, for each sector,
+    how many of its stocks report results in the next two weeks (from the stored next-results dates)."""
+    from datetime import date, timedelta
+    events = []
+    for e in EVENTS:
+        if e.get("market") != market:
+            continue
+        try:
+            d = date.fromisoformat(e["date"])
+        except (KeyError, ValueError):
+            continue
+        if today <= d <= today + timedelta(days=75):
+            days = (d - today).days
+            events.append({**e, "day": d, "when": "today" if days == 0 else "tomorrow" if days == 1 else f"in {days} days", "text": f"{d.day} {d.strftime('%B %Y')}"})
+    events.sort(key=lambda e: e["day"])
+    due: Dict[str, int] = {}
+    for sym, sector in sector_of.items():
+        nxt = next_dates.get(sym)
+        try:
+            gap = (date.fromisoformat(nxt[:10]) - today).days if nxt else None
+        except ValueError:
+            gap = None
+        if gap is not None and 0 <= gap <= RESULTS_DAYS:
+            due[sector] = due.get(sector, 0) + 1
+    return {"events": events[:limit], "due": due}
 
 
 def sector_map(market: str, from_details: Dict[str, str]) -> Dict[str, str]:
@@ -196,7 +236,31 @@ NOTE_SYSTEM = ("You summarise news headlines about one sector of the stock marke
                "Reply with JSON only: {\"points\": [{\"t\": \"...\", \"i\": 3}]}")
 
 
-def fetch_headlines(query: str, market: str, days: int = 7, limit: int = HEADLINES) -> List[dict]:
+_JUNK = re.compile(r"stocks? to (buy|watch)|\bbuy now\b|\btop \d+|^list of|\bbest .{0,25} stocks|\bshare price\b|\bhoroscope\b", re.I)      # listicles and tips, not news
+
+
+def _rss_date(text) -> str:
+    """An RSS pubDate ("Fri, 04 Dec 2026 21:30:00 GMT") as 2026-12-04, or "" when it cannot be read."""
+    from datetime import date as _d
+    from email.utils import parsedate_to_datetime
+    text = (text or "").strip()
+    try:
+        return parsedate_to_datetime(text).date().isoformat()
+    except (TypeError, ValueError, IndexError):
+        pass
+    m = re.search(r"(\d{1,2})\s+([A-Za-z]{3})[a-z]*,?\s+(\d{4})", text)               # SEBI writes "04 Dec, 2026 +0530"
+    mon = holdings_months().get(m.group(2).lower()) if m else None
+    try:
+        return _d(int(m.group(3)), mon, int(m.group(1))).isoformat() if m and mon else ""
+    except ValueError:
+        return ""
+
+
+def holdings_months() -> Dict[str, int]:
+    return {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def fetch_headlines(query: str, market: str, days: int = 7, limit: int = HEADLINES, cap: int = 160) -> List[dict]:
     """[{title, url, source}] newest first, from Google News's search feed. One request; [] on any problem."""
     import xml.etree.ElementTree as ET
     from urllib.parse import quote
@@ -211,10 +275,10 @@ def fetch_headlines(query: str, market: str, days: int = 7, limit: int = HEADLIN
         for it in ET.fromstring(r.content).iter("item"):
             title = " ".join((it.findtext("title") or "").split())
             link = (it.findtext("link") or "").strip()
-            if not title or not link.startswith("https://") or title.lower() in seen:
+            if not title or not link.startswith("https://") or title.lower() in seen or (cap == 160 and _JUNK.search(title)):
                 continue
             seen.add(title.lower())
-            out.append({"title": title[:160], "url": link, "source": " ".join((it.findtext("source") or "").split())[:40]})
+            out.append({"title": title[:cap], "url": link, "source": " ".join((it.findtext("source") or "").split())[:40], "when": _rss_date(it.findtext("pubDate"))})
             if len(out) >= limit:
                 break
         return out
@@ -290,3 +354,184 @@ def weekly_notes(today=None, fetch=fetch_headlines, write=write_note, client=Non
             db.sector_notes_save(market, week, notes)
         done[market] = sum(1 for v in notes.values() if v)
     return {"week": week, "notes": done}
+
+
+
+# ---------------------------------------------------------------- what the government said, what the news said, and what sectors depend on (no AI in any of it)
+# Stored in sector_notes under short market tags (its market column is 8 characters): "IN-n" India news, "IN-g" India government, "US-n", "US-g", and "drv" for the drivers.
+
+def tag(market: str, kind: str) -> str:
+    return f"{'IN' if market == 'India' else 'US'}-{kind}"
+
+
+NEWS_PER_SECTOR = 4
+GOV_PER_SECTOR = 3
+GOV_DAYS = 14
+# India, by NSE industry: what to ask Google News for among the Press Information Bureau's releases (site:pib.gov.in), and the words a title must contain to count.
+# (The Bureau's own feed refuses automated requests, so this goes through Google's public index of it. Financial Services uses the RBI and SEBI feeds directly.)
+GOV_INDIA = {
+    "Capital Goods": ("defence OR railway OR manufacturing OR shipbuilding", ["defence", "railway", "manufactur", "shipbuild", "aerospace", "engineering"]),
+    "Automobile and Auto Components": ("electric vehicle OR automobile OR e-mobility", ["vehicle", "automobile", "auto component", "e-mobility", "mobility"]),
+    "Healthcare": ("pharmaceutical OR medicines OR health ministry", ["pharma", "drug", "health", "medicine", "medical", "hospital", "vaccine"]),
+    "Fast Moving Consumer Goods": ("food processing OR consumer affairs OR edible oil", ["food", "consumer", "fmcg", "edible", "sugar", "agri"]),
+    "Chemicals": ("chemicals OR fertilizer OR petrochemicals", ["chemical", "fertili", "petrochem"]),
+    "Information Technology": ("digital OR semiconductor OR software OR electronics", ["digital", "semiconductor", "software", "cyber", "meity", "technology"]),
+    "Consumer Services": ("tourism OR hotels OR e-commerce OR retail", ["tourism", "hotel", "retail", "e-commerce", "travel"]),
+    "Metals & Mining": ("steel OR coal OR mines OR aluminium", ["steel", "coal", "mining", "mines", "aluminium", "copper", "metal"]),
+    "Power": ("power ministry OR renewable energy OR electricity OR solar", ["power minister", "power ministry", "power sector", "power plant", "power generation", "power demand", "electricity", "renewable", "solar", "grid", "transmission", "energy"]),
+    "Oil Gas & Consumable Fuels": ("petroleum OR natural gas OR crude oil OR LNG", ["petroleum", "oil", "gas", "crude", "lng", "refin", "fuel"]),
+    "Consumer Durables": ("electronics OR appliances OR jewellery OR gold", ["electronic", "appliance", "jewel", "gold"]),
+    "Services": ("logistics OR ports OR civil aviation OR shipping", ["logistic", "port", "aviation", "airport", "shipping", "airline", "cargo", "freight"]),
+    "Realty": ("housing OR real estate OR urban development", ["housing", "real estate", "urban", "pmay", "rera"]),
+    "Construction": ("highways OR infrastructure OR roads OR metro", ["highway", "infrastructure", "road", "bridge", "expressway", "metro", "construction"]),
+    "Construction Materials": ("cement OR building materials", ["cement", "building material"]),
+    "Telecommunication": ("telecom OR spectrum OR broadband OR satellite", ["telecom", "spectrum", "5g", "trai", "broadband", "satellite"]),
+    "Textiles": ("textile OR apparel OR cotton OR handloom", ["textile", "apparel", "cotton", "garment", "handloom", "jute"]),
+    "Media Entertainment & Publication": ("broadcasting OR films OR media OR OTT", ["broadcast", "film", "media", "ott", "entertainment", "cinema"]),
+}
+OFFICIAL_FEEDS = {"India": [("Reserve Bank of India", "https://www.rbi.org.in/pressreleases_rss.xml"), ("SEBI", "https://www.sebi.gov.in/sebirss.xml")],
+                  "US": [("Federal Reserve", "https://www.federalreserve.gov/feeds/press_all.xml")]}
+_ROUTINE = re.compile(r"auction|money market operations|treasury bill|weekly statistical|result of|cut-off|reference rate|liquidity|rtgs|ccil|repo|withdrawal", re.I)     # the RBI's daily housekeeping, not announcements
+_SITE_TAIL = re.compile(r"\s*[-|]\s*(www\.)?pib\.gov\.in\s*$", re.I)
+
+
+def fetch_official(market: str, per_feed: int = 2) -> List[dict]:
+    """[{title, url, source, when}] newest first from the regulators' own feeds (the Financial Services sector): routine notices left out. [] on any problem."""
+    import xml.etree.ElementTree as ET
+
+    import requests
+    out: List[dict] = []
+    for name, url in OFFICIAL_FEEDS.get(market, []):
+        try:
+            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; buyDips/1.0; +https://buydips.in)"}, timeout=20)
+            r.raise_for_status()
+            taken = 0
+            for it in ET.fromstring(r.content.lstrip(b"\xef\xbb\xbf")).iter("item"):
+                title = " ".join((it.findtext("title") or "").split())
+                link = (it.findtext("link") or "").strip().replace("http://", "https://")
+                if not title or not link.startswith("https://") or _ROUTINE.search(title):
+                    continue
+                out.append({"title": title[:160], "url": link, "source": name, "when": _rss_date(it.findtext("pubDate"))})
+                taken += 1
+                if taken >= per_feed:
+                    break
+        except Exception:  # noqa: BLE001
+            continue
+    return sorted(out, key=lambda x: x["when"], reverse=True)
+
+
+def fetch_gov(market: str, sector: str, fetch=fetch_headlines, official=fetch_official) -> List[dict]:
+    """What the government and regulators published that touches a sector, newest first, at most GOV_PER_SECTOR."""
+    if sector == "Financial Services":
+        return official(market)[:GOV_PER_SECTOR + 1]
+    if market != "India" or sector not in GOV_INDIA:
+        return []
+    terms, words = GOV_INDIA[sector]
+    rx = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in words) + ")", re.I)
+    got = []
+    for h in fetch(f"site:pib.gov.in ({terms})", "India", days=GOV_DAYS, limit=20, cap=300):
+        title = _SITE_TAIL.sub("", h["title"])[:160]
+        if rx.search(title):
+            got.append({"title": title, "url": h["url"], "source": "Press Information Bureau", "when": h.get("when", "")})
+    return sorted(got, key=lambda x: x["when"], reverse=True)[:GOV_PER_SECTOR]
+
+
+def weekly_feeds(today=None, fetch=fetch_headlines, official=fetch_official, force: bool = False, pause: float = 0.7) -> dict:
+    """Once a week, for every sector shown: the week's top headlines and, for India and Financial Services, the government's and regulators' announcements.
+    About 60 small requests, no AI. Does nothing again the same week unless forced."""
+    import time
+    from datetime import date as _date, timedelta
+
+    from . import db
+    today = today or _date.today()
+    week = (today - timedelta(days=today.weekday())).isoformat()
+    details = {sym: f["sector"] for sym, f in db.facts_light().items() if f.get("sector")}
+    cache = tracker.load()
+    done = {}
+    for market in ("India", "US"):
+        if not force and db.sector_notes_have(tag(market, "n"), week):
+            continue
+        news, gov = {}, {}
+        for r in build(cache, sector_map(market, details), market, "1m")["rows"]:
+            query = QUERIES[market].get(r["sector"]) or f"{'Indian' if market == 'India' else 'US'} {r['name']} sector stocks"
+            news[r["key"]] = [{"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", "")} for h in fetch(query, market)[:NEWS_PER_SECTOR]]
+            time.sleep(pause)
+            try:
+                gov[r["key"]] = [{"t": g["title"], "u": g["url"], "d": g["source"], "w": g.get("when", "")} for g in fetch_gov(market, r["sector"], fetch, official)]
+            except Exception:  # noqa: BLE001  (one sector failing must not lose the rest)
+                gov[r["key"]] = []
+            time.sleep(pause)
+        if news:
+            db.sector_notes_save(tag(market, "n"), week, news)
+            db.sector_notes_save(tag(market, "g"), week, gov)
+        done[market] = {"news": sum(1 for v in news.values() if v), "gov": sum(1 for v in gov.values() if v)}
+    return {"week": week, "feeds": done}
+
+
+# What sectors are often watched alongside: the move in each over the same periods as the sectors. Not a cause, only what moved at the same time.
+DRIVERS = [
+    {"key": "crude", "name": "Crude oil", "ticker": "CL=F", "unit": "%", "India": ["Oil Gas & Consumable Fuels", "Chemicals", "Automobile and Auto Components", "Services"], "US": ["Energy", "Industrials"]},
+    {"key": "gold", "name": "Gold", "ticker": "GC=F", "unit": "%", "India": ["Consumer Durables", "Financial Services"], "US": ["Basic Materials"]},
+    {"key": "copper", "name": "Copper", "ticker": "HG=F", "unit": "%", "India": ["Metals & Mining", "Capital Goods", "Power", "Construction"], "US": ["Basic Materials", "Industrials"]},
+    {"key": "usdinr", "name": "US dollar in rupees (up = weaker rupee)", "ticker": "INR=X", "unit": "%", "India": ["Information Technology", "Healthcare", "Textiles"], "US": []},
+    {"key": "us10y", "name": "US 10-year interest rate (change in points)", "ticker": "^TNX", "unit": "pts", "India": ["Information Technology"], "US": ["Financial Services", "Real Estate", "Technology", "Utilities"]},
+]
+DRIVER_BY_KEY = {d["key"]: d for d in DRIVERS}
+
+
+def driver_moves(closes) -> Dict[str, float]:
+    """{period: change} from a driver's daily closes: percent, or for an interest rate see driver_changes. Needs the period's days of history."""
+    out = {}
+    series = [float(x) for x in closes if x == x]
+    for key, (n, _, _) in BY_KEY.items():
+        n = min(n, len(series) - 1)                       # a year is about 250 trading days: a little short is fine (240), as for stocks
+        if n >= (239 if key == "1y" else n_for(key)) and series[-1 - n] > 0:
+            out[key] = round((series[-1] / series[-1 - n] - 1) * 100, 2)
+    return out
+
+
+def n_for(key: str) -> int:
+    return BY_KEY[key][0]
+
+
+def refresh_drivers(today=None, download=None) -> dict:
+    """Nightly: the move in each driver over 1 week to 1 year, from one Yahoo request, stored for the page. {} (and nothing stored) when Yahoo gives nothing."""
+    from datetime import date as _date
+
+    from . import db
+    today = today or _date.today()
+    try:
+        if download is None:
+            import yfinance as yf
+            frame = yf.download([d["ticker"] for d in DRIVERS], period="1y", interval="1d", progress=False, auto_adjust=True)["Close"]
+        else:
+            frame = download([d["ticker"] for d in DRIVERS])
+        out = {}
+        for d in DRIVERS:
+            col = frame[d["ticker"]].dropna()
+            if d["unit"] == "pts":                          # an interest rate: the change in percentage points, not percent of percent
+                series = [float(x) for x in col]
+                moves = {k: round(series[-1] - series[-1 - min(n, len(series) - 1)], 2) for k, (n, _, _) in BY_KEY.items() if len(series) > (239 if k == "1y" else n)}
+            else:
+                moves = driver_moves(col.tolist())
+            if moves:
+                out[d["key"]] = moves
+    except Exception:  # noqa: BLE001  (an extra: the page just shows no drivers)
+        return {}
+    if out:
+        db.sector_notes_save("drv", today.isoformat(), {k: [m] for k, m in out.items()})
+    return out
+
+
+def drivers_for(market: str, period: str, stored: Dict[str, dict]) -> List[dict]:
+    """The drivers that matter to this market, with their move over the chosen period: [{key, name, text, tone, sectors}]."""
+    out = []
+    for d in DRIVERS:
+        raws = d.get(market) or []
+        move = ((stored.get(d["key"]) or {}).get("points") or [{}])[0].get(period)
+        if not raws or move is None:
+            continue
+        names = [NAMES[r][0] for r in raws if r in NAMES]
+        out.append({"key": d["key"], "name": d["name"], "move": move, "text": f"{move:+.2f} pts" if d["unit"] == "pts" else f"{move:+.1f}%",
+                    "tone": "up" if move >= 0 else "down", "raws": raws, "sectors": names})
+    return out

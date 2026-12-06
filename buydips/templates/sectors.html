@@ -36,12 +36,28 @@
     <div class="sec-blocks">{% for r in data.rows %}{% set st = r.stats[p] %}<a class="sec-block t{{ r.tier }} tone-{{ 'up' if st.med >= 0 else 'down' }} lv{{ st.lvl }}" href="#s-{{ r.key }}"><span>{{ r.name }}</span><b>{{ "%+.1f"|format(st.med) }}%</b></a>{% endfor %}</div>
   </section>
 
+  {% if drivers %}<section class="sec-drivers" aria-labelledby="sec-drv-h">
+    <h2 class="sip-h" id="sec-drv-h">What sectors are often watched alongside</h2>
+    <p class="sip-hint">How these moved over {{ plabel }}. They sit beside the sectors they usually matter to. This shows what moved at the same time, not what caused what.</p>
+    <ul class="sec-drv">{% for d in drivers %}<li><b>{{ d.name }}</b><span class="tone-{{ d.tone }}">{{ d.text }}</span><small>{{ d.sectors|join(", ") }}</small></li>{% endfor %}</ul>
+  </section>
+
+{% endif %}
+  {% if coming.events or coming.due %}<section class="sec-coming" aria-labelledby="sec-coming-h">
+    <h2 class="sip-h" id="sec-coming-h">What is coming up</h2>
+    <p class="sip-hint">Dates already on the calendar. These are facts about when things happen, not a guess at what the market will do.</p>
+    {% if coming.events %}<ul class="sec-events">{% for e in coming.events %}<li><b>{{ e.text }}</b> <span class="sec-when">{{ e.when }}</span><a href="{{ e.source }}" rel="noopener" target="_blank">{{ e.title }}</a><small>{{ e.note }}</small></li>{% endfor %}</ul>{% endif %}
+    {% set dues = data.rows|selectattr("due")|list %}{% if dues %}<p class="sec-due-h">Companies reporting results in the next two weeks</p>
+    <ul class="sec-due">{% for r in dues|sort(attribute="due", reverse=True) %}<li><a href="#s-{{ r.key }}"><span>{{ r.name }}</span><b>{{ r.due }}</b></a></li>{% endfor %}</ul>{% endif %}
+  </section>
+
+{% endif %}
   <div class="sec-head" aria-hidden="true"><span>Sector</span><span class="sec-cols">{% for k, n, short, label in periods %}<i{% if k == p %} class="on"{% endif %}>{{ short }}</i>{% endfor %}</span></div>
   <ul class="sec-list">
     {% for r in data.rows %}{% set st = r.stats[p] %}{% set note = notes.get(r.key) %}
     <li id="s-{{ r.key }}"><details class="sec-row">
       <summary>
-        <span class="sec-main"><b>{{ r.name }}</b>{% if r.steady %}<em class="sec-tag tone-{{ r.steady }}">{{ "Up" if r.steady == "up" else "Down" }} over every period</em>{% endif %}<small>{{ st.up }}% of {{ st.n }} stocks rose in {{ plabel }}</small></span>
+        <span class="sec-main"><b>{{ r.name }}</b>{% if r.steady %}<em class="sec-tag tone-{{ r.steady }}">{{ "Up" if r.steady == "up" else "Down" }} over every period</em>{% endif %}<small>{{ st.up }}% of {{ st.n }} stocks rose in {{ plabel }}</small>{% if r.due %}<small class="sec-duetag">{{ r.due }} report results within two weeks</small>{% endif %}</span>
         {% if r.spark %}<svg class="sec-spark tone-{{ 'up' if r.spark.up else 'down' }}" viewBox="0 0 120 36" role="img" aria-label="{{ r.name }}, trend over {{ plabel }}">{% if r.spark.zero is not none %}<line x1="0" x2="120" y1="{{ r.spark.zero }}" y2="{{ r.spark.zero }}"/>{% endif %}<path d="{{ r.spark.path }}" fill="none"/><circle cx="{{ r.spark.end[0] }}" cy="{{ r.spark.end[1] }}" r="3"/></svg>{% endif %}
         <span class="sec-cols">{% for k, n, short, label in periods %}{{ cell(r.stats[k], k == p) }}{% endfor %}</span>
       </summary>
@@ -54,6 +70,13 @@
         {% if note %}<h3 class="hold-h">In the news this week</h3>
         <ul class="sec-news">{% for pt in note.points %}<li>{{ pt.t }} <a href="{{ pt.u }}" target="_blank" rel="noopener nofollow">{{ pt.d }} &#8599;</a></li>{% endfor %}</ul>
         <p class="fine">Written by AI from the linked headlines, week of {{ note.week }}. It reports what the news said and does not say what will happen.</p>{% endif %}
+        {% if r.watch %}<h3 class="hold-h">Watched alongside</h3>
+        <ul class="sec-watch">{% for d in r.watch %}<li>{{ d.name }} <b class="tone-{{ d.tone }}">{{ d.text }}</b> over {{ plabel }}</li>{% endfor %}</ul>{% endif %}
+        {% if r.gov %}<h3 class="hold-h">From the government and regulators</h3>
+        <ul class="sec-feed">{% for g in r.gov %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>{% endif %}
+        {% if r.news %}<h3 class="hold-h">Latest headlines</h3>
+        <ul class="sec-feed">{% for g in r.news %}<li><a href="{{ g.u }}" target="_blank" rel="noopener nofollow">{{ g.t }}</a><small>{{ g.d }}{% if g.w %} &middot; {{ g.w[8:10]|int }} {{ ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][g.w[5:7]|int] }}{% endif %}</small></li>{% endfor %}</ul>
+        <p class="fine">Headlines and announcements are listed as published, with links. We do not rate them or say what they mean for prices.</p>{% endif %}
       </div>
     </details></li>
     {% endfor %}

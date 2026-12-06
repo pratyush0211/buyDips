@@ -1724,7 +1724,17 @@ def create_app() -> Flask:
         notes = db.sector_notes_latest(market) if rows else {}
         qs = f"m={market}&p={period}"
         as_of_text = datetime.fromisoformat(data["as_of"]).strftime("%-d %b %Y") if data["as_of"] else ""
-        resp = app.make_response(render_template("sectors.html", user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
+        light = db.facts_light()
+        coming = sectormod.upcoming(datetime.now(timezone.utc).date(), market, sectormod.sector_map(market, {k: f["sector"] for k, f in light.items() if f.get("sector")}),
+                                    {k: f.get("next_earnings") for k, f in light.items()})
+        news, gov = db.sector_notes_latest(sectormod.tag(market, "n")), db.sector_notes_latest(sectormod.tag(market, "g"))
+        drivers = sectormod.drivers_for(market, period, db.sector_notes_latest("drv"))
+        for r in rows:
+            r["due"] = coming["due"].get(r["sector"], 0)
+            r["news"] = (news.get(r["key"]) or {}).get("points", [])
+            r["gov"] = (gov.get(r["key"]) or {}).get("points", [])
+            r["watch"] = [d for d in drivers if r["sector"] in d["raws"]]
+        resp = app.make_response(render_template("sectors.html", coming=coming, drivers=drivers, user=safe_user(), tab="movers", data=data, as_of_text=as_of_text, m=market, p=period, periods=sectormod.PERIODS, notes=notes, qs=qs,
                                                  plabel=sectormod.BY_KEY[period][2], up=up, S=sectormod, steady_up=[r for r in rows if r["steady"] == "up"],
                                                  steady_down=[r for r in rows if r["steady"] == "down"]))
         resp.headers["Cache-Control"] = "private, no-store"
