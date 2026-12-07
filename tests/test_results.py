@@ -139,3 +139,10 @@ def test_the_compare_page_builds_its_own_next_address_and_shows_the_summaries(cl
     assert client.get("/results/compare?s=NOPE&s=%3Cscript%3E").status_code == 200
     page = client.get("/results?q=" + catalog.name_of(a)[:5]).get_data(as_text=True)
     assert f"/results/compare?m=India&amp;s={a}" in page and "Revenue and profit both up" in page
+
+
+def test_the_list_covers_every_followed_stock_even_when_it_is_not_among_the_most_traded(client):
+    quiet = _stock(5)
+    cache = {_stock(0): {"market": "India", "liq": 9e9}, quiet: {"market": "India", "liq": 1.0}}
+    assert results.universe(cache, {quiet})[0] == quiet and set(results.universe(cache, {quiet})) == {quiet, _stock(0)}
+    assert results.universe(cache, {"NOT-A-STOCK"}) == [_stock(0), quiet] and results.UNIVERSE["India"] >= 1000

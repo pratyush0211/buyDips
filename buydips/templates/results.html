@@ -36,7 +36,7 @@
       {% if it.history|length < 5 or (it.latest and it.latest.stale) %}<p class="sip-hint">Yahoo has fewer than five recent quarters for this company{% if it.latest and it.latest.stale %}, and nothing newer than {{ it.latest.quarter }}{% endif %}. Banks and some other companies are often covered thinly. Check the company's own filings.</p>{% endif %}
       {% else %}<p class="sip-hint">No quarters on file yet.</p>{% endif %}
     </article>
-    {% else %}<p class="sip-hint">No company with that name has results on file yet. Only the most traded stocks are covered, and they are filled in a batch at a time.</p>{% endfor %}
+    {% else %}<p class="sip-hint">No company with that name has results on file yet. We cover the 1,000 most traded Indian stocks, the Nasdaq-100 and any stock someone follows, filled in a batch at a time, so a newly followed stock can take a day to appear.</p>{% endfor %}
   </section>
   {% endif %}
 

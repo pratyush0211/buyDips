@@ -12,21 +12,21 @@ from typing import Callable, Dict, List, Optional
 from . import catalog, config, db
 
 log = logging.getLogger("buyDips.results")
-UNIVERSE = {"India": 600, "US": 150}
-BATCH = 120                                             # stocks refreshed per run
+UNIVERSE = {"India": 1000, "US": 150}
+BATCH = 250                                             # stocks refreshed per run
 SOON_DAYS = 14
 LATEST_DAYS = 130                                       # a quarter ended within this many days still counts as "the latest"
 REVENUE_ROWS, PROFIT_ROWS = ("Total Revenue", "Operating Revenue"), ("Net Income", "Net Income Common Stockholders")
 EXTRA_ROWS = {"op": ("Operating Income",), "ebitda": ("EBITDA", "Normalized EBITDA"), "gross": ("Gross Profit",), "pretax": ("Pretax Income",)}     # banks have none of the first three
 
 
-def universe(cache: Dict[str, dict]) -> List[str]:
-    """The most traded stocks of each market, most traded first."""
-    out = []
+def universe(cache: Dict[str, dict], followed: Optional[set] = None) -> List[str]:
+    """Every stock someone follows or holds in a bucket first (so what people use is always covered), then the most traded stocks of each market, most traded first."""
+    out = sorted(s for s in (followed or ()) if catalog.BY_SYMBOL.get(s, {}).get("type") == "stock")
     for market, n in UNIVERSE.items():
         rows = [(s, r["liq"]) for s, r in cache.items() if r.get("market") == market and r.get("liq") and catalog.BY_SYMBOL.get(s, {}).get("type") == "stock"]
         out += [s for s, _ in sorted(rows, key=lambda t: -t[1])[:n]]
-    return out
+    return list(dict.fromkeys(out))
 
 
 def _num(x) -> Optional[float]:
@@ -106,7 +106,7 @@ def pick_batch(symbols: List[str], updated: Dict[str, datetime], n: int = BATCH)
 
 
 def refresh(cache: Dict[str, dict], fetch: Callable = fetch_one, batch: int = BATCH, workers: int = 4, budget_seconds: float = 600, pause: float = 0.3) -> dict:
-    symbols = pick_batch(universe(cache), db.earnings_updated(), batch)
+    symbols = pick_batch(universe(cache, db.followed_symbols()), db.earnings_updated(), batch)
     started = time.monotonic()
 
     def one(sym):

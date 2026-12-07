@@ -2,7 +2,7 @@ name: buyDips results
 
 on:
   schedule:
-    # Four times a day: each run refreshes about 120 stocks, so the 750 in the list are all refreshed within two days.
+    # Four times a day: each run refreshes about 250 stocks, so the 1,150 in the list are all refreshed in about a day and a half.
     - cron: "40 */6 * * *"
   workflow_dispatch:
 
