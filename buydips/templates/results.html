@@ -5,7 +5,9 @@
 {% block ogtitle %}Company results: dates and the latest quarters{% endblock %}
 {% block ogdesc %}Who reports in the next two weeks, and the newest quarter of revenue and profit for the most traded stocks. Source: Yahoo Finance.{% endblock %}
 {% macro money_change(c) %}{% if c is not none %} <span class="tone-{{ 'up' if c >= 0 else 'down' }}">{{ "%+.0f"|format(c) }}% on a year ago</span>{% endif %}{% endmacro %}
-{% macro quarter(it) %}{% set l = it.latest %}{% if l %}<small>{{ l.quarter }}{% if l.stale %} (old: Yahoo has nothing newer){% endif %}: revenue {{ l.revenue }}{{ money_change(l.rev_change) }}; {% if l.loss %}loss of {{ l.profit|replace("-", "") }}{% else %}profit {{ l.profit }}{% endif %}{{ money_change(l.profit_change) }}</small>{% else %}<small>No quarters on file yet.</small>{% endif %}{% endmacro %}
+{% macro quarter(it) %}{% set l = it.latest %}{% if l %}<small>{{ l.quarter }}{% if l.stale %} (old: Yahoo has nothing newer){% endif %}: revenue {{ l.revenue }}{{ money_change(l.rev_change) }}; {% if l.loss %}loss of {{ l.profit|replace("-", "") }}{% else %}profit {{ l.profit }}{% endif %}{{ money_change(l.profit_change) }}</small>
+{% if l.op_margin is not none %}<small>Operating margin {{ "%.1f"|format(l.op_margin) }}%{% if l.op_margin_then is not none %} against {{ "%.1f"|format(l.op_margin_then) }}% a year earlier{% endif %}{% if l.net_margin is not none %} &middot; net margin {{ "%.1f"|format(l.net_margin) }}%{% endif %}</small>{% elif l.net_margin is not none %}<small>Net margin {{ "%.1f"|format(l.net_margin) }}%</small>{% endif %}
+{% if l.trend or l.op_trend %}<small class="rs-trend">{{ l.trend }} {{ l.op_trend }}</small>{% endif %}{% else %}<small>No quarters on file yet.</small>{% endif %}{% endmacro %}
 {% block body %}
 <div class="container narrow app-page">
   <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
@@ -27,7 +29,9 @@
     {% for it in v.found %}
     <article class="rs-card"><h3><a href="{{ it.url }}">{{ it.name }}</a></h3>
       <p class="rs-next">{% if it.when %}Next results: <b>{{ it.when }}</b>{% if it.estimated %} <i>(expected, not confirmed)</i>{% endif %}{% else %}No upcoming results date on file.{% endif %}</p>
-      {% if it.history %}<div class="rs-table"><table><thead><tr><th scope="col">Quarter</th><th scope="col">Revenue</th><th scope="col">Profit</th></tr></thead><tbody>{% for h in it.history %}<tr><th scope="row">{{ h.quarter }}</th><td>{{ h.revenue }}</td><td>{{ h.profit }}</td></tr>{% endfor %}</tbody></table></div>
+      {% if it.history %}<div class="rs-table"><table><thead><tr><th scope="col">Quarter</th><th scope="col">Revenue</th><th scope="col">Net profit</th><th scope="col">Net margin</th><th scope="col">Operating profit</th><th scope="col">Operating margin</th><th scope="col">EBITDA</th><th scope="col">EBITDA margin</th><th scope="col">Gross profit</th><th scope="col">Gross margin</th></tr></thead><tbody>{% for h in it.history %}<tr><th scope="row">{{ h.quarter }}</th><td>{{ h.revenue }}</td><td>{{ h.profit }}</td><td>{{ h.net_margin }}</td><td>{{ h.op }}</td><td>{{ h.op_margin }}</td><td>{{ h.ebitda }}</td><td>{{ h.ebitda_margin }}</td><td>{{ h.gross }}</td><td>{{ h.gross_margin }}</td></tr>{% endfor %}</tbody></table></div>
+      {% if it.latest and (it.latest.trend or it.latest.op_trend) %}<p class="rs-next">{{ it.latest.trend }} {{ it.latest.op_trend }}</p>{% endif %}
+      <p class="fine tight">A margin is that line as a share of revenue. A dash means the company does not report that line (banks, for example, have no gross profit). Swipe the table sideways to see every column.</p>
       {% if it.history|length < 5 or (it.latest and it.latest.stale) %}<p class="sip-hint">Yahoo has fewer than five recent quarters for this company{% if it.latest and it.latest.stale %}, and nothing newer than {{ it.latest.quarter }}{% endif %}. Banks and some other companies are often covered thinly. Check the company's own filings.</p>{% endif %}
       {% else %}<p class="sip-hint">No quarters on file yet.</p>{% endif %}
     </article>

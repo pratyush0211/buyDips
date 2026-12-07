@@ -1896,9 +1896,19 @@ def mark_flagged(pairs: List[tuple]) -> None:
 
 
 def earnings_updated() -> Dict[str, datetime]:
-    """{symbol: when its row was last filled}, for choosing whom to refresh next."""
+    """{symbol: when its row was last filled}, for choosing whom to refresh next. A row saved before the extra figures (operating profit and the rest) existed
+    counts as not filled, so the next runs fetch it again."""
     with _auto() as conn:
-        return {r[0]: r[1] for r in conn.execute(select(earnings.c.symbol, earnings.c.updated_at)).all()}
+        rows = conn.execute(select(earnings.c.symbol, earnings.c.updated_at, earnings.c.quarters)).all()
+    out = {}
+    for sym, at, q in rows:
+        try:
+            first = (json.loads(q or "[]") or [{}])[0]
+        except ValueError:
+            first = {}
+        if not first or "op" in first:
+            out[sym] = at
+    return out
 
 
 def earnings_save(rows: List[dict]) -> int:

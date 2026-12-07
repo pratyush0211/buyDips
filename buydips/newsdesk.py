@@ -10,6 +10,7 @@ from . import db, sectors
 
 TAG = {"India": "IN-d", "US": "US-d"}
 PER_SECTION = 6
+PAGE_ROWS = 4                                           # what the page and the email show per section: short enough that the page does not scroll
 
 # (key, label, one line on what it is, kind). `kind` "view" means someone's opinion: it is labelled as theirs and is not held to the preview/opinion filter.
 SECTIONS = [
@@ -55,6 +56,34 @@ SOFT = re.compile(r"\boutlook for\b|what (should|to) (investors |you )?(watch|kn
                   r"\bpredictions?\b|\b\d+ (\w+ )?stocks\b|\bcould (bounce|surge|soar|jump|rally|double)\b|\bexplained\b|\brated (sell|buy|hold)\b|\bipo allotment status\b|\?$", re.I)
 
 
+_STOP = frozenset("a an the of in on at to for and or as is are was were be by with from after before over amid into its it this that than has have had will may can says say said new more up down out off vs today market markets stock stocks need know all live updates update".split())
+_WORD = re.compile(r"[a-z0-9]+(?:\.[0-9]+)?")
+
+
+def tokens(title: str) -> frozenset:
+    """The words that carry a headline's meaning: lower case, no filler words, numbers kept (a figure is often what makes two headlines the same story)."""
+    return frozenset(w for w in _WORD.findall(title.lower().replace("’", "").replace("'", "")) if w not in _STOP and len(w) > 1)
+
+
+def same_story(a: frozenset, b: frozenset) -> bool:
+    """True when two headlines are almost certainly the same story worded differently: most of the shorter one's words are in the other, and they share enough
+    words to mean something."""
+    common = len(a & b)
+    return a == b or (common >= 4 and (common / min(len(a), len(b)) >= 0.7 or common / len(a | b) >= 0.5)) or (common >= 5 and common / min(len(a), len(b)) >= 0.5)
+
+
+def dedupe(items: List[dict], seen: List[frozenset]) -> List[dict]:
+    """The items whose story is not already in `seen` (which is added to), in order. The same story from another outlet, or the same outlet's reworded headline, is dropped."""
+    out = []
+    for h in items:
+        t = tokens(h["t"])
+        if any(same_story(t, o) for o in seen):
+            continue
+        seen.append(t)
+        out.append(h)
+    return out
+
+
 def keep(title: str, kind: str) -> bool:
     return kind == "view" or not SOFT.search(title)
 
@@ -65,7 +94,7 @@ def refresh(now: Optional[datetime] = None, fetch=sectors.fetch_headlines, pause
     day = now.strftime("%Y-%m-%d")
     done = {}
     for market in ("India", "US"):
-        seen, out = set(), {}
+        seen, seen_tokens, out = set(), [], {}
         for key, _label, _blurb, kind in SECTIONS:
             got = fetch(QUERIES[market][key], market, days=1)                          # Google's own order: best match first, so a weak match does not jump the queue for being newer
             items = []
@@ -78,7 +107,7 @@ def refresh(now: Optional[datetime] = None, fetch=sectors.fetch_headlines, pause
                 items.append({"t": h["title"], "u": h["url"], "d": h["source"], "w": h.get("when", ""), "at": h.get("at", "")})
                 if len(items) >= PER_SECTION:
                     break
-            out[key] = items
+            out[key] = dedupe(items, seen_tokens)[:PER_SECTION]                       # the same story worded differently, or from another outlet, appears once
             time.sleep(pause)
         if any(out.values()):
             db.sector_notes_save(TAG[market], day, out)
@@ -89,9 +118,9 @@ def refresh(now: Optional[datetime] = None, fetch=sectors.fetch_headlines, pause
 def view(market: str, now: Optional[datetime] = None) -> dict:
     """The stored sections for the page and the email: [{key, label, blurb, kind, items}] in display order, only the last 24 hours, plus when it was fetched."""
     stored = db.sector_notes_latest(TAG[market])
-    out, newest = [], ""
+    out, newest, seen_tokens = [], "", []
     for key, label, blurb, kind in SECTIONS:
-        items = sectors.fresh_items((stored.get(key) or {}).get("points", []), now)
+        items = dedupe(sectors.fresh_items((stored.get(key) or {}).get("points", []), now), seen_tokens)[:PAGE_ROWS]
         for h in items:
             h["ago"] = sectors.ago_text(h.get("at", ""), h.get("w", ""), now)
             newest = max(newest, h.get("at", ""))

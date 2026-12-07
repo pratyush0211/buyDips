@@ -17,6 +17,7 @@ BATCH = 120                                             # stocks refreshed per r
 SOON_DAYS = 14
 LATEST_DAYS = 130                                       # a quarter ended within this many days still counts as "the latest"
 REVENUE_ROWS, PROFIT_ROWS = ("Total Revenue", "Operating Revenue"), ("Net Income", "Net Income Common Stockholders")
+EXTRA_ROWS = {"op": ("Operating Income",), "ebitda": ("EBITDA", "Normalized EBITDA"), "gross": ("Gross Profit",), "pretax": ("Pretax Income",)}     # banks have none of the first three
 
 
 def universe(cache: Dict[str, dict]) -> List[str]:
@@ -37,7 +38,8 @@ def _num(x) -> Optional[float]:
 
 
 def quarters_from(stmt) -> List[dict]:
-    """[{q: "2026-09-30", rev, profit}] newest first, at most five, from Yahoo's quarterly income statement (rows are line items, columns are period ends)."""
+    """[{q: "2026-09-30", rev, profit, op, ebitda, gross, pretax}] newest first, at most five, from Yahoo's quarterly income statement (rows are line items, columns are
+    period ends). A line a company does not report (a bank has no gross profit) is None."""
     if stmt is None or getattr(stmt, "empty", True):
         return []
     rows = set(stmt.index)
@@ -53,7 +55,11 @@ def quarters_from(stmt) -> List[dict]:
         rev = _num(stmt.at[rev_row, col]) if rev_row else None
         profit = _num(stmt.at[profit_row, col]) if profit_row else None
         if rev is not None or profit is not None:
-            out.append({"q": q, "rev": rev, "profit": profit})
+            extra = {}
+            for key, names in EXTRA_ROWS.items():
+                row = next((r for r in names if r in rows), None)
+                extra[key] = _num(stmt.at[row, col]) if row else None
+            out.append({"q": q, "rev": rev, "profit": profit, **extra})
     return sorted(out, key=lambda r: r["q"], reverse=True)[:5]
 
 
@@ -135,6 +141,27 @@ def change(now: Optional[float], then: Optional[float]) -> Optional[float]:
     return (now / then - 1) * 100
 
 
+def margin(part: Optional[float], rev: Optional[float]) -> Optional[float]:
+    """part as a percent of revenue, or None when either is missing or revenue is not positive."""
+    return None if part is None or rev is None or rev <= 0 else part / rev * 100
+
+
+def trend_text(quarters: List[dict], key: str = "profit", noun: str = "Profit") -> str:
+    """"Profit has risen 3 quarters in a row" (or fallen), from the stored quarters; "" when there is no run of at least two."""
+    vals = [q.get(key) for q in quarters]
+    for up in (True, False):
+        n = 0
+        while n + 1 < len(vals) and vals[n] is not None and vals[n + 1] is not None and ((vals[n] > vals[n + 1]) if up else (vals[n] < vals[n + 1])):
+            n += 1
+        if n >= 2:
+            return f"{noun} has {'risen' if up else 'fallen'} {n} quarters in a row."
+    return ""
+
+
+def pct(x: Optional[float]) -> str:
+    return "–" if x is None else f"{x:.1f}%"
+
+
 def quarter_label(q: str) -> str:
     d = date.fromisoformat(q)
     return f"{d.strftime('%b %Y')} quarter"
@@ -154,12 +181,21 @@ def latest_line(row: dict) -> dict:
     a = qs[0]
     b = qs[4] if len(qs) >= 5 and (date.fromisoformat(a["q"]) - date.fromisoformat(qs[4]["q"])).days in range(350, 380) else None
     rev_c, prof_c = change(a["rev"], b["rev"]) if b else None, change(a["profit"], b["profit"]) if b else None
-    return {"quarter": quarter_label(a["q"]), "q": a["q"], "revenue": money(a["rev"], cur), "profit": money(a["profit"], cur), "rev_change": rev_c, "profit_change": prof_c,
+    op_m, op_then = margin(a.get("op"), a["rev"]), margin(b.get("op"), b["rev"]) if b else None
+    net_m = margin(a["profit"], a["rev"])
+    return {"op_margin": op_m, "op_margin_then": op_then, "net_margin": net_m, "trend": trend_text(qs), "op_trend": trend_text(qs, "op", "Operating profit"), "quarter": quarter_label(a["q"]), "q": a["q"], "revenue": money(a["rev"], cur), "profit": money(a["profit"], cur), "rev_change": rev_c, "profit_change": prof_c,
             "loss": a["profit"] is not None and a["profit"] < 0, "stale": (datetime.utcnow().date() - date.fromisoformat(a["q"])).days > LATEST_DAYS}
 
 
+def _cell(x: Optional[float], cur: str) -> str:
+    return "–" if x is None else money(x, cur)
+
+
 def history_rows(row: dict) -> List[dict]:
-    return [{"quarter": quarter_label(q["q"]), "revenue": money(q["rev"], row["currency"]), "profit": money(q["profit"], row["currency"])} for q in row["quarters"]]
+    cur = row["currency"]
+    return [{"quarter": quarter_label(q["q"]), "revenue": _cell(q["rev"], cur), "profit": _cell(q["profit"], cur), "op": _cell(q.get("op"), cur), "ebitda": _cell(q.get("ebitda"), cur),
+             "gross": _cell(q.get("gross"), cur), "op_margin": pct(margin(q.get("op"), q["rev"])), "net_margin": pct(margin(q["profit"], q["rev"])),
+             "ebitda_margin": pct(margin(q.get("ebitda"), q["rev"])), "gross_margin": pct(margin(q.get("gross"), q["rev"]))} for q in row["quarters"]]
 
 
 def _item(row: dict) -> dict:

@@ -14,6 +14,11 @@ def _stmt():
     return pd.DataFrame({cols[0]: [1.2e11, 1.5e10], cols[1]: [1.1e11, 1.4e10], cols[2]: [1.0e11, float("nan")], cols[3]: [9.5e10, 1.0e10], cols[4]: [1.0e11, 1.0e10]}, index=["Total Revenue", "Net Income"])
 
 
+def _full_stmt():
+    cols = [pd.Timestamp(d) for d in ("2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30")]
+    return pd.DataFrame({c: [100.0 + 10 * i, 12.0 + 3 * i, 25.0 + 2 * i, 30.0 + 3 * i, 60.0] for i, c in enumerate(reversed(cols))}, index=["Total Revenue", "Net Income", "Operating Income", "EBITDA", "Gross Profit"])
+
+
 def test_quarters_come_out_newest_first_with_missing_figures_left_blank():
     q = results.quarters_from(_stmt())
     assert [x["q"] for x in q] == ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30"] and q[2]["profit"] is None and q[0]["rev"] == 1.2e11
@@ -63,3 +68,26 @@ def test_page_tile_search_and_the_daily_email_read_the_stored_rows(client):
 
 def test_the_results_page_says_so_when_nothing_is_stored_yet(client):
     assert "No results have been collected yet" in client.get("/results?m=US").get_data(as_text=True)
+
+
+def test_extra_lines_margins_and_runs_come_from_the_same_quarters():
+    q = results.quarters_from(_full_stmt())
+    assert q[0]["q"] == "2026-09-30" and q[0]["rev"] == 140.0 and q[0]["op"] == 33.0 and q[0]["ebitda"] == 42.0 and q[0]["gross"] == 60.0
+    assert results.quarters_from(_stmt())[0]["op"] is None                                              # a company (or bank) without the line: blank, not zero
+    assert round(results.margin(33.0, 140.0), 2) == 23.57 and results.margin(None, 100) is None and results.margin(5, 0) is None
+    assert results.trend_text(q) == "Profit has risen 4 quarters in a row." and results.trend_text(q, "op", "Operating profit") == "Operating profit has risen 4 quarters in a row."
+    flat = [{"profit": 5}, {"profit": 9}, {"profit": 4}]
+    assert results.trend_text(flat) == "" and results.pct(None) == "–" and results.pct(12.345) == "12.3%"
+    row = {"symbol": "X", "currency": "INR", "quarters": q}
+    h = results.history_rows(row)[0]
+    assert h["op_margin"] == "23.6%" and h["net_margin"] == "17.1%" and h["gross"] != "–"
+    line = results.latest_line(row)
+    assert round(line["op_margin"], 1) == 23.6 and line["trend"].startswith("Profit has risen")
+
+
+def test_rows_saved_before_the_extra_lines_are_fetched_again(client):
+    a, b = _stock(0), _stock(1)
+    old = [{"q": "2026-09-30", "rev": 1.0, "profit": 1.0}]
+    new = results.quarters_from(_full_stmt())
+    db.earnings_save([{"symbol": a, "market": "India", "quarters": old, "currency": "INR"}, {"symbol": b, "market": "India", "quarters": new, "currency": "INR"}])
+    assert set(db.earnings_updated()) == {b}

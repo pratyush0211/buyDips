@@ -1842,7 +1842,11 @@ def create_app() -> Flask:
     def news_page():
         """The News tile: today's headlines in ten sections, India or US, from the stored two-hourly search. Public, like the sector page."""
         market = "India" if request.args.get("m") == "India" else "US"
-        resp = app.make_response(render_template("news.html", user=safe_user(), tab="movers", v=newsdesk.view(market), m=market))
+        v = newsdesk.view(market)
+        shown = [x for x in v["sections"] if x["rows"]]
+        want = request.args.get("s", "")
+        active = want if any(x["key"] == want for x in shown) else (shown[0]["key"] if shown else "")      # the tag in the address, else the first with news
+        resp = app.make_response(render_template("news.html", user=safe_user(), tab="movers", v=v, m=market, shown=shown, active=active))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 

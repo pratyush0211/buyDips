@@ -37,14 +37,37 @@ def test_a_headline_appears_only_once_across_sections(client):
     assert sum(out["India"].values()) == 1 and out["India"]["warnings"] == 1
 
 
-def test_the_news_page_and_the_explore_tile(client):
-    newsdesk.refresh(fetch=lambda q, m, days=1, limit=8, cap=160: [{"title": "RBI keeps rates unchanged", "url": "https://x.test/a", "source": "Wire", "when": "today",
-                      "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")}], pause=0)
+def _live(titles):
+    """A fetch that answers each section with its own headline, stamped now."""
+    def fetch(query, market, days=1, limit=8, cap=160):
+        key = next(k for k, q in newsdesk.QUERIES[market].items() if q == query)
+        return [{"title": titles[key], "url": f"https://x.test/{key}", "source": "Wire", "when": "today", "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M")}] if key in titles else []
+    return fetch
+
+
+def test_the_same_story_in_other_words_is_dropped_but_different_stories_stay():
+    t = newsdesk.tokens
+    assert newsdesk.same_story(t("RBI raises repo rate by 50 basis points to 6% to contain rising inflation"), t("RBI raises repo rate by 50 basis points to 6% amid rising inflation"))
+    assert not newsdesk.same_story(t("RBI raises repo rate to 6%"), t("RBI governor says inflation risks remain elevated"))
+    assert not newsdesk.same_story(t("Sensex closes higher"), t("Nifty closes higher"))
+    kept = newsdesk.dedupe([{"t": "Adani Ports completes Rs 682 crore Karanja terminal acquisition"}, {"t": "Adani Ports completes Karanja terminal acquisition for Rs 682 crore"}, {"t": "Infosys wins a large European deal"}], [])
+    assert [h["t"] for h in kept] == ["Adani Ports completes Rs 682 crore Karanja terminal acquisition", "Infosys wins a large European deal"]
+
+
+def test_the_news_page_shows_one_kind_at_a_time_with_real_links_for_each_tab_and_the_explore_tile(client):
+    newsdesk.refresh(fetch=_live({"policy": "RBI keeps rates unchanged", "deals": "Tata Sons acquires a stake in a chip maker", "opinions": "Opinion: what the budget leaves out"}), pause=0)
     html = client.get("/news?m=India").get_data(as_text=True)
-    assert "Government and policy" in html or "Warnings and regulatory action" in html
-    assert "RBI keeps rates unchanged" in html and "Views" in html and "Nothing here is advice to buy or sell" in html and "Opinions" in html
-    assert 'href="/news?m=US"' in html and client.get("/news").status_code == 200
+    assert html.count('role="tab"') == 3 and html.count('role="tabpanel"') == 3 and html.count(" hidden>") == 2          # only the first kind with news is open
+    assert "RBI keeps rates unchanged" in html and "Government and policy" in html and "news.js" in html and 'href="/news?m=India&amp;s=deals"' in html
+    picked = client.get("/news?m=India&s=opinions").get_data(as_text=True)
+    assert 'id="tab-opinions" aria-controls="nw-opinions" aria-selected="true"' in picked and "Views" in picked and "Nothing here" not in picked
+    assert 'aria-selected="true"' in client.get("/news?m=India&s=nonsense").get_data(as_text=True)                    # an unknown tag falls back to the first
+    assert client.get("/news?m=US").status_code == 200 and 'href="/news?m=US"' in html
     from tests.test_web import sign_in
     sign_in(client)
     hub = client.get("/movers").get_data(as_text=True)
     assert 'href="/news"' in hub and "headlines in ten sections" in hub
+
+
+def test_the_news_page_says_so_when_there_is_nothing_yet(client):
+    assert "No headlines have been collected" in client.get("/news?m=US").get_data(as_text=True)
