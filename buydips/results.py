@@ -198,11 +198,104 @@ def history_rows(row: dict) -> List[dict]:
              "ebitda_margin": pct(margin(q.get("ebitda"), q["rev"])), "gross_margin": pct(margin(q.get("gross"), q["rev"]))} for q in row["quarters"]]
 
 
+def _up_down(c: Optional[float]) -> str:
+    return "" if c is None else (f", up {c:.0f}% on a year ago" if c >= 0.5 else f", down {abs(c):.0f}% on a year ago" if c <= -0.5 else ", flat on a year ago")
+
+
+def summary(row: dict) -> dict:
+    """A plain-words reading of the newest quarter, worked out by rules from the stored figures (no AI): {tone: up|down|flat, label, lines}. It describes what the numbers
+    did and never what to do about them."""
+    qs = row["quarters"]
+    if not qs:
+        return {}
+    l = latest_line(row)
+    cur = row["currency"]
+    a = qs[0]
+    lines = []
+    profit_word = f"a loss of {money(abs(a['profit']), cur)}" if l["loss"] else f"profit of {money(a['profit'], cur)}"
+    lines.append(f"{l['quarter']}: revenue {money(a['rev'], cur)}{_up_down(l['rev_change'])}; {profit_word}{_up_down(l['profit_change'])}.")
+    if l["op_margin"] is not None:
+        t = f"Operating margin {l['op_margin']:.1f}%"
+        if l["op_margin_then"] is not None:
+            d = l["op_margin"] - l["op_margin_then"]
+            t += f", {'up' if d > 0.05 else 'down' if d < -0.05 else 'level'} {'' if abs(d) <= 0.05 else f'{abs(d):.1f} points '}from {l['op_margin_then']:.1f}% a year earlier"
+        lines.append(t + ".")
+    elif l["net_margin"] is not None:
+        lines.append(f"Net margin {l['net_margin']:.1f}% (the share of revenue kept as profit).")
+    for t in (l["trend"], l["op_trend"]):
+        if t:
+            lines.append(t)
+    r, p = l["rev_change"], l["profit_change"]
+    if l["stale"]:
+        tone, label = "flat", "Old figures"
+        lines = [f"The newest quarter Yahoo has is {l['quarter']}, so these figures may be out of date."] + lines
+    elif l["loss"]:
+        tone, label = "down", "Made a loss"
+    elif r is not None and p is not None:
+        tone, label = (("up", "Revenue and profit both up") if r > 0 and p > 0 else ("down", "Revenue and profit both down") if r < 0 and p < 0 else
+                       ("flat", f"Mixed: revenue {'up' if r > 0 else 'down'}, profit {'up' if p > 0 else 'down'}"))
+    elif r is not None or p is not None:
+        c = r if r is not None else p
+        tone, label = ("up" if c > 0 else "down"), f"{'Revenue' if r is not None else 'Profit'} {'up' if c > 0 else 'down'} on a year ago"
+    else:
+        tone, label = "flat", "Latest quarter"
+        lines.append("There is no quarter a year earlier on file, so there is nothing to compare with.")
+    if len(qs) < 5 and not l["stale"]:
+        lines.append(f"Yahoo has only {len(qs)} recent quarter{'s' if len(qs) != 1 else ''} for this company.")
+    return {"tone": tone, "label": label, "lines": lines}
+
+
+# What the comparison page lines up. `better` says which way is better for the highlight; absolute sizes are not highlighted (companies report in different currencies).
+METRICS = [("rev_change", "Revenue vs a year ago", True), ("profit_change", "Profit vs a year ago", True), ("op_margin", "Operating margin", True), ("net_margin", "Net margin", True),
+           ("ebitda_margin", "EBITDA margin", True), ("gross_margin", "Gross margin", True)]
+MAX_COMPARE = 3
+
+
+def compare(symbols: List[str], market: str) -> dict:
+    """Up to three companies side by side: {cols: [{symbol, name, summary, next, values}], rows: [{label, cells: [{text, best, width, down}]}], missing: [symbols without data]}."""
+    stored = {r["symbol"]: r for r in db.earnings_all(market)}
+    picked = [stored[x] for x in symbols[:MAX_COMPARE] if x in stored]
+    missing = [x for x in symbols[:MAX_COMPARE] if x not in stored]
+    cols = []
+    for r in picked:
+        l = latest_line(r)
+        vals = {"rev_change": l.get("rev_change"), "profit_change": l.get("profit_change"), "op_margin": l.get("op_margin"), "net_margin": l.get("net_margin"),
+                "ebitda_margin": margin(r["quarters"][0].get("ebitda"), r["quarters"][0]["rev"]) if r["quarters"] else None,
+                "gross_margin": margin(r["quarters"][0].get("gross"), r["quarters"][0]["rev"]) if r["quarters"] else None}
+        cols.append({"symbol": r["symbol"], "name": catalog.name_of(r["symbol"]), "url": f"{config.BASE_URL}/stock/{r['symbol']}", "summary": summary(r), "latest": l,
+                     "next": nice_date(r["next_date"], datetime.utcnow().date()) + (" (expected)" if r["estimated"] else "") if r["next_date"] else "No date on file", "values": vals})
+    rows = []
+    for key, label, higher_better in METRICS:
+        have = [c["values"][key] for c in cols if c["values"][key] is not None]
+        top = max(have) if len(have) >= 2 else None
+        big = max([abs(v) for v in have] + [10 if key.endswith("change") else 30])          # a floor, so a lone small figure does not fill its bar
+        cells = []
+        for c in cols:
+            v = c["values"][key]
+            cells.append({"text": "–" if v is None else (f"{v:+.0f}%" if key.endswith("change") else f"{v:.1f}%"), "best": v is not None and top is not None and v == top,
+                          "width": 0 if v is None else max(3, round(abs(v) / big * 100)), "down": v is not None and v < 0, "has": v is not None})
+        if any(c["has"] for c in cells):
+            rows.append({"label": label, "cells": cells})
+    return {"cols": cols, "rows": rows, "missing": missing}
+
+
+def peers(symbol: str, market: str, cache: Dict[str, dict], limit: int = 4) -> List[dict]:
+    """Companies in the same sector that have results on file, most traded first (what to compare with next)."""
+    from . import sectors
+    sec = sectors.sector_map(market, {})
+    mine = sec.get(symbol)
+    if not mine:
+        return []
+    out = [r for r in db.earnings_all(market) if r["symbol"] != symbol and sec.get(r["symbol"]) == mine and r["quarters"] and r["symbol"] in catalog.BY_SYMBOL]
+    out.sort(key=lambda r: -(cache.get(r["symbol"], {}).get("liq") or 0))
+    return [{"symbol": r["symbol"], "name": catalog.name_of(r["symbol"])} for r in out[:limit]]
+
+
 def _item(row: dict) -> dict:
     sym = row["symbol"]
     return {"symbol": sym, "name": catalog.name_of(sym), "url": f"{config.BASE_URL}/stock/{sym}", "estimated": row["estimated"], "next_date": row["next_date"], "latest": latest_line(row),
             "when": nice_date(row["next_date"], datetime.utcnow().date()) if row["next_date"] else "",
-            "history": history_rows(row), "currency": row["currency"]}
+            "history": history_rows(row), "currency": row["currency"], "summary": summary(row)}
 
 
 def view(market: str, cache: Dict[str, dict], today: Optional[date] = None, query: str = "") -> dict:

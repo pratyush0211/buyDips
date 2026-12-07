@@ -1838,6 +1838,34 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 
+    @app.route("/results/compare")
+    def results_compare():
+        """Up to three companies' newest quarters side by side. The address holds the choice (?s=A&s=B), so it can be shared; "add" and "remove" build the next address."""
+        from urllib.parse import urlencode
+        market = "US" if request.args.get("m") == "US" else "India"
+        chosen = []
+        for sym in request.args.getlist("s") + ([request.args["add"]] if request.args.get("add") else []):
+            if sym in catalog.BY_SYMBOL and sym not in chosen and catalog.BY_SYMBOL[sym].get("type") == "stock":
+                chosen.append(sym)
+        chosen = chosen[:resultsmod.MAX_COMPARE]
+        url = lambda syms: "/results/compare?" + urlencode([("m", market)] + [("s", x) for x in syms])      # noqa: E731
+        cache = tracker.load()
+        q = (request.args.get("q") or "")[:40]
+        stored = {r["symbol"]: r for r in db.earnings_all(market)}
+        found = []
+        if q.strip():
+            ql = q.strip().lower()
+            found = [{"symbol": x, "name": catalog.name_of(x), "add": url(chosen + [x])} for x in sorted(stored, key=lambda x: -(cache.get(x, {}).get("liq") or 0))
+                     if x not in chosen and x in catalog.BY_SYMBOL and ql in catalog.search_text(catalog.BY_SYMBOL[x])][:6]
+        data = resultsmod.compare(chosen, market)
+        suggest = []
+        if chosen and len(chosen) < resultsmod.MAX_COMPARE:
+            suggest = [{**p_, "add": url(chosen + [p_["symbol"]])} for p_ in resultsmod.peers(chosen[0], market, cache) if p_["symbol"] not in chosen]
+        resp = app.make_response(render_template("compare.html", user=safe_user(), tab="movers", m=market, d=data, q=q, found=found, suggest=suggest, chosen=chosen,
+                                                 removes=[{"symbol": x, "name": catalog.name_of(x), "url": url([y for y in chosen if y != x])} for x in chosen]))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
     @app.route("/news")
     def news_page():
         """The News tile: today's headlines in ten sections, India or US, from the stored two-hourly search. Public, like the sector page."""

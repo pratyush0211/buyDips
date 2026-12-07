@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Compare results · buyDips{% endblock %}
+{% block description %}Put up to three companies' newest quarters side by side: growth on a year ago and margins, with a plain-words summary of each.{% endblock %}
+{% block ogtitle %}Compare company results side by side{% endblock %}
+{% block ogdesc %}Growth on a year ago and margins for up to three companies, with a plain-words summary of each. Source: Yahoo Finance.{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="/results?m={{ m }}">Results</a>
+  <header class="large-head tight">
+    <h1>Compare results</h1>
+    <p>Pick up to three companies. We line up how each did in its newest quarter. Information only, not advice to buy or sell.</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US")) %}<a href="/results/compare?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+
+  {% if removes %}<ul class="rs-chosen" aria-label="Companies being compared">{% for r in removes %}<li>{{ r.name }} <a href="{{ r.url }}" aria-label="Remove {{ r.name }}">&times;</a></li>{% endfor %}</ul>{% endif %}
+  {% if chosen|length < 3 %}
+  <form class="rs-search" method="get" action="/results/compare" role="search">
+    <input type="hidden" name="m" value="{{ m }}">{% for x in chosen %}<input type="hidden" name="s" value="{{ x }}">{% endfor %}
+    <label for="cp-q" class="sr-only">Add a company</label>
+    <input id="cp-q" class="field" type="search" name="q" value="{{ q }}" placeholder="{{ 'Add a company' if chosen else 'Find the first company' }}" maxlength="40" autocomplete="off">
+    <button class="btn btn-ghost btn-sm" type="submit">Search</button>
+  </form>
+  {% if q %}<ul class="rs-pick">{% for f in found %}<li><a href="{{ f.add }}">{{ f.name }} <span>Add</span></a></li>{% else %}<li class="nw-none">No company with that name has results on file yet.</li>{% endfor %}</ul>{% endif %}
+  {% if suggest %}<p class="rs-sugg-h">Same sector, with results on file</p><ul class="rs-pick">{% for f in suggest %}<li><a href="{{ f.add }}">{{ f.name }} <span>Add</span></a></li>{% endfor %}</ul>{% endif %}
+  {% endif %}
+
+  {% if d.missing %}<p class="sip-hint">No results on file yet for {{ d.missing|join(", ") }}.</p>{% endif %}
+  {% if d.cols|length == 1 %}<p class="sip-hint">Add one more company to see them side by side.</p>{% endif %}
+  {% if d.cols %}
+  <section class="rs-grid" aria-label="Summary of each company">{% for c in d.cols %}
+    <article class="rs-card"><h2><a href="{{ c.url }}">{{ c.name }}</a></h2>
+      {% if c.summary %}<span class="rs-pill rs-{{ c.summary.tone }}">{{ c.summary.label }}</span><ul class="rs-sum-l">{% for line in c.summary.lines[:3] %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+      <p class="rs-next">Next results: <b>{{ c.next }}</b></p></article>{% endfor %}
+  </section>
+  {% if d.cols|length >= 2 %}
+  <section aria-labelledby="cp-h">
+    <h2 class="sip-h" id="cp-h">Side by side</h2>
+    <p class="sip-hint">The best figure in each row is marked. Sizes in rupees and dollars are not compared, because companies report in different currencies.</p>
+    <div class="rs-metrics">{% for r in d.rows %}
+      <div class="rs-metric"><h3>{{ r.label }}</h3>
+        <ul>{% for cell in r.cells %}{% set c = d.cols[loop.index0] %}<li{% if cell.best %} class="rs-best"{% endif %}><span class="rs-mn">{{ c.name }}</span>
+          <svg class="rs-bar{% if cell.down %} rs-bar-down{% endif %}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect x="0" y="0" width="100" height="8" rx="4" class="rs-track"/>{% if cell.has %}<rect x="0" y="0" width="{{ cell.width }}" height="8" rx="4" class="rs-fill"/>{% endif %}</svg>
+          <b class="rs-mv">{{ cell.text }}</b>{% if cell.best %}<i>best</i>{% endif %}</li>{% endfor %}</ul></div>{% endfor %}
+    </div>
+    <p class="fine">A dash means the company does not report that line (banks have no gross profit or EBITDA), or Yahoo is missing the quarter needed. Margins are a share of revenue. Source: Yahoo Finance, which can be late or wrong.</p>
+  </section>
+  {% endif %}
+  {% else %}
+  <p class="sip-hint">Search for a company above to start. Only the most traded stocks have results on file.</p>
+  {% endif %}
+</div>
+{% endblock %}

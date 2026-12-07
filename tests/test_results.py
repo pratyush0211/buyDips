@@ -91,3 +91,51 @@ def test_rows_saved_before_the_extra_lines_are_fetched_again(client):
     new = results.quarters_from(_full_stmt())
     db.earnings_save([{"symbol": a, "market": "India", "quarters": old, "currency": "INR"}, {"symbol": b, "market": "India", "quarters": new, "currency": "INR"}])
     assert set(db.earnings_updated()) == {b}
+
+
+def _row(sym, rev, profit, op, cur="INR", n=5, step=10.0):
+    """A stored row whose five quarters grow by `step` percent a quarter in revenue (newest first)."""
+    qs = [{"q": q, "rev": rev / (1 + step / 100) ** i, "profit": profit / (1 + step / 100) ** i, "op": op / (1 + step / 100) ** i if op is not None else None, "ebitda": None, "gross": None, "pretax": None}
+          for i, q in enumerate(("2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31", "2025-09-30")[:n])]
+    return {"symbol": sym, "market": "India", "next_date": None, "estimated": False, "quarters": qs, "currency": cur}
+
+
+def test_the_summary_reads_the_numbers_in_plain_words_and_never_gives_advice():
+    grow = results.summary(_row("A", 1.2e11, 1.5e10, 3e10))
+    assert grow["tone"] == "up" and grow["label"] == "Revenue and profit both up" and grow["lines"][0].startswith("Sep 2026 quarter: revenue ₹12,000 crore, up 46% on a year ago")
+    assert any(l.startswith("Operating margin 25.0%") for l in grow["lines"]) and any("Profit has risen 4 quarters in a row" in l for l in grow["lines"])
+    shrink = results.summary(_row("B", 1.0e11, 1.0e10, None, step=-10.0))
+    assert shrink["tone"] == "down" and shrink["label"] == "Revenue and profit both down"
+    loss = results.summary(_row("C", 1.0e11, -5.0e9, None))
+    assert loss["tone"] == "down" and loss["label"] == "Made a loss" and "a loss of ₹500 crore" in loss["lines"][0]
+    short = results.summary(_row("D", 1.0e10, 1.0e9, None, n=2))
+    assert short["label"] == "Latest quarter" and any("only 2 recent quarters" in l for l in short["lines"]) and any("nothing to compare" in l for l in short["lines"])
+    every = " ".join(" ".join(x["lines"]) for x in (grow, shrink, loss, short)).lower()
+    assert "buy" not in every and "sell" not in every and "should" not in every and results.summary({"quarters": []}) == {}
+
+
+def test_compare_lines_companies_up_and_marks_the_best_in_each_row(client):
+    a, b, c = _stock(0), _stock(1), _stock(2)
+    fast, slow = _row(a, 1.2e11, 1.5e10, 3e10, step=10.0), _row(b, 5.0e10, 2.0e9, 4.0e9, step=3.0)
+    db.earnings_save([{**fast, "symbol": a}, {**slow, "symbol": b}])
+    d = results.compare([a, b, c], "India")
+    assert [x["symbol"] for x in d["cols"]] == [a, b] and d["missing"] == [c]
+    growth = next(r for r in d["rows"] if r["label"] == "Revenue vs a year ago")
+    assert [x["best"] for x in growth["cells"]] == [True, False] and growth["cells"][0]["text"].startswith("+")
+    assert next(r for r in d["rows"] if r["label"] == "Operating margin")["cells"][0]["text"] == "25.0%"
+    assert all(r["label"] != "Gross margin" for r in d["rows"])                                           # nobody reports it: no empty row
+
+
+def test_the_compare_page_builds_its_own_next_address_and_shows_the_summaries(client):
+    a, b = _stock(0), _stock(1)
+    db.earnings_save([{**_row(a, 1.2e11, 1.5e10, 3e10), "symbol": a}, {**_row(b, 5.0e10, 2.0e9, 4.0e9, step=3.0), "symbol": b}])
+    one = client.get(f"/results/compare?m=India&s={a}").get_data(as_text=True)
+    assert "Add one more company" in one and f'aria-label="Remove {catalog.name_of(a)}"' in one
+    both = client.get(f"/results/compare?m=India&s={a}&add={b}").get_data(as_text=True)
+    assert "Side by side" in both and "best" in both and both.count('class="rs-card"') == 2 and "not advice" in both and "<svg class=\"rs-bar" in both
+    q = client.get(f"/results/compare?m=India&s={a}&q={catalog.name_of(b)[:5]}").get_data(as_text=True)
+    assert f"add={b}" in q or f"s={b}" in q
+    assert "Search for a company above" in client.get("/results/compare").get_data(as_text=True)
+    assert client.get("/results/compare?s=NOPE&s=%3Cscript%3E").status_code == 200
+    page = client.get("/results?q=" + catalog.name_of(a)[:5]).get_data(as_text=True)
+    assert f"/results/compare?m=India&amp;s={a}" in page and "Revenue and profit both up" in page
