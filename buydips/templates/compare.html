@@ -27,24 +27,38 @@
   {% if d.missing %}<p class="sip-hint">No results on file yet for {{ d.missing|join(", ") }}.</p>{% endif %}
   {% if d.cols|length == 1 %}<p class="sip-hint">Add one more company to see them side by side.</p>{% endif %}
   {% if d.cols %}
-  <section class="rs-grid" aria-label="Summary of each company">{% for c in d.cols %}
-    <article class="rs-card"><h2><a href="{{ c.url }}">{{ c.name }}</a></h2>
-      {% if c.summary %}<span class="rs-pill rs-{{ c.summary.tone }}">{{ c.summary.label }}</span><ul class="rs-sum-l">{% for line in c.summary.lines[:3] %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
-      <p class="rs-next">Next results: <b>{{ c.next }}</b></p></article>{% endfor %}
+  <section aria-labelledby="qt-h">
+    <h2 class="sip-h" id="qt-h">Quarter by quarter</h2>
+    <p class="sip-hint">Every quarter Yahoo has, newest on the left. Swipe a table sideways if it is wider than your screen.</p>
+    {% for c in d.cols %}
+    <article class="rs-card rs-qcard"><h3><a href="{{ c.url }}">{{ c.name }}</a> <small>{{ c.table.unit }}</small></h3>
+      <div class="rs-table"><table class="rs-qt"><thead><tr><th scope="col"><span class="sr-only">Measure</span></th>{% for q in c.table.quarters %}<th scope="col"{% if loop.first %} class="rs-now"{% endif %}>{{ q }}</th>{% endfor %}</tr></thead>
+        <tbody>{% set ns = namespace(group="") %}{% for r in c.table.rows %}{% if r.group != ns.group %}{% set ns.group = r.group %}<tr class="rs-grp"><th scope="colgroup" colspan="{{ c.table.quarters|length + 1 }}">{{ r.group }}</th></tr>{% endif %}
+          <tr><th scope="row">{{ r.label }}</th>{% for cell in r.cells %}<td{% if loop.first %} class="rs-now"{% endif %}>{% if cell.tone %}<span class="tone-{{ cell.tone }}">{{ cell.text }}</span>{% else %}{{ cell.text }}{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>
+      <p class="rs-next">Next results: <b>{{ c.next }}</b></p>
+    </article>{% endfor %}
+    <p class="fine">A dash means the company does not report that line (banks have no gross profit or EBITDA), or Yahoo is missing that quarter. Source: Yahoo Finance, which can be late or wrong.</p>
   </section>
   {% if d.cols|length >= 2 %}
   <section aria-labelledby="cp-h">
-    <h2 class="sip-h" id="cp-h">Side by side</h2>
-    <p class="sip-hint">The best figure in each row is marked. Sizes in rupees and dollars are not compared, because companies report in different currencies.</p>
+    <h2 class="sip-h" id="cp-h">How they compare</h2>
+    <p class="sip-hint">Newest quarter against the same quarter a year earlier, and margins. The best figure is marked. Sizes in rupees and dollars are not compared, because companies report in different currencies.</p>
     <div class="rs-metrics">{% for r in d.rows %}
       <div class="rs-metric"><h3>{{ r.label }}</h3>
         <ul>{% for cell in r.cells %}{% set c = d.cols[loop.index0] %}<li{% if cell.best %} class="rs-best"{% endif %}><span class="rs-mn">{{ c.name }}</span>
           <svg class="rs-bar{% if cell.down %} rs-bar-down{% endif %}" viewBox="0 0 100 8" preserveAspectRatio="none" aria-hidden="true" focusable="false"><rect x="0" y="0" width="100" height="8" rx="4" class="rs-track"/>{% if cell.has %}<rect x="0" y="0" width="{{ cell.width }}" height="8" rx="4" class="rs-fill"/>{% endif %}</svg>
           <b class="rs-mv">{{ cell.text }}</b>{% if cell.best %}<i>best</i>{% endif %}</li>{% endfor %}</ul></div>{% endfor %}
     </div>
-    <p class="fine">A dash means the company does not report that line (banks have no gross profit or EBITDA), or Yahoo is missing the quarter needed. Margins are a share of revenue. Source: Yahoo Finance, which can be late or wrong.</p>
   </section>
   {% endif %}
+  <section aria-labelledby="sm-h">
+    <h2 class="sip-h" id="sm-h">In plain words</h2>
+    <div class="rs-grid">{% for c in d.cols %}
+      <article class="rs-card"><h3><a href="{{ c.url }}">{{ c.name }}</a></h3>
+        {% if c.summary %}<span class="rs-pill rs-{{ c.summary.tone }}">{{ c.summary.label }}</span><ul class="rs-sum-l">{% for line in c.summary.lines[:4] %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}</article>{% endfor %}
+    </div>
+    <p class="fine">Worked out by rules from the figures above. It describes what the numbers did. It is not a view on the stock and not advice to buy or sell.</p>
+  </section>
   {% else %}
   <p class="sip-hint">Search for a company above to start. We cover the 1,000 most traded Indian stocks, the Nasdaq-100 and any stock someone follows.</p>
   {% endif %}

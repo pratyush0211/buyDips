@@ -245,6 +245,47 @@ def summary(row: dict) -> dict:
     return {"tone": tone, "label": label, "lines": lines}
 
 
+def _compact(x: Optional[float], cur: str) -> str:
+    """A figure for a table cell, without its unit (the table says it once): rupee crore for INR, millions for anything else. Negative figures keep their minus."""
+    if x is None:
+        return "–"
+    return f"{x / 1e7:,.0f}" if cur == "INR" else f"{x / 1e6:,.0f}"
+
+
+def _cell(text: str, tone: str = "") -> dict:
+    return {"text": text, "tone": tone}
+
+
+def quarter_table(row: dict) -> dict:
+    """All stored quarters side by side, newest on the left (so it is never the one cut off on a narrow screen): {unit, quarters: [labels], rows: [{label, group, cells: [{text, tone}]}]}. Margins are a share of
+    revenue. "Change on the quarter before" needs the previous quarter to have been a positive figure."""
+    cur = row["currency"]
+    qs = list(row["quarters"])                                 # newest first
+    short = lambda q: date.fromisoformat(q).strftime("%b %Y")  # noqa: E731
+    unit = "₹ crore" if cur == "INR" else ("$ million" if cur == "USD" else f"{cur} million")
+    rows = []
+
+    def line(label, key, group="Results"):
+        vals = [q.get(key) for q in qs]
+        if any(v is not None for v in vals):
+            rows.append({"label": label, "group": group, "cells": [_cell(_compact(v, cur), "down" if v is not None and v < 0 else "") for v in vals]})
+
+    def margin_line(label, key):
+        vals = [margin(q.get(key) if key != "profit" else q["profit"], q["rev"]) for q in qs]
+        if any(v is not None for v in vals):
+            rows.append({"label": label, "group": "Margins (share of revenue)", "cells": [_cell(pct(v), "down" if v is not None and v < 0 else "") for v in vals]})
+
+    def change_line(label, key):
+        vals = [change(qs[i][key], qs[i + 1][key]) for i in range(len(qs) - 1)] + [None]
+        if any(v is not None for v in vals):
+            rows.append({"label": label, "group": "Change on the quarter before", "cells": [_cell("–" if v is None else f"{v:+.0f}%", "" if v is None else "up" if v >= 0 else "down") for v in vals]})
+
+    line("Revenue", "rev"); line("Net profit", "profit"); line("Operating profit", "op"); line("EBITDA", "ebitda"); line("Gross profit", "gross")
+    margin_line("Operating margin", "op"); margin_line("Net margin", "profit"); margin_line("EBITDA margin", "ebitda"); margin_line("Gross margin", "gross")
+    change_line("Revenue", "rev"); change_line("Net profit", "profit")
+    return {"unit": unit, "quarters": [short(q["q"]) for q in qs], "rows": rows}
+
+
 # What the comparison page lines up. `better` says which way is better for the highlight; absolute sizes are not highlighted (companies report in different currencies).
 METRICS = [("rev_change", "Revenue vs a year ago", True), ("profit_change", "Profit vs a year ago", True), ("op_margin", "Operating margin", True), ("net_margin", "Net margin", True),
            ("ebitda_margin", "EBITDA margin", True), ("gross_margin", "Gross margin", True)]
@@ -262,7 +303,7 @@ def compare(symbols: List[str], market: str) -> dict:
         vals = {"rev_change": l.get("rev_change"), "profit_change": l.get("profit_change"), "op_margin": l.get("op_margin"), "net_margin": l.get("net_margin"),
                 "ebitda_margin": margin(r["quarters"][0].get("ebitda"), r["quarters"][0]["rev"]) if r["quarters"] else None,
                 "gross_margin": margin(r["quarters"][0].get("gross"), r["quarters"][0]["rev"]) if r["quarters"] else None}
-        cols.append({"symbol": r["symbol"], "name": catalog.name_of(r["symbol"]), "url": f"{config.BASE_URL}/stock/{r['symbol']}", "summary": summary(r), "latest": l,
+        cols.append({"symbol": r["symbol"], "name": catalog.name_of(r["symbol"]), "url": f"{config.BASE_URL}/stock/{r['symbol']}", "summary": summary(r), "latest": l, "table": quarter_table(r),
                      "next": nice_date(r["next_date"], datetime.utcnow().date()) + (" (expected)" if r["estimated"] else "") if r["next_date"] else "No date on file", "values": vals})
     rows = []
     for key, label, higher_better in METRICS:

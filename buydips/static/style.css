@@ -1419,3 +1419,12 @@ html:has(dialog[open]) { overflow: hidden; }
 .rs-track { fill: #eceae2; } .rs-fill { fill: #2f8f5b; transition: width .3s ease; } .rs-bar-down .rs-fill { fill: #d64545; }
 .rs-metric li.rs-best .rs-mv { color: #166534; }
 .rs-metric li > i { grid-column: 3; font-style: normal; font-size: .68rem; font-weight: 700; color: #166534; text-transform: uppercase; letter-spacing: .05em; text-align: right; }
+
+/* Compare: all quarters side by side */
+.rs-qcard { margin: 14px 0; padding: 12px 10px 12px 14px; } .rs-qcard h3 { margin: 0 0 8px; font-size: 1rem; } .rs-qcard h3 small { margin-left: 6px; color: var(--muted); font-weight: 600; font-size: .78rem; }
+.rs-qt { width: 100%; border-collapse: collapse; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.rs-qt th, .rs-qt td { padding: 6px 5px; text-align: right; white-space: nowrap; border-top: 1px solid var(--line); }
+.rs-qt thead th { border-top: 0; color: var(--muted); font-weight: 600; font-size: .78rem; }
+.rs-qt tbody th[scope=row] { text-align: left; font-weight: 600; position: sticky; left: 0; background: var(--surface, #fff); padding-left: 0; padding-right: 6px; z-index: 1; font-size: .8rem; white-space: normal; min-width: 66px; max-width: 92px; line-height: 1.25; }
+.rs-qt .rs-now { background: var(--brand-soft, #e1f1ed); font-weight: 700; }
+.rs-qt .rs-grp th { text-align: left; padding: 10px 0 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: transparent; position: static; }

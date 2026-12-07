@@ -132,7 +132,7 @@ def test_the_compare_page_builds_its_own_next_address_and_shows_the_summaries(cl
     one = client.get(f"/results/compare?m=India&s={a}").get_data(as_text=True)
     assert "Add one more company" in one and f'aria-label="Remove {catalog.name_of(a)}"' in one
     both = client.get(f"/results/compare?m=India&s={a}&add={b}").get_data(as_text=True)
-    assert "Side by side" in both and "best" in both and both.count('class="rs-card"') == 2 and "not advice" in both and "<svg class=\"rs-bar" in both
+    assert "How they compare" in both and "best" in both and both.count('class="rs-card') >= 4 and "not advice" in both and "<svg class=\"rs-bar" in both
     q = client.get(f"/results/compare?m=India&s={a}&q={catalog.name_of(b)[:5]}").get_data(as_text=True)
     assert f"add={b}" in q or f"s={b}" in q
     assert "Search for a company above" in client.get("/results/compare").get_data(as_text=True)
@@ -146,3 +146,28 @@ def test_the_list_covers_every_followed_stock_even_when_it_is_not_among_the_most
     cache = {_stock(0): {"market": "India", "liq": 9e9}, quiet: {"market": "India", "liq": 1.0}}
     assert results.universe(cache, {quiet})[0] == quiet and set(results.universe(cache, {quiet})) == {quiet, _stock(0)}
     assert results.universe(cache, {"NOT-A-STOCK"}) == [_stock(0), quiet] and results.UNIVERSE["India"] >= 1000
+
+
+def test_every_stored_quarter_is_in_the_table_oldest_to_newest_with_margins_and_changes(client):
+    row = _row(_stock(0), 1.2e11, 1.5e10, 3e10, step=10.0)
+    t = results.quarter_table(row)
+    assert t["unit"] == "₹ crore" and t["quarters"] == ["Sep 2026", "Jun 2026", "Mar 2026", "Dec 2025", "Sep 2025"]
+    by = {(r["group"], r["label"]): r for r in t["rows"]}
+    rev = by[("Results", "Revenue")]
+    assert rev["cells"][0]["text"] == "12,000" and rev["cells"][-1]["text"] != "–" and len(rev["cells"]) == 5
+    assert by[("Margins (share of revenue)", "Operating margin")]["cells"][0]["text"] == "25.0%"
+    chg = by[("Change on the quarter before", "Revenue")]["cells"]
+    assert chg[-1]["text"] == "–" and chg[0]["text"] == "+10%" and chg[0]["tone"] == "up"
+    assert ("Results", "Gross profit") not in by                                                       # nobody reported it: no empty row
+    usd = results.quarter_table({**row, "currency": "USD"})
+    assert usd["unit"] == "$ million"
+
+
+def test_the_compare_page_shows_the_tables_first_and_the_comparison_at_the_bottom(client):
+    a, b = _stock(0), _stock(1)
+    db.earnings_save([{**_row(a, 1.2e11, 1.5e10, 3e10), "symbol": a}, {**_row(b, 5.0e10, 2.0e9, 4.0e9, step=3.0), "symbol": b}])
+    page = client.get(f"/results/compare?m=India&s={a}&s={b}").get_data(as_text=True)
+    assert page.count('class="rs-qt"') == 2 and page.count("Sep 2026") >= 2 and "Quarter by quarter" in page
+    assert page.index("Quarter by quarter") < page.index("How they compare") < page.index("In plain words")
+    single = client.get(f"/results/compare?m=India&s={a}").get_data(as_text=True)
+    assert 'class="rs-qt"' in single and "Add one more company" in single and "How they compare" not in single
