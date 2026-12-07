@@ -5,7 +5,7 @@ import logging
 import sys
 from datetime import datetime, timezone
 
-from buydips import db, sectors
+from buydips import db, newsdesk, sectors
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -15,7 +15,9 @@ if __name__ == "__main__":
     try:
         out = sectors.refresh_feeds(now, with_gov=now.hour < 2)          # government announcements once a day (the first run after midnight UTC)
         print(out)
-        got = sum(v["news"] + v["world"] for v in out["feeds"].values())
+        desk = newsdesk.refresh(now)                                     # the News tile: ten sections, India and US
+        print(desk)
+        got = sum(v["news"] + v["world"] for v in out["feeds"].values()) + sum(sum(v.values()) for v in desk.values())
         if not got:
             logging.error("no headlines came back: Google News may be refusing this network")
             sys.exit(1)

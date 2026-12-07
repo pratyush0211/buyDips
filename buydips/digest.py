@@ -4,10 +4,10 @@ little-followed stock that climbed. Built once for everyone (shared), then a sho
 Everything is a fact worked out from stored prices, filings and headlines. Nothing here says what to buy or sell, and nothing predicts."""
 import logging
 import re
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, List, Optional
 
-from . import catalog, config, db, emails, flows, fundstats, lessons, links, sectors, tracker
+from . import catalog, config, db, emails, flows, fundstats, lessons, links, newsdesk, sectors, tracker
 
 log = logging.getLogger("buyDips.digest")
 LIQUID_TOP = {"India": 600, "US": 200}                  # movers are picked from the most traded stocks only: a rise in a thinly traded stock tells little
@@ -24,9 +24,11 @@ DISCLAIMER = [
     "Prices, news and filings come from third-party sources and may be delayed, incomplete or wrong. Check the original source before you rely on anything.",
     "Investing in markets carries the risk of losing money. Speak to a SEBI-registered adviser about your own situation before you decide.",
 ]
+DESK_PLAN = {"India": {"warnings": 1, "policy": 1, "data": 1, "deals": 1, "leaders": 1, "global": 1, "coverage": 1},
+             "US": {"warnings": 1, "policy": 1, "data": 1, "deals": 1, "coverage": 1}}                      # how many headlines from each News section go in the email
 SHORT = 3                                               # the pattern lists (streaks, woke up, dips, signals) stay short: three is enough to act on
 STREAK_POOL = 400                                       # streaks and "woke up" come from the 400 most traded Indian stocks, not the thin tail
-SOFT_NEWS = re.compile(r"\boutlook for\b|what (should|to) (investors |you )?(watch|know)|things to know|here'?s (what|why|how)|\bnext week\b|make or break|\bwill .{0,30} rise further|\bpredictions?\b|\b\d+ stocks\b|\bcould (bounce|surge|soar|jump|rally|double)\b|\bexplained\b|\bwhy .{0,40}\?$|\?$", re.I)     # preview and opinion headlines, not something that happened
+SOFT_NEWS = newsdesk.SOFT
 
 
 def _liquid(cache: Dict[str, dict], market: str, lo: int = 0, hi: Optional[int] = None) -> List[tuple]:
@@ -173,15 +175,25 @@ def build_shared(today: Optional[date] = None, cache: Optional[dict] = None, fun
     """Everything that is the same for every reader."""
     today = today or datetime.now(timezone.utc).date()
     cache = tracker.load() if cache is None else cache
-    details = {s: f["sector"] for s, f in db.facts_light().items() if f.get("sector")}
+    light = db.facts_light()
+    details = {s: f["sector"] for s, f in light.items() if f.get("sector")}
     maps = {m: sectors.sector_map(m, details) for m in ("India", "US")}
     sect = {m: _sector_block(cache, m, details) for m in ("India", "US")}
-    news = {m: _news([{"key": r["key"], "name": r["name"], "news": r["news"]} for r in sect[m]["rows"]], 5 if m == "India" else 3) for m in ("India", "US")}
-    world = {"India": _world("India", 2), "US": _world("US", 2)}
-    upcoming = sectors.upcoming(today, "India", maps["India"], {})
+    news, world = {}, {}
+    for m in ("India", "US"):
+        desk = newsdesk.pick(m, DESK_PLAN[m])
+        if desk:                                                    # the News tile's sections, one or two headlines from each kind of news
+            news[m], world[m] = desk, []
+        else:                                                       # before its first run: the older sector-based headlines
+            news[m] = _news([{"key": r["key"], "name": r["name"], "news": r["news"]} for r in sect[m]["rows"]], 5 if m == "India" else 3)
+            world[m] = _world(m, 2)
+    coming = []
+    for m, n in (("India", 2), ("US", 2)):
+        coming += [{**e, "market": m} for e in sectors.upcoming(today, m, maps[m], {})["events"][:n]]
+    coming.sort(key=lambda e: e["day"])
     shared = {"day": today, "sectors": sect, "movers": {m: _movers(cache, m, maps[m]) for m in ("India", "US")}, **_waking_and_dipping(cache), "signals": _signals(cache), "streaks": _streaks(cache),
               "news": news, "world": world, "dark": _dark_horse(cache, today), "funds": _funds(fundstats.load() if fund_rows is None else fund_rows), "insiders": _insiders(),
-              "lesson": lessons.lesson_for(today), "events": upcoming["events"][:4]}
+              "lesson": lessons.lesson_for(today), "events": coming, "results": _results_due(cache, today, light)}
     shared["takeaways"] = _takeaways(shared)
     shared["as_of"] = {m: _day_text(sect[m]["as_of"]) for m in ("India", "US") if sect[m]["as_of"]}
     return shared
@@ -194,6 +206,22 @@ def _day_text(iso: str) -> str:
     except (TypeError, ValueError):
         return ""
     return f"{d.strftime('%a')} {d.day} {d.strftime('%b')}"
+
+
+RESULTS_DAYS = 7
+
+
+def _results_due(cache: Dict[str, dict], today: date, light: Optional[Dict[str, dict]] = None) -> Dict[str, List[dict]]:
+    """Companies reporting results in the next week, the most traded first, from the stored results dates (an estimate is marked): {"India": [...], "US": [...]}."""
+    end = (today + timedelta(days=RESULTS_DAYS)).isoformat()
+    out: Dict[str, List[dict]] = {"India": [], "US": []}
+    for m, n in (("India", 4), ("US", 4)):
+        rows = [r for r in db.earnings_all(m) if r["next_date"] and today.isoformat() <= r["next_date"] <= end and r["symbol"] in catalog.BY_SYMBOL]
+        rows.sort(key=lambda r: -(cache.get(r["symbol"], {}).get("liq") or 0))
+        for r in rows[:n]:
+            d = date.fromisoformat(r["next_date"])
+            out[m].append({"name": catalog.name_of(r["symbol"]), "when": f"{d.strftime('%a')} {d.day} {d.strftime('%b')}" + (" (expected)" if r["estimated"] else ""), "url": f"{config.BASE_URL}/stock/{r['symbol']}"})
+    return out
 
 
 def _takeaways(s: dict) -> List[str]:
@@ -272,6 +300,9 @@ def plain_text(d: dict) -> str:
             out += [f"NEWS THAT BROKE TODAY, {m.upper()}"] + [f"- {h['t']} ({h['d']}, {h['ago']}): {h['u']}" for h in items] + [""]
     if s["funds"]:
         out += ["FUNDS THAT ROSE THIS WEEK"] + [f"- {f['name']}: {f['move']:+.1f}%" for f in s["funds"]] + [""]
+    if s["events"] or s["results"]["India"] or s["results"]["US"]:
+        out += ["COMING UP"] + [f"- {e['market']}: {e['title']}, {e['text']} ({e['when']})" for e in s["events"]]
+        out += [f"- Results due, {m}: " + ", ".join(f"{r['name']} ({r['when']})" for r in s["results"][m]) for m in ("India", "US") if s["results"][m]] + [""]
     tech, fund = s["lesson"]
     out += ["LEARN TODAY", f"Charts: {tech['title']}. {tech['body']}", f"Company numbers: {fund['title']}. {fund['body']}", ""]
     if s["dark"]:

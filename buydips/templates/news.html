@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}News, last 24 hours · buyDips{% endblock %}
+{% block description %}Today's market headlines in ten sections for India and the US: policy, official figures, deals, warnings, what leaders said, global cues, commentary and opinions.{% endblock %}
+{% block ogtitle %}Today's market news, in ten sections{% endblock %}
+{% block ogdesc %}Policy, figures, deals, warnings, leaders, global cues, commentary and opinions. India and US, last 24 hours only.{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>News</h1>
+    <p>Only what was published in the last 24 hours, sorted by what kind of news it is. Headlines link to the publisher. Nothing here is advice to buy or sell.</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US")) %}<a href="/news?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  {% if v.total %}
+  <ul class="nw-jump" aria-label="Sections">{% for s in v.sections if s.rows %}<li><a href="#nw-{{ s.key }}">{{ s.label }} <small>{{ s.rows|length }}</small></a></li>{% endfor %}</ul>
+  {% for s in v.sections %}
+  <section class="nw-sec" id="nw-{{ s.key }}" aria-labelledby="nw-{{ s.key }}-h">
+    <h2 class="sip-h" id="nw-{{ s.key }}-h">{{ s.label }}{% if s.kind == "view" %}<span class="nw-view">Views</span>{% endif %}</h2>
+    <p class="sip-hint">{{ s.blurb }}</p>
+    {% if s.rows %}<ul class="nw-list">{% for h in s.rows %}<li><a href="{{ h.u }}" rel="noopener" target="_blank">{{ h.t }}</a><small>{{ h.d }}{% if h.ago %} &middot; {{ h.ago }}{% endif %}</small></li>{% endfor %}</ul>
+    {% else %}<p class="nw-none">Nothing in this section in the last 24 hours.</p>{% endif %}
+  </section>
+  {% endfor %}
+  <p class="fine">Headlines come from Google News searches that run every two hours, and each section is one search. A headline appears once, in the first section it fits. Commentary and Opinions are other people's views.</p>
+  {% else %}
+  <p class="sip-hint">No headlines have been collected for {{ m }} in the last 24 hours. The news job runs every two hours, so check back soon.</p>
+  {% endif %}
+</div>
+{% endblock %}

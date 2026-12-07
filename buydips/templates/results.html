@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% from "_mover_card.html" import share_icon %}
+{% block title %}Company results: dates and the latest quarters · buyDips{% endblock %}
+{% block description %}Which companies report results in the next two weeks, and the newest quarter of revenue and profit for the most traded Indian and US stocks.{% endblock %}
+{% block ogtitle %}Company results: dates and the latest quarters{% endblock %}
+{% block ogdesc %}Who reports in the next two weeks, and the newest quarter of revenue and profit for the most traded stocks. Source: Yahoo Finance.{% endblock %}
+{% macro money_change(c) %}{% if c is not none %} <span class="tone-{{ 'up' if c >= 0 else 'down' }}">{{ "%+.0f"|format(c) }}% on a year ago</span>{% endif %}{% endmacro %}
+{% macro quarter(it) %}{% set l = it.latest %}{% if l %}<small>{{ l.quarter }}{% if l.stale %} (old: Yahoo has nothing newer){% endif %}: revenue {{ l.revenue }}{{ money_change(l.rev_change) }}; {% if l.loss %}loss of {{ l.profit|replace("-", "") }}{% else %}profit {{ l.profit }}{% endif %}{{ money_change(l.profit_change) }}</small>{% else %}<small>No quarters on file yet.</small>{% endif %}{% endmacro %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="{{ '/movers' if user else '/' }}">{{ "Explore" if user else "buyDips" }}</a>
+  <header class="large-head tight">
+    <h1>Results</h1>
+    <p>Who reports in the next two weeks, and how the latest quarter went. Figures come from Yahoo Finance and can be late or wrong. Check the company's own filing before you rely on one.</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US")) %}<a href="/results?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+  <form class="rs-search" method="get" action="/results" role="search">
+    <input type="hidden" name="m" value="{{ m }}">
+    <label for="rs-q" class="sr-only">Find a company</label>
+    <input id="rs-q" class="field" type="search" name="q" value="{{ v.query }}" placeholder="Find a company, for its last five quarters" maxlength="40" autocomplete="off">
+    <button class="btn btn-ghost btn-sm" type="submit">Search</button>
+  </form>
+
+  {% if v.query %}
+  <section aria-labelledby="rs-found-h">
+    <h2 class="sip-h" id="rs-found-h">{{ v.found|length }} match{{ "" if v.found|length == 1 else "es" }} for "{{ v.query }}"</h2>
+    {% for it in v.found %}
+    <article class="rs-card"><h3><a href="{{ it.url }}">{{ it.name }}</a></h3>
+      <p class="rs-next">{% if it.when %}Next results: <b>{{ it.when }}</b>{% if it.estimated %} <i>(expected, not confirmed)</i>{% endif %}{% else %}No upcoming results date on file.{% endif %}</p>
+      {% if it.history %}<div class="rs-table"><table><thead><tr><th scope="col">Quarter</th><th scope="col">Revenue</th><th scope="col">Profit</th></tr></thead><tbody>{% for h in it.history %}<tr><th scope="row">{{ h.quarter }}</th><td>{{ h.revenue }}</td><td>{{ h.profit }}</td></tr>{% endfor %}</tbody></table></div>
+      {% if it.history|length < 5 or (it.latest and it.latest.stale) %}<p class="sip-hint">Yahoo has fewer than five recent quarters for this company{% if it.latest and it.latest.stale %}, and nothing newer than {{ it.latest.quarter }}{% endif %}. Banks and some other companies are often covered thinly. Check the company's own filings.</p>{% endif %}
+      {% else %}<p class="sip-hint">No quarters on file yet.</p>{% endif %}
+    </article>
+    {% else %}<p class="sip-hint">No company with that name has results on file yet. Only the most traded stocks are covered, and they are filled in a batch at a time.</p>{% endfor %}
+  </section>
+  {% endif %}
+
+  {% if v.stored %}
+  <section aria-labelledby="rs-soon-h">
+    <h2 class="sip-h" id="rs-soon-h">Reporting in the next two weeks</h2>
+    {% if v.soon %}<ul class="nw-list">{% for it in v.soon %}<li><a href="{{ it.url }}">{{ it.name }}</a><small><b>{{ it.when }}</b>{% if it.estimated %} &middot; expected, not confirmed{% endif %}</small>{{ quarter(it) }}</li>{% endfor %}</ul>
+    {% else %}<p class="nw-none">No dates on file for the next two weeks. Yahoo lists a date only once a company has announced or estimated one, so this fills up as results season nears.</p>{% endif %}
+  </section>
+  <section aria-labelledby="rs-latest-h">
+    <h2 class="sip-h" id="rs-latest-h">Latest quarters on file</h2>
+    <p class="sip-hint">The most traded stocks with a recent quarter. The change is against the same quarter a year earlier, shown only when that quarter was a profit.</p>
+    <ul class="nw-list">{% for it in v.latest %}<li><a href="{{ it.url }}">{{ it.name }}</a>{{ quarter(it) }}</li>{% else %}<li><small>Nothing yet.</small></li>{% endfor %}</ul>
+  </section>
+  <p class="fine">{{ v.stored }} stocks have results on file, {{ v.with_date }} of them with a next date. Source: Yahoo Finance, filled in batches several times a day. It holds about the last five quarters, so older results are on each company's own investor page. Information only, not advice to buy or sell.</p>
+  {% else %}
+  <p class="sip-hint">No results have been collected yet. The results job fills this in batches, so check back soon.</p>
+  {% endif %}
+</div>
+{% endblock %}

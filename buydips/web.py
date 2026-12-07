@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import digest, flows, fundstats, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import digest, flows, fundstats, newsdesk, results as resultsmod, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1825,6 +1825,24 @@ def create_app() -> Flask:
         (NSE's terms do not allow us to collect and republish its figures). Public, like the sector page."""
         market = "India" if request.args.get("m") == "India" else "US"
         resp = app.make_response(render_template("flows.html", user=safe_user(), tab="movers", v=_flows_view() if market == "US" else {}, m=market, fmt=flows.usd))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/results")
+    def results_page():
+        """Company results: who reports in the next two weeks, the newest quarters on file (revenue and profit), and a search that shows one company's last five quarters.
+        Read from the stored Yahoo data. Public, like the sector page."""
+        market = "US" if request.args.get("m") == "US" else "India"
+        q = (request.args.get("q") or "")[:40]
+        resp = app.make_response(render_template("results.html", user=safe_user(), tab="movers", v=resultsmod.view(market, tracker.load(), query=q), m=market))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/news")
+    def news_page():
+        """The News tile: today's headlines in ten sections, India or US, from the stored two-hourly search. Public, like the sector page."""
+        market = "India" if request.args.get("m") == "India" else "US"
+        resp = app.make_response(render_template("news.html", user=safe_user(), tab="movers", v=newsdesk.view(market), m=market))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 

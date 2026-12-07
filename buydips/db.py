@@ -216,6 +216,15 @@ sector_notes = Table(
     Column("points", Text, nullable=False), Column("created_at", DateTime, nullable=False),
 )
 
+# Company results, one row per stock: the next results date (and whether it is only an estimate) and up to five recent quarters ({q: period end, rev, profit} as JSON,
+# newest first, in the company's own currency), as Yahoo reports them. Filled in batches by run_results.py; pages only read it.
+earnings = Table(
+    "earnings", metadata,
+    Column("symbol", String(24), primary_key=True), Column("market", String(8), nullable=False), Column("next_date", String(10)), Column("estimated", Boolean, nullable=False, default=False),
+    Column("quarters", Text, nullable=False, default="[]"), Column("currency", String(8)), Column("updated_at", DateTime, nullable=False),
+    Index("ix_earnings_market_next", "market", "next_date"),
+)
+
 # A signed-in person's recent SIP calculator plans (the last SIP_PLANS_KEPT, newest first), so they can come back to one or remove it. `qs` is the plan's address
 # (everything the calculator needs), `title` and `summary` are what the list shows.
 sip_plans = Table(
@@ -439,6 +448,19 @@ def reset_engine(url: Optional[str] = None) -> None:
 def init_db() -> None:
     metadata.create_all(engine())
     _migrate()
+    _lock_down_new_tables()
+
+
+def _lock_down_new_tables() -> None:
+    """On Postgres (Supabase) keep row-level security on for the tables made after the first lock-down. The app's own role bypasses it, so nothing changes for the
+    app; it only stops the public Data API from reading them."""
+    if engine().dialect.name != "postgresql":
+        return
+    try:
+        with engine().begin() as conn:
+            conn.exec_driver_sql("ALTER TABLE earnings ENABLE ROW LEVEL SECURITY")
+    except Exception:  # noqa: BLE001  (a role that may not alter the table is fine: the table still works)
+        log.warning("could not enable row-level security on earnings")
 
 
 def _migrate() -> None:
@@ -1871,3 +1893,34 @@ def mark_flagged(pairs: List[tuple]) -> None:
         for bucket_id, symbol in pairs:
             conn.execute(update(bucket_items).where((bucket_items.c.bucket_id == bucket_id) & (bucket_items.c.symbol == symbol)
                                                     & (bucket_items.c.flagged_at.is_(None))).values(flagged_at=_now()))
+
+
+def earnings_updated() -> Dict[str, datetime]:
+    """{symbol: when its row was last filled}, for choosing whom to refresh next."""
+    with _auto() as conn:
+        return {r[0]: r[1] for r in conn.execute(select(earnings.c.symbol, earnings.c.updated_at)).all()}
+
+
+def earnings_save(rows: List[dict]) -> int:
+    """Insert or replace each row ({symbol, market, next_date, estimated, quarters (a list), currency}). Returns how many were stored."""
+    now = _now()
+    n = 0
+    with engine().begin() as conn:
+        for r in rows:
+            vals = dict(market=r["market"], next_date=r.get("next_date"), estimated=bool(r.get("estimated")), quarters=json.dumps(r.get("quarters") or [], separators=(",", ":")),
+                        currency=(r.get("currency") or "")[:8] or None, updated_at=now)
+            if conn.execute(update(earnings).where(earnings.c.symbol == r["symbol"]).values(**vals)).rowcount == 0:
+                conn.execute(insert(earnings).values(symbol=r["symbol"], **vals))
+            n += 1
+    forget_cache("earnings")
+    return n
+
+
+def earnings_all(market: Optional[str] = None) -> List[dict]:
+    """Every stored row, with `quarters` decoded. Kept five minutes in this process (the page reads it often and it changes a few times a day)."""
+    def load():
+        with _auto() as conn:
+            rows = conn.execute(select(earnings)).mappings().all()
+        return [{**dict(r), "quarters": json.loads(r["quarters"] or "[]")} for r in rows]
+    rows = cached("earnings:all", 300, load)
+    return [r for r in rows if market is None or r["market"] == market]

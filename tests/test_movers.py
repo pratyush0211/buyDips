@@ -1360,7 +1360,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     html = client.get("/movers").get_data(as_text=True)
     for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
-    assert html.count('class="hub-card') == 12 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
+    assert html.count('class="hub-card') == 14 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 
@@ -1423,7 +1423,7 @@ def test_each_card_has_decorative_artwork_that_is_hidden_from_screen_readers_and
     sign_in(client)
     html = client.get("/movers").get_data(as_text=True)
     hub = html.split('<ul class="hub">')[1].split("</ul>")[0]
-    assert hub.count('class="hub-art"') == 6 and hub.count('aria-hidden="true" focusable="false"') == 6
+    assert hub.count('class="hub-art"') == 8 and hub.count('aria-hidden="true" focusable="false"') == 8
     assert "http" not in hub.replace("http://www.w3.org", "") and "<img" not in hub and "url(" not in hub        # inline drawings: no requests
     funds = html.split('<h2 class="hub-sec">Mutual funds</h2>')[1].split("</ul>")[0]
     assert funds.count('class="hub-art"') == 6 and funds.count('aria-hidden="true" focusable="false"') == 6 and "http" not in funds.replace("http://www.w3.org", "") and "url(" not in funds     # every fund tile has its own drawing too
