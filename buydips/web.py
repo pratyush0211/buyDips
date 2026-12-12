@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 from flask import Flask, Response, abort, g, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 
-from . import digest, flows, fundstats, newsdesk, results as resultsmod, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
+from . import algo as algomod, digest, flows, fundstats, newsdesk, results as resultsmod, sectors as sectormod, holdings as holdings_mod, sip as sipmod, funds as funds_mod, briefs, bucketstory, buckets as bucketmath, card, catalog, charts, config, db, emails, importer, links, live, markets, movers, performance, reader, themes, patterns, screener, stockpage, tech, tracker
 from . import data
 from .data import YahooProvider
 from .mailer import send_email
@@ -1835,6 +1835,14 @@ def create_app() -> Flask:
         market = "US" if request.args.get("m") == "US" else "India"
         q = (request.args.get("q") or "")[:40]
         resp = app.make_response(render_template("results.html", user=safe_user(), tab="movers", v=resultsmod.view(market, tracker.load(), query=q), m=market))
+        resp.headers["Cache-Control"] = "private, no-store"
+        return resp
+
+    @app.route("/algo")
+    def algo_page():
+        """Algo picks: a ranked buy-the-dip shortlist built from the stored prices, company details and quarterly results. Public, like Results."""
+        market = "US" if request.args.get("m") == "US" else "India"
+        resp = app.make_response(render_template("algo.html", user=safe_user(), tab="movers", v=algomod.view(market, tracker.load()), m=market))
         resp.headers["Cache-Control"] = "private, no-store"
         return resp
 

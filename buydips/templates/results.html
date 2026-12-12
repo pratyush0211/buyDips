@@ -14,7 +14,7 @@
     <p>Who reports in the next two weeks, and how the latest quarter went. Figures come from Yahoo Finance and can be late or wrong. Check the company's own filing before you rely on one.</p>
   </header>
   <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US")) %}<a href="/results?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
-  <p class="rs-top"><a class="btn btn-ghost btn-sm" href="/results/compare?m={{ m }}">Compare companies side by side</a></p>
+  <p class="rs-top"><a class="btn btn-primary btn-sm" href="/algo?m={{ m }}">Algo picks: stocks worth a look after a dip</a> <a class="btn btn-ghost btn-sm" href="/results/compare?m={{ m }}">Compare companies side by side</a></p>
   <form class="rs-search" method="get" action="/results" role="search">
     <input type="hidden" name="m" value="{{ m }}">
     <label for="rs-q" class="sr-only">Find a company</label>

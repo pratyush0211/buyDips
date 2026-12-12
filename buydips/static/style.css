@@ -1428,3 +1428,17 @@ html:has(dialog[open]) { overflow: hidden; }
 .rs-qt tbody th[scope=row] { text-align: left; font-weight: 600; position: sticky; left: 0; background: var(--surface, #fff); padding-left: 0; padding-right: 6px; z-index: 1; font-size: .8rem; white-space: normal; min-width: 66px; max-width: 92px; line-height: 1.25; }
 .rs-qt .rs-now { background: var(--brand-soft, #e1f1ed); font-weight: 700; }
 .rs-qt .rs-grp th { text-align: left; padding: 10px 0 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: .7rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; background: transparent; position: static; }
+
+/* Algo picks */
+.ag-list { list-style: none; padding: 0; margin: 12px 0; }
+.ag-card { margin-bottom: 12px; }
+.ag-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ag-head h3 { margin: 0; flex: 1; min-width: 0; }
+.ag-rank { font-weight: 700; color: var(--muted); min-width: 1.6em; }
+.ag-price { margin: 6px 0 2px; }
+.ag-why, .ag-warn { margin: 6px 0 0; padding-left: 1.2em; }
+.ag-warn li { color: var(--down); }
+.ag-strong { background: var(--ok); color: #fff; } .ag-good { background: var(--brand); color: var(--brand-ink); } .ag-fair { background: var(--muted); color: #fff; }
+.ag-how { margin: 14px 0; }
+
+.ag-verdict { margin: 4px 0 0; }

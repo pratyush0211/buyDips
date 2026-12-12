@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Algo picks: stocks worth a look after a dip · buyDips{% endblock %}
+{% block description %}A ranked shortlist of growing companies whose shares have dipped, with a value verdict and risky stocks screened out. Rules-based, every point explained.{% endblock %}
+{% block ogtitle %}Algo picks: stocks worth a look after a dip{% endblock %}
+{% block ogdesc %}A rules-based shortlist of dipped stocks with sound profits, debt and results. A screen, not advice.{% endblock %}
+{% block body %}
+<div class="container narrow app-page">
+  <a class="backlink" href="/results?m={{ m }}">Results</a>
+  <header class="large-head tight">
+    <h1>Algo picks</h1>
+    <p>Growing companies whose shares have dipped. Growth counts most, then whether the price looks cheap or dear for it. Risky or hard-to-check stocks are screened out first. It is a screen built from public numbers, <b>not advice</b>: a dip can keep going, and the figures come from Yahoo Finance and can be late or wrong.</p>
+  </header>
+  <nav class="gs-chips" aria-label="Market">{% for k, label in (("India", "India"), ("US", "US")) %}<a href="/algo?m={{ k }}"{% if m == k %} aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+
+  {% if v.picks %}
+  <p class="fine tight">{{ v.qualified }} of {{ v.universe }} stocks passed. Showing the top {{ v.picks|length }}. Prices as of {{ v.as_of }}.</p>
+  <ol class="ag-list">
+  {% for p in v.picks %}
+    <li class="rs-card ag-card">
+      <div class="ag-head"><span class="ag-rank">{{ loop.index }}</span>
+        <h3><a href="{{ p.url }}">{{ p.name }}</a>{% if p.sector %} <small class="muted">{{ p.sector }}</small>{% endif %}</h3>
+        <span class="rs-pill ag-{{ p.grade|lower }}">{{ p.score }}/100 · {{ p.grade }}</span></div>
+      <p class="ag-verdict"><b>{{ p.verdict }}</b></p>
+      <p class="ag-price">{{ "%s%s"|format("₹" if p.currency == "INR" else "$", "{:,.2f}".format(p.price)) }} <span class="tone-down">{{ "%.0f"|format(p.from_high) }}% below its 52-week high</span>{% if p.one_year is not none %} · {{ "%+.0f"|format(p.one_year) }}% over a year{% endif %}</p>
+      <p class="fine tight ag-parts">Growth {{ p.parts.growth }}/40 · Value {{ p.parts.value }}/25 · Dip {{ p.parts.dip }}/20 · Strength {{ p.parts.strength }}/15</p>
+      <ul class="ag-why">{% for r in p.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+      {% if p.cautions %}<ul class="ag-warn">{% for c in p.cautions %}<li>{{ c }}</li>{% endfor %}</ul>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <details class="ag-how"><summary>How the score works, and what was left out</summary>
+    <p><b>Growth (40):</b> the newest quarter's sales and profit against the same quarter a year ago, profit rising several quarters running, and the share price over the past year. Yahoo gives us five quarters, so this is a one-year comparison, not a long record.</p>
+    <p><b>Value (25):</b> the PE against its own sector's typical PE, the PE against its profit growth (PEG), price to book, and where analysts' average target sits. This gives the "undervalued" or "expensive" label.</p>
+    <p><b>Dip (20):</b> how far below the 52-week high (most points between 25% and 45% down), RSI under 40, and closeness to the 200-day average. <b>Strength (15):</b> return on equity, profit margin and debt (banks are not marked down for debt).</p>
+    <p><b>Screened out before scoring, to avoid risky stocks:</b> companies worth under ₹1,500 crore (US: $1 billion), thinly traded or penny-priced shares, a price that has more than tripled in a year, three or more days of 15% swings, insiders holding over 85%, no analysts or institutions covering it, losses in recent quarters, and too little result history.</p>
+    <p>This time: {% for why, n in v.out.items() %}{{ n }} {{ why|lower }}{{ ", " if not loop.last }}{% endfor %}.</p>
+  </details>
+  {% else %}
+  <p class="sip-hint">No picks right now. {% if v.universe %}We looked at {{ v.universe }} stocks and none passed. That can happen when the market is near its highs, or when company details have not been collected yet.{% else %}No prices have been collected yet.{% endif %}</p>
+  {% endif %}
+  <p class="fine tight">Not investment advice. This is a rules-based screen of past numbers. It does not know what a company's price will do next. Do your own research before you act.</p>
+</div>
+{% endblock %}

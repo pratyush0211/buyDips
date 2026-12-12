@@ -1566,6 +1566,23 @@ def facts_numbers(symbols) -> Dict[str, bool]:
     return out
 
 
+def facts_full(symbols) -> Dict[str, dict]:
+    """{symbol: the stored details (profile, valuation, health, ...) plus "_updated_at"} for the stocks that have them. Read only."""
+    symbols = list(dict.fromkeys(symbols))
+    out: Dict[str, dict] = {}
+    with _auto() as conn:
+        for i in range(0, len(symbols), 400):
+            for sym, raw, upd in conn.execute(select(facts.c.symbol, facts.c.data, facts.c.updated_at).where(facts.c.symbol.in_(symbols[i:i + 400]))):
+                try:
+                    d = json.loads(raw or "{}")
+                except ValueError:
+                    continue
+                if isinstance(d, dict) and d:
+                    d["_updated_at"] = upd
+                    out[sym] = d
+    return out
+
+
 def facts_save(found: Dict[str, dict]) -> None:
     """Store gathered details (replacing older ones for the same stocks), splitting out the few columns that cards read."""
     if not found:
