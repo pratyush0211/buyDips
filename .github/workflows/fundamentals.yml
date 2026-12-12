@@ -1,0 +1,32 @@
+name: buyDips fundamentals
+
+on:
+  schedule:
+    # Every three hours: each run gathers about 300 stocks' details (PE, P/B, ROE, debt, margin, sector), so the 1,150 in the list are covered in half a day and then
+    # refreshed weekly. The run turns red if Yahoo answers for under half of what it is asked.
+    - cron: "20 */3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: buydips-fundamentals
+  cancel-in-progress: false
+
+jobs:
+  fundamentals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Gather company details from Yahoo
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+        run: python run_fundamentals.py

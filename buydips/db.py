@@ -1550,6 +1550,22 @@ def facts_todo(symbols, max_age_days: int, limit: int) -> list:
     return [s for s in symbols if s not in fresh][:limit]
 
 
+def facts_numbers(symbols) -> Dict[str, bool]:
+    """{symbol: whether its stored details include at least a PE, a P/B or an ROE}: a stored row can be empty when Yahoo knew almost nothing."""
+    symbols = list(symbols)
+    out: Dict[str, bool] = {}
+    with _auto() as conn:
+        for i in range(0, len(symbols), 400):
+            for sym, raw in conn.execute(select(facts.c.symbol, facts.c.data).where(facts.c.symbol.in_(symbols[i:i + 400]))):
+                try:
+                    d = json.loads(raw or "{}")
+                except ValueError:
+                    d = {}
+                v, h = d.get("valuation") or {}, d.get("health") or {}
+                out[sym] = any(x is not None for x in (v.get("pe"), v.get("pb"), h.get("roe")))
+    return out
+
+
 def facts_save(found: Dict[str, dict]) -> None:
     """Store gathered details (replacing older ones for the same stocks), splitting out the few columns that cards read."""
     if not found:
