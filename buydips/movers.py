@@ -44,6 +44,7 @@ WAKE_BASE_DAYS = 60       # the quiet spell: this many trading days before the j
 WAKE_BASE_RANGE = 30.0    # ...with its high no more than this far above its low (percent)
 WAKE_DAY_MOVE = 5.0       # the jump day closed at least this much up on the day before...
 WAKE_VOLUME_X = 5.0       # ...on at least this many times the volume of the 20 days before it
+WAKE_EARLY_MOVE, WAKE_EARLY_VOLUME_X = 2.0, 3.0   # the "early" level: a smaller rise on less volume, which catches the first stirring
 WAKE_WINDOW = 10          # the jump was within this many trading days of the latest close
 WAKE_MAX_RISE = 80.0      # already up more than this from the quiet spell: too late to call it "waking up"
 REBOUND_BELOW = -20.0     # a rise that is still this far below the year's high is called a bounce back
@@ -237,33 +238,47 @@ def classify(rows: List[Tuple[str, float, Optional[float]]], market: str, today:
 
 
 def classify_wake(rows: List[Tuple[str, float, Optional[float]]], market: str, today: date, check_liquidity: bool = True) -> Optional[dict]:
-    """A quiet stock that has just woken up, or None. Looks for the first day in the last WAKE_WINDOW trading days that closed up
-    WAKE_DAY_MOVE% or more on WAKE_VOLUME_X times its usual volume, after WAKE_BASE_DAYS of trading inside a narrow range."""
+    """A quiet stock that has just woken up, or None. Two levels, both after WAKE_BASE_DAYS of trading inside a narrow range:
+    tier 1 "strong": a day that closed up WAKE_DAY_MOVE% or more on WAKE_VOLUME_X times its usual volume;
+    tier 2 "early":  a day up WAKE_EARLY_MOVE% or more on WAKE_EARLY_VOLUME_X times its usual volume (the first stirring, often a few days before a big move).
+    Looks at the last WAKE_WINDOW trading days. A strong day wins over an early one; otherwise the first early day. `w3` is how many trading days
+    ago the day was (0 = the latest close) and `woke_on` its date."""
     n = len(rows)
     if n < WAKE_BASE_DAYS + 25 or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS:
         return None
     if check_liquidity and not _usable(rows, market, today, WAKE_BASE_DAYS + 25):
         return None
     closes = [x[1] for x in rows]
+    best = None
     for i in range(n - WAKE_WINDOW, n):
         prev, here, vol = closes[i - 1], closes[i], rows[i][2]
-        if prev <= 0 or not vol or _pct(here, prev) < WAKE_DAY_MOVE or _pct(here, prev) >= 35.0:      # 35%+ in a day is more often a split than trading
+        if prev <= 0 or not vol or _pct(here, prev) >= 35.0:                  # 35%+ in a day is more often a split than trading
             continue
+        day_move = _pct(here, prev)
         usual = [v for _, _, v in rows[i - 20:i] if v]
-        if len(usual) < 12 or vol < WAKE_VOLUME_X * (sum(usual) / len(usual)):
+        if len(usual) < 12 or day_move < WAKE_EARLY_MOVE:
+            continue
+        times = vol / (sum(usual) / len(usual))
+        tier = 1 if day_move >= WAKE_DAY_MOVE and times >= WAKE_VOLUME_X else 2 if times >= WAKE_EARLY_VOLUME_X else None
+        if tier is None:
             continue
         base = closes[i - WAKE_BASE_DAYS:i]
         lo, hi = min(base), max(base)
         if lo <= 0 or _pct(hi, lo) > WAKE_BASE_RANGE or here <= statistics.median(base):
             continue
-        mid = statistics.median(base)
-        rise = _pct(closes[-1], mid)
-        if rise > WAKE_MAX_RISE or closes[-1] < 0.9 * here:        # run away already, or the jump has been given back
-            return None
-        return {"span": "wake", "kind": "up", "tier": 1, "w1": round(_pct(here, prev), 2), "w2": round(vol / (sum(usual) / len(usual)), 1),
-                "w3": float(n - 1 - i), "move": round(rise, 2), "dd52": round(_pct(closes[-1], max(closes[-252:])), 2), "extended": False,
-                "severe": False, "score": round(_pct(here, prev) * min(vol / (sum(usual) / len(usual)), 50.0) ** 0.5, 2), "price": round(closes[-1], 4), "spark": _spark(closes)}
-    return None
+        if best is None or tier < best[0]:
+            best = (tier, i, day_move, times, statistics.median(base))
+        if tier == 1:
+            break
+    if best is None:
+        return None
+    tier, i, day_move, times, mid = best
+    rise = _pct(closes[-1], mid)
+    if rise > WAKE_MAX_RISE or closes[-1] < 0.9 * closes[i]:                   # run away already, or the jump has been given back
+        return None
+    return {"span": "wake", "kind": "up", "tier": tier, "w1": round(day_move, 2), "w2": round(times, 1), "w3": float(n - 1 - i), "woke_on": rows[i][0],
+            "move": round(rise, 2), "dd52": round(_pct(closes[-1], max(closes[-252:])), 2), "extended": False, "severe": False,
+            "score": round(day_move * min(times, 50.0) ** 0.5 * (1.0 if tier == 1 else 0.6), 2), "price": round(closes[-1], 4), "spark": _spark(closes)}
 
 
 def _usable(rows, market: str, today: date, need: int) -> bool:
@@ -555,6 +570,38 @@ def send_weekly_emails(send, day: str) -> int:
     return sent
 
 
+WAKE_EMAIL_MAX = 8        # stocks in one waking-up email (the person's own always come first and always count)
+
+
+def send_wake_emails(send, day: str) -> int:
+    """One email, once per trading day, to each person who opted in: the Indian stocks that started moving on the latest trading day, best first, the
+    person's own at the top. Nothing is sent when nothing woke up. Safe to run after every scan: `wake_sent_on` stops a second email for the same day."""
+    from datetime import datetime as _dt
+    rows = [m for m in db.movers_on(day, "wake") if m.get("woke_on") and catalog.BY_SYMBOL.get(m["symbol"], {}).get("group") == "India"]
+    if not rows:
+        return 0
+    newest = max(m["woke_on"] for m in rows)
+    fresh = sorted((m for m in rows if m["woke_on"] == newest), key=lambda m: (m["tier"], -m["score"]))
+    people = db.users_for_wake(newest)
+    if not fresh or not people:
+        return 0
+    sent = 0
+    for u in people:
+        own = db.followed_symbols(u["user_id"])
+        pick = [m for m in fresh if m["symbol"] in own] + [m for m in fresh if m["symbol"] not in own][:WAKE_EMAIL_MAX]
+        items = [{"name": catalog.name_of(m["symbol"]), "mine": m["symbol"] in own, "strong": m["tier"] == 1, "url": f"{config.BASE_URL}/stock/{m['symbol']}",
+                  "line": f"flat for about three months, then up {m['w1']:.1f}% on {m['w2']:.0f}x normal trading ({'strong' if m['tier'] == 1 else 'early'} sign); price {m['price']:,.2f}"}
+                 for m in pick]
+        unsub = links.unsubscribe_url(u["user_id"])
+        subject, body, html = emails.waking(items, _dt.fromisoformat(newest).strftime("%a %d %b"), unsub)
+        if send(u["email"], subject, body, unsubscribe_url=unsub, html=html):
+            db.mark_wake_sent(u["user_id"], newest)
+            sent += 1
+        else:
+            log.error("Waking-up email to user %s failed", u["user_id"])
+    return sent
+
+
 def refresh_sizes(symbols, fetch=None, also=()) -> dict:
     """Look up how big each of `symbols` is when we have no figure (or an old one), within a time budget, and save what comes back. `also` are
     stocks that matter less (the rest of the market, for Find stocks): they use whatever room is left, in a different random order each night so
@@ -628,6 +675,11 @@ def run_update(provider, send, today: Optional[date] = None, download=_download,
     else:
         out["research"] = "no key"
     out["emails"] = send_weekly_emails(send, day) if send_emails else "not today"
+    try:                                     # every run: the quiet stocks that started moving (once a day per person)
+        out["wake_emails"] = send_wake_emails(send, day)
+    except Exception as exc_:  # noqa: BLE001  (an extra: the update has already been saved)
+        log.warning("waking-up emails failed: %s", exc_)
+        out["wake_emails"] = "failed"
     return out
 
 

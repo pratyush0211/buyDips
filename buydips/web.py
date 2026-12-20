@@ -1027,6 +1027,18 @@ def create_app() -> Flask:
         db.set_digest_email(user["id"], on)
         return redirect(url_for("settings", changed="digest_on" if on else "digest_off"))
 
+    @app.route("/settings/wake", methods=["POST"])
+    def settings_wake():
+        user = current_user()
+        if not user:
+            return redirect(url_for("index"))
+        check_csrf()
+        on = request.form.get("on") == "1"
+        db.set_wake_email(user["id"], on)
+        if request.form.get("back") == "waking":
+            return redirect(url_for("movers_waking", emailed="1" if on else "0"))
+        return redirect(url_for("settings", changed="wake_on" if on else "wake_off"))
+
     @app.route("/digest/preview")
     def digest_preview():
         """The signed-in person's own copy of today's market email, in the browser, so they can see exactly what is sent (nothing is emailed)."""
@@ -2098,30 +2110,37 @@ def create_app() -> Flask:
 
     @app.route("/movers/waking")
     def movers_waking():
-        """Quiet stocks that jumped on unusually heavy trading in the last two weeks, of every company size (the nightly scan's "wake" results).
-        No size filter hides small companies here: that is how a little-followed stock gets seen early. Each is labelled with its size and risk."""
+        """Quiet stocks that have started moving: flat for about three months, then a rise on far more trading than usual. Every company size,
+        because that is how a little-followed stock gets seen early. Filter by when it started, by size and by how strong the sign is."""
         uid = session.get("uid")
         if not uid:
             return redirect(url_for("index"))
-        user, (followed, cap_by, facts) = _load(lambda: db.followed_symbols(uid), db.all_caps, db.facts_light)
+        user, (followed, cap_by) = _load(lambda: db.followed_symbols(uid), db.all_caps)
         if not user:
             return redirect(url_for("index"))
+        when = request.args.get("when") if request.args.get("when") in ("today", "3d", "2w") else "today"
+        size = request.args.get("size") if request.args.get("size") in ("all", "small", "bigger") else "all"
+        strong = request.args.get("level") == "strong"
+        limit = {"today": 0, "3d": 2, "2w": 9}[when]
         day = db.latest_movers_day()
+        every = [m for m in (db.movers_on(day, "wake") if day else []) if m["symbol"] in catalog.BY_SYMBOL]
         rows = []
-        for m in sorted(db.movers_on(day, "wake") if day else [], key=lambda m: -m["score"]):
-            item = catalog.BY_SYMBOL.get(m["symbol"])
-            if not item:
+        for m in sorted(every, key=lambda m: (m["w3"], -m["score"])):
+            if (m["w3"] or 0) > limit or (strong and m["tier"] != 1):
                 continue
-            size = movers.size_of(cap_by.get(m["symbol"]))
-            f = facts.get(m["symbol"]) or {}
-            ago = int(m["w3"] or 0)
+            sz = movers.size_of(cap_by.get(m["symbol"]))
+            if (size == "small") != (sz == "small") and size != "all":
+                continue
+            item = catalog.BY_SYMBOL[m["symbol"]]
+            woke = datetime.fromisoformat(m["woke_on"]) if m.get("woke_on") else None
             rows.append({"symbol": m["symbol"], "name": item["name"], "path": f"/stock/{quote(m['symbol'], safe='')}", "jump": m["w1"], "volume_x": m["w2"], "since": m["move"],
-                         "when": "today" if ago == 0 else "yesterday" if ago == 1 else f"{ago} trading days ago", "size": size, "size_label": movers.SIZE_LABELS[size],
-                         "risk": movers.risk(size, movers.swing_pct(m.get("spark")), movers.traded_usd(m["symbol"], m.get("price"), f.get("avg_volume")), f.get("beta")),
-                         "mine": m["symbol"] in followed, "market": "BSE" if m["symbol"].endswith(".BO") else item["group"], "price": f"{catalog.currency_symbol(m['symbol'])}{m['price']:,.2f}",
-                         "chart": charts.geometry(m.get("spark") or [], 120, 36, 3)})
+                         "when": "Today" if (m["w3"] or 0) == 0 else woke.strftime("%a %d %b") if woke else "Recently", "strong": m["tier"] == 1,
+                         "size": sz, "size_label": movers.SIZE_LABELS[sz], "mine": m["symbol"] in followed,
+                         "market": "India" if item["group"] == "India" else "US", "price": f"{catalog.currency_symbol(m['symbol'])}{m['price']:,.2f}"})
         rows.sort(key=lambda r: (not r["mine"],))                                   # the person's own stocks first, the scan's order after
-        return render_template("movers_waking.html", user=user, tab="movers", rows=rows, day=day)
+        counts = {w: sum((m["w3"] or 0) <= lim for m in every) for w, lim in (("today", 0), ("3d", 2), ("2w", 9))}
+        return render_template("movers_waking.html", user=user, tab="movers", rows=rows, day=day, when=when, size=size, strong=strong, counts=counts,
+                               emailed=request.args.get("emailed"))
 
     @app.route("/movers/streaks")
     def movers_streaks():

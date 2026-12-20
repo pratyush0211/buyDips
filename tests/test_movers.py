@@ -1488,7 +1488,7 @@ def test_stock_cards_lead_to_the_stock_page_and_indexes_stay_plain_text(client):
 
 # ---------------------------------------------------------------- waking up: a quiet stock that jumps on heavy volume (the Bajaj Healthcare case)
 
-def quiet_then_jump(jump_ago=3, jump=8.0, vol_x=16.0, extra_after=0.0, days=200):
+def quiet_then_jump(jump_ago=3, jump=8.0, vol_x=16.0, extra_after=0.0, days=200, from_top=False):
     """Daily rows: months of drifting in a narrow range on steady volume, then one day up `jump`% on `vol_x` times the usual volume `jump_ago` sessions back."""
     rows, d, price = [], FRIDAY - timedelta(days=days), 100.0
     n = 0
@@ -1498,6 +1498,8 @@ def quiet_then_jump(jump_ago=3, jump=8.0, vol_x=16.0, extra_after=0.0, days=200)
             n += 1
         d += timedelta(days=1)
     i = len(rows) - 1 - jump_ago
+    if from_top:
+        rows[i - 1][1] = 106.0
     rows[i][1] = rows[i - 1][1] * (1 + jump / 100)
     rows[i][2] = 100_000.0 * vol_x
     for k in range(i + 1, len(rows)):

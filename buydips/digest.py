@@ -104,8 +104,9 @@ def _volume_wakes() -> List[dict]:
         if m["symbol"] not in catalog.BY_SYMBOL or catalog.BY_SYMBOL[m["symbol"]].get("group") != "India":
             continue
         ago = int(m["w3"] or 0)
-        when = "today" if ago == 0 else "yesterday" if ago == 1 else f"{ago} trading days ago"
-        out.append(_row(m["symbol"], m["move"] or 0.0, f"after months of going nowhere, up {m['w1']:.1f}% {when} on {m['w2']:.0f}x its usual volume; now {m['move']:+.0f}% above its quiet level"))
+        woke = datetime.fromisoformat(m["woke_on"]).strftime("%a %d %b") if m.get("woke_on") else None
+        when = "today" if ago == 0 else f"on {woke}" if woke else "recently"
+        out.append(_row(m["symbol"], m["move"] or 0.0, f"flat for about three months, then up {m['w1']:.1f}% {when} on {m['w2']:.0f}x normal trading; now {m['move']:+.0f}% above its usual price"))
     return out
 
 

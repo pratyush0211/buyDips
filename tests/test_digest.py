@@ -2,7 +2,8 @@
 from array import array
 from datetime import date
 
-from buydips import catalog, db, digest, lessons, tracker
+from buydips import catalog, db, digest, lessons, movers, tracker
+from tests.test_movers import SATURDAY, quiet_then_jump
 from tests.test_web import client, sign_in  # noqa: F401
 
 
@@ -136,19 +137,60 @@ def test_the_email_says_which_close_the_prices_are_from():
 def test_a_quiet_stock_that_woke_on_heavy_volume_is_in_the_email_whatever_its_size_or_trading_rank(client):
     """The Bajaj Healthcare case: small, thinly traded (outside the most-traded pool), flat for months, then a heavy-volume jump."""
     sym = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS"))
-    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9,
+    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9, "woke_on": "2026-12-04",
                                    "dd52": -16.0, "score": 31.0, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2]}])
     rows = digest._volume_wakes()
     assert [r["symbol"] for r in rows] == [sym]
-    assert "16x its usual volume" in rows[0]["line"] and "2 trading days ago" in rows[0]["line"]
+    assert "16x normal trading" in rows[0]["line"] and "on Fri 04 Dec" in rows[0]["line"]
     assert db.movers_latest("weeks", 0) == []                    # the new rows do not leak into the weekly-streak lists
 
 
 def test_the_waking_up_page_lists_small_stocks_the_size_filter_would_hide(client):
     sym = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS"))
-    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9,
-                                   "dd52": -16.0, "score": 31.0, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2, 3, 4, 5, 6]}])
+    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9, "woke_on": "2026-12-04", "dd52": -16.0, "score": 31.0, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2, 3, 4, 5, 6]}])
     sign_in(client, "wake@example.com")
-    html = client.get("/movers/waking").get_data(as_text=True)
-    assert catalog.BY_SYMBOL[sym]["name"] in html and "16x" in html and "2 trading days ago" in html and "Small" in html
+    assert catalog.BY_SYMBOL[sym]["name"] not in client.get("/movers/waking").get_data(as_text=True)             # not today
+    html = client.get("/movers/waking?when=3d").get_data(as_text=True)
+    assert catalog.BY_SYMBOL[sym]["name"] in html and "16x" in html and "Fri 04 Dec" in html and "Small" in html
     assert "/movers/waking" in client.get("/movers").get_data(as_text=True)
+
+
+def _wake_row(sym, woke_on, w3, tier=1, w1=7.8, w2=16.2):
+    return {"symbol": sym, "span": "wake", "as_of": woke_on, "kind": "up", "tier": tier, "w1": w1, "w2": w2, "w3": float(w3), "move": 9.9, "woke_on": woke_on,
+            "dd52": -16.0, "score": 31.0 - tier, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2, 3, 4, 5, 6]}
+
+
+def test_the_waking_up_page_filters_by_when_and_by_strength(client):
+    a, b = [s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS")][:2]
+    db.save_movers("2026-12-05", [_wake_row(a, "2026-12-04", 0, tier=2, w1=2.4, w2=3.5), _wake_row(b, "2026-12-01", 3, tier=1)])
+    sign_in(client, "w2@example.com")
+    na, nb = catalog.BY_SYMBOL[a]["name"], catalog.BY_SYMBOL[b]["name"]
+    today = client.get("/movers/waking").get_data(as_text=True)
+    assert na in today and nb not in today and "Early sign" in today
+    assert nb in client.get("/movers/waking?when=2w").get_data(as_text=True)
+    strong = client.get("/movers/waking?when=2w&level=strong").get_data(as_text=True)
+    assert nb in strong and na not in strong
+
+
+def test_a_small_rise_on_triple_volume_is_an_early_sign_and_a_big_one_is_strong():
+    early = movers.classify_wake(quiet_then_jump(jump=2.5, vol_x=3.5, from_top=True), "India", SATURDAY)
+    assert early and early["tier"] == 2 and early["woke_on"] and early["w3"] == 3.0
+    assert movers.classify_wake(quiet_then_jump(jump=2.5, vol_x=2.0), "India", SATURDAY) is None
+    assert movers.classify_wake(quiet_then_jump(jump=1.0, vol_x=9.0), "India", SATURDAY) is None
+    assert movers.classify_wake(quiet_then_jump(), "India", SATURDAY)["tier"] == 1
+
+
+def test_the_waking_up_email_goes_once_a_day_to_people_who_opted_in_and_never_on_a_quiet_day(client):
+    from buydips import movers as mv
+    a = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS"))
+    sign_in(client, "w3@example.com")
+    uid = db.get_or_create_user("w3@example.com")["id"]
+    sent = []
+    send = lambda to, subject, body, unsubscribe_url=None, html=None: sent.append((to, subject, body)) or True
+    db.save_movers("2026-12-05", [_wake_row(a, "2026-12-04", 0)])
+    assert mv.send_wake_emails(send, "2026-12-05") == 0 and not sent                       # nobody opted in
+    db.set_wake_email(uid, True)
+    assert mv.send_wake_emails(send, "2026-12-05") == 1 and catalog.BY_SYMBOL[a]["name"] in sent[0][2] and "16x normal trading" in sent[0][2]
+    assert mv.send_wake_emails(send, "2026-12-05") == 0 and len(sent) == 1                  # the next scan the same day: no second email
+    db.save_movers("2026-12-06", [])
+    assert mv.send_wake_emails(send, "2026-12-06") == 0                                     # nothing woke up: nothing sent

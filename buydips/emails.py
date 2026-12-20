@@ -170,3 +170,18 @@ def flagged(items: List[dict], unsubscribe_url: str) -> Tuple[str, str, str]:
     html = _env.get_template("flag.html").render(rows=rows, limit=limit, buckets_url=f"{config.BASE_URL}/buckets",
                                                  unsubscribe_url=unsubscribe_url, disclaimer=config.DISCLAIMER)
     return subject, "\n".join(lines), html
+
+
+def waking(rows: List[dict], day_label: str, unsubscribe_url: str) -> Tuple[str, str, str]:
+    """(subject, plain text, html) for the "waking up" email. `rows` need name, line (a plain sentence), url, strong (bool) and optionally mine (bool)."""
+    n = len(rows)
+    subject = (f"buyDips: {rows[0]['name']} woke up after months of nothing" if n == 1 else f"buyDips: {n} quiet stocks started moving ({day_label})")
+    lines = [f"Stocks that had been flat for about three months and started moving on heavy trading, as of the close on {day_label}.", ""]
+    for r in rows:
+        lines += [f"- {r['name']}{' (yours)' if r.get('mine') else ''}: {r['line']}", f"  {r['url']}"]
+    lines += ["", f"All of them, with filters: {config.BASE_URL}/movers/waking", "",
+              "A jump on heavy trading can be the first sign of news, or a one-day spike that fades. Small companies can swing a lot and be hard to sell.",
+              BRIEF_DISCLAIMER, "", f"Stop these emails: {config.BASE_URL}/settings", f"Unsubscribe from everything: {unsubscribe_url}"]
+    html = _env.get_template("waking.html").render(rows=rows, day=day_label, all_url=f"{config.BASE_URL}/movers/waking", unsubscribe_url=unsubscribe_url,
+                                                   settings_url=f"{config.BASE_URL}/settings", disclaimer=BRIEF_DISCLAIMER)
+    return subject, "\n".join(lines), html
