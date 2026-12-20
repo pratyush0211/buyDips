@@ -1,26 +1,49 @@
 {% extends "base.html" %}
 {% block title %}Waking up · buyDips{% endblock %}
+{% macro tab(key, label, n) %}<a href="/movers/waking?when={{ key }}&amp;size={{ size }}{% if strong %}&amp;level=strong{% endif %}"{% if when == key %} aria-current="true"{% endif %}>{{ label }} <small>({{ n }})</small></a>{% endmacro %}
 {% block body %}
 <div class="container app-page mv">
   <a class="backlink" href="/movers">Explore</a>
   <header class="large-head tight">
     <h1>Waking up</h1>
-    <p>Stocks that went nowhere for months, then jumped on far more trading than usual. All company sizes are shown{% if day %}, from the scan of {{ day }}{% endif %}.</p>
+    <p>Stocks that sat still for about three months, then started to rise while far more shares than usual were traded.{% if day %} Updated {{ day }}.{% endif %}</p>
   </header>
-  <p class="mv-lead">A sudden jump on heavy trading can be the first sign of news, or only a one-day spike that fades. Small companies can swing a lot and be hard to sell, so each one shows its size. Look with care.</p>
+  <details class="mv-help">
+    <summary>What does this mean?</summary>
+    <ul>
+      <li><b>Flat for months</b>: over the last three months the price stayed inside a narrow range.</li>
+      <li><b>Shares traded</b>: how many shares changed hands that day compared with a normal day. "12x" is twelve times normal.</li>
+      <li><b>Strong</b> sign: up 5% or more on at least 5x normal trading. <b>Early</b> sign: up 2% or more on at least 3x normal trading, often the first day before a bigger move. Not every one goes on to move.</li>
+      <li>Small companies can swing a lot and be hard to sell. Each one shows its size.</li>
+    </ul>
+  </details>
+  <p class="mv-sort" aria-label="When it started">Started moving: {{ tab("today", "Today", counts.today) }} {{ tab("3d", "Last 3 days", counts["3d"]) }} {{ tab("2w", "Last 2 weeks", counts["2w"]) }}</p>
+  <p class="mv-sort" aria-label="Company size">Company size:
+    {% for k, w in (("all", "All"), ("small", "Small only"), ("bigger", "Not small")) %}<a href="/movers/waking?when={{ when }}&amp;size={{ k }}{% if strong %}&amp;level=strong{% endif %}"{% if size == k %} aria-current="true"{% endif %}>{{ w }}</a> {% endfor %}
+  </p>
+  <p class="mv-sort" aria-label="Strength">Sign:
+    <a href="/movers/waking?when={{ when }}&amp;size={{ size }}"{% if not strong %} aria-current="true"{% endif %}>Strong and early</a>
+    <a href="/movers/waking?when={{ when }}&amp;size={{ size }}&amp;level=strong"{% if strong %} aria-current="true"{% endif %}>Strong only</a>
+  </p>
+  {% if emailed == "1" %}<p class="mv-welcome" role="status">Done. We'll email you on mornings when a quiet stock starts moving.</p>{% endif %}
   {% if rows %}
   <div class="mv-tablewrap"><table class="mv-table">
-    <thead><tr><th scope="col">Stock</th><th scope="col">Jumped</th><th scope="col">Trading volume</th><th scope="col">Since quiet level</th><th scope="col">Size</th></tr></thead>
+    <thead><tr><th scope="col">Stock</th><th scope="col">Started</th><th scope="col">Rose that day</th><th scope="col">Shares traded</th><th scope="col">Up from usual price</th></tr></thead>
     <tbody>{% for r in rows %}<tr>
-      <th scope="row"><a href="{{ r.path }}">{{ r.name }}</a>{% if r.mine %} <small>(yours)</small>{% endif %}<small class="mv-tnews">{{ r.when }} &middot; {{ r.price }}{% if r.risk %} &middot; {{ r.risk.label }}{% endif %}</small></th>
+      <th scope="row"><a href="{{ r.path }}">{{ r.name }}</a>{% if r.mine %} <small>(yours)</small>{% endif %}<small class="mv-tnews">{{ r.price }} &middot; {{ r.size_label }} company{% if r.market != "India" %} &middot; US{% endif %}</small></th>
+      <td>{{ r.when }}<small class="mv-tnews">{{ "Strong" if r.strong else "Early" }} sign</small></td>
       <td><b class="tone-up">{{ "%+.1f"|format(r.jump) }}%</b></td>
-      <td><b>{{ "%.0f"|format(r.volume_x) }}x</b> usual</td>
+      <td><b>{{ "%.0f"|format(r.volume_x) }}x</b> normal</td>
       <td><b class="tone-{{ 'up' if r.since >= 0 else 'down' }}">{{ "%+.0f"|format(r.since) }}%</b></td>
-      <td>{{ r.size_label }}</td>
     </tr>{% endfor %}</tbody></table></div>
   {% else %}
-  <p class="mv-calm">Nothing has woken up lately. The list refreshes every weekday night.</p>
+  <p class="mv-calm">Nothing here for these choices. Try "Last 2 weeks" or "Strong and early".</p>
   {% endif %}
+  <form method="post" action="/settings/wake" class="mv-optin">
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="on" value="{{ '0' if user.wake_email else '1' }}"><input type="hidden" name="back" value="waking">
+    <p><b>{{ "You get an email when a quiet stock starts moving." if user.wake_email else "Want to hear about it the morning it happens?" }}</b> {{ "Turn it off any time." if user.wake_email else "We'll email you the day's new ones, and nothing on quiet days." }}</p>
+    <button class="btn btn-primary btn-sm">{{ "Stop the email" if user.wake_email else "Yes, email me" }}</button>
+  </form>
   <p class="fine">Worked out from daily prices and volumes, with no AI. For information only. This is not investment advice and not a recommendation to buy or sell anything.</p>
 </div>
 {% endblock %}

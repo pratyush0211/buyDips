@@ -42,6 +42,8 @@ users = Table(
     Column("digest_email", Boolean, nullable=False, default=True, server_default=true()),   # the daily market email (on for everyone who signs up; one switch in Settings turns it off)
     Column("digest_sent_on", String(10)),                 # the day the last daily market email went out
     Column("movers_sent_on", String(10)),                 # the scan day the last weekly movers email was for
+    Column("wake_email", Boolean, nullable=False, default=False, server_default=false()),   # opted in to the "waking up" email (quiet stocks that started moving today)
+    Column("wake_sent_on", String(10)),                   # the newest trading day whose wake-ups have been emailed to them
 )
 
 subscriptions = Table(
@@ -293,6 +295,7 @@ movers = Table(
     Column("move", Float), Column("dd52", Float), Column("score", Float), Column("price", Float),
     Column("extended", Boolean, nullable=False, default=False),
     Column("severe", Boolean, nullable=False, default=False),
+    Column("woke_on", String(10)),                                          # "wake" results only: the day the quiet stock started moving
     Index("ix_movers_day_span", "day", "span"),     # every Movers page reads one day and span; the primary key starts with the symbol
 )
 
@@ -475,7 +478,8 @@ def _migrate() -> None:
               ("perf_cache", "series", "TEXT"), ("perf_cache", "signals", "TEXT"),
               ("users", "brief_email", "BOOLEAN DEFAULT FALSE"), ("users", "brief_sent_on", "VARCHAR(10)"),
               ("reads", "kind", "VARCHAR(10) DEFAULT 'photo' NOT NULL"), ("users", "movers_sent_on", "VARCHAR(10)"),
-              ("users", "digest_email", "BOOLEAN DEFAULT TRUE NOT NULL"), ("users", "digest_sent_on", "VARCHAR(10)")]
+              ("users", "digest_email", "BOOLEAN DEFAULT TRUE NOT NULL"), ("users", "digest_sent_on", "VARCHAR(10)"),
+              ("movers", "woke_on", "VARCHAR(10)"), ("users", "wake_email", "BOOLEAN DEFAULT FALSE NOT NULL"), ("users", "wake_sent_on", "VARCHAR(10)")]
     for table, column, ddl in wanted:
         if column in {c["name"] for c in inspect(engine()).get_columns(table)}:
             continue
@@ -1722,7 +1726,7 @@ def save_movers(day: str, results: List[dict]) -> None:
         conn.execute(delete(movers).where(movers.c.day < old))
         conn.execute(delete(movers).where(movers.c.day == day))
         for k in range(0, len(results), 500):
-            conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"),
+            conn.execute(insert(movers), [{**{c: r[c] for c in keep}, "day": day, "span": r.get("span", "weeks"), "as_of": r.get("as_of"), "woke_on": r.get("woke_on"),
                                            "spark": json.dumps(r["spark"]) if r.get("spark") else None} for r in results[k:k + 500]])
 
 
@@ -1859,6 +1863,24 @@ def users_for_digest(day: str) -> List[dict]:
 def mark_digest_sent(user_id: int, day: str) -> None:
     with _auto() as conn:
         conn.execute(update(users).where(users.c.id == user_id).values(digest_sent_on=day))
+
+
+def users_for_wake(last_day: str) -> List[dict]:
+    """Active people who opted in to the waking-up email and have not yet had the wake-ups of trading day `last_day` (or a later one)."""
+    with _auto() as conn:
+        rows = conn.execute(select(users.c.id, users.c.email).where(
+            users.c.active.is_(True) & users.c.wake_email & (func.coalesce(users.c.wake_sent_on, "") < last_day)).order_by(users.c.id)).all()
+    return [{"user_id": r[0], "email": r[1]} for r in rows]
+
+
+def mark_wake_sent(user_id: int, day: str) -> None:
+    with _auto() as conn:
+        conn.execute(update(users).where(users.c.id == user_id).values(wake_sent_on=day))
+
+
+def set_wake_email(user_id: int, on: bool) -> None:
+    with _auto() as conn:
+        conn.execute(update(users).where(users.c.id == user_id).values(wake_email=on))
 
 
 def set_digest_email(user_id: int, on: bool) -> None:
