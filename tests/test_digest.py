@@ -131,3 +131,24 @@ def test_the_email_says_which_close_the_prices_are_from():
     assert shared["as_of"].get("India") == "Fri 4 Dec"
     html = digest.render(digest.build(1, shared, cache))[2]
     assert "Prices as of the last close: India Fri 4 Dec" in html
+
+
+def test_a_quiet_stock_that_woke_on_heavy_volume_is_in_the_email_whatever_its_size_or_trading_rank(client):
+    """The Bajaj Healthcare case: small, thinly traded (outside the most-traded pool), flat for months, then a heavy-volume jump."""
+    sym = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS"))
+    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9,
+                                   "dd52": -16.0, "score": 31.0, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2]}])
+    rows = digest._volume_wakes()
+    assert [r["symbol"] for r in rows] == [sym]
+    assert "16x its usual volume" in rows[0]["line"] and "2 trading days ago" in rows[0]["line"]
+    assert db.movers_latest("weeks", 0) == []                    # the new rows do not leak into the weekly-streak lists
+
+
+def test_the_waking_up_page_lists_small_stocks_the_size_filter_would_hide(client):
+    sym = next(s for s, i in catalog.BY_SYMBOL.items() if i.get("type") == "stock" and s.endswith(".NS"))
+    db.save_movers("2026-12-05", [{"symbol": sym, "span": "wake", "as_of": "2026-12-04", "kind": "up", "tier": 1, "w1": 7.8, "w2": 16.2, "w3": 2.0, "move": 9.9,
+                                   "dd52": -16.0, "score": 31.0, "price": 355.0, "extended": False, "severe": False, "spark": [1, 2, 3, 4, 5, 6]}])
+    sign_in(client, "wake@example.com")
+    html = client.get("/movers/waking").get_data(as_text=True)
+    assert catalog.BY_SYMBOL[sym]["name"] in html and "16x" in html and "2 trading days ago" in html and "Small" in html
+    assert "/movers/waking" in client.get("/movers").get_data(as_text=True)
