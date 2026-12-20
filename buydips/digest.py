@@ -93,6 +93,22 @@ def _waking_and_dipping(cache: Dict[str, dict]) -> dict:
             "dip": [_row(s, w, f"within 5% of its yearly high a week ago, now {abs(off):.0f}% below it") for w, s, off in dip[:SHORT]]}
 
 
+def _volume_wakes() -> List[dict]:
+    """Quiet stocks of ANY size that jumped on far more trading than usual in the last couple of weeks, found by the nightly scan (movers, span "wake").
+    This is how a little-followed, thinly traded stock gets seen before it has run a long way: the weekly-streak rules and the most-traded pool both miss it."""
+    day = db.latest_movers_day()
+    if not day:
+        return []
+    out = []
+    for m in sorted(db.movers_on(day, "wake"), key=lambda m: -m["score"]):
+        if m["symbol"] not in catalog.BY_SYMBOL or catalog.BY_SYMBOL[m["symbol"]].get("group") != "India":
+            continue
+        ago = int(m["w3"] or 0)
+        when = "today" if ago == 0 else "yesterday" if ago == 1 else f"{ago} trading days ago"
+        out.append(_row(m["symbol"], m["move"] or 0.0, f"after months of going nowhere, up {m['w1']:.1f}% {when} on {m['w2']:.0f}x its usual volume; now {m['move']:+.0f}% above its quiet level"))
+    return out
+
+
 def _signals(cache: Dict[str, dict]) -> List[dict]:
     from . import tech
     out = []
@@ -191,7 +207,14 @@ def build_shared(today: Optional[date] = None, cache: Optional[dict] = None, fun
     for m, n in (("India", 2), ("US", 2)):
         coming += [{**e, "market": m} for e in sectors.upcoming(today, m, maps[m], {})["events"][:n]]
     coming.sort(key=lambda e: e["day"])
-    shared = {"day": today, "sectors": sect, "movers": {m: _movers(cache, m, maps[m]) for m in ("India", "US")}, **_waking_and_dipping(cache), "signals": _signals(cache), "streaks": _streaks(cache),
+    wd = _waking_and_dipping(cache)
+    seen, wake = set(), []
+    for r in _volume_wakes() + wd["wake"]:                          # volume-backed finds first, from every size of company; then the weekly-jump ones from the most traded
+        if r["symbol"] not in seen:
+            seen.add(r["symbol"])
+            wake.append(r)
+    wd["wake"] = wake[:SHORT + 2]
+    shared = {"day": today, "sectors": sect, "movers": {m: _movers(cache, m, maps[m]) for m in ("India", "US")}, **wd, "signals": _signals(cache), "streaks": _streaks(cache),
               "news": news, "world": world, "dark": _dark_horse(cache, today), "funds": _funds(fundstats.load() if fund_rows is None else fund_rows), "insiders": _insiders(),
               "lesson": lessons.lesson_for(today), "events": coming, "results": _results_due(cache, today, light)}
     shared["takeaways"] = _takeaways(shared)

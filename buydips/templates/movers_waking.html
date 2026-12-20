@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Waking up · buyDips{% endblock %}
+{% block body %}
+<div class="container app-page mv">
+  <a class="backlink" href="/movers">Explore</a>
+  <header class="large-head tight">
+    <h1>Waking up</h1>
+    <p>Stocks that went nowhere for months, then jumped on far more trading than usual. All company sizes are shown{% if day %}, from the scan of {{ day }}{% endif %}.</p>
+  </header>
+  <p class="mv-lead">A sudden jump on heavy trading can be the first sign of news, or only a one-day spike that fades. Small companies can swing a lot and be hard to sell, so each one shows its size. Look with care.</p>
+  {% if rows %}
+  <div class="mv-tablewrap"><table class="mv-table">
+    <thead><tr><th scope="col">Stock</th><th scope="col">Jumped</th><th scope="col">Trading volume</th><th scope="col">Since quiet level</th><th scope="col">Size</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <th scope="row"><a href="{{ r.path }}">{{ r.name }}</a>{% if r.mine %} <small>(yours)</small>{% endif %}<small class="mv-tnews">{{ r.when }} &middot; {{ r.price }}{% if r.risk %} &middot; {{ r.risk.label }}{% endif %}</small></th>
+      <td><b class="tone-up">{{ "%+.1f"|format(r.jump) }}%</b></td>
+      <td><b>{{ "%.0f"|format(r.volume_x) }}x</b> usual</td>
+      <td><b class="tone-{{ 'up' if r.since >= 0 else 'down' }}">{{ "%+.0f"|format(r.since) }}%</b></td>
+      <td>{{ r.size_label }}</td>
+    </tr>{% endfor %}</tbody></table></div>
+  {% else %}
+  <p class="mv-calm">Nothing has woken up lately. The list refreshes every weekday night.</p>
+  {% endif %}
+  <p class="fine">Worked out from daily prices and volumes, with no AI. For information only. This is not investment advice and not a recommendation to buy or sell anything.</p>
+</div>
+{% endblock %}

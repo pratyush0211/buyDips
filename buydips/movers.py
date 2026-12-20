@@ -38,6 +38,14 @@ MUP_MONTH = 3.0          # a month counts as "up" at +3% or more, as "down" at -
 MUP3_TOTAL, MUP2_TOTAL, MUP1_MONTH = 15.0, 10.0, 20.0
 MUP_MAX_DIP = -12.0      # a "steady" climb never gave back more than this from a peak on the way
 MDOWN3_TOTAL, MDOWN2_TOTAL, MDOWN1_MONTH = -20.0, -15.0, -20.0
+# Waking up: a stock that sat in a quiet range for months, then jumped on far more trading than usual. The weekly streak rules above cannot see
+# this early (one 8% day is not a "streak"), so it has its own rule, built on volume. Size does not matter here: it is how the quiet ones get found.
+WAKE_BASE_DAYS = 60       # the quiet spell: this many trading days before the jump...
+WAKE_BASE_RANGE = 30.0    # ...with its high no more than this far above its low (percent)
+WAKE_DAY_MOVE = 5.0       # the jump day closed at least this much up on the day before...
+WAKE_VOLUME_X = 5.0       # ...on at least this many times the volume of the 20 days before it
+WAKE_WINDOW = 10          # the jump was within this many trading days of the latest close
+WAKE_MAX_RISE = 80.0      # already up more than this from the quiet spell: too late to call it "waking up"
 REBOUND_BELOW = -20.0     # a rise that is still this far below the year's high is called a bounce back
 SEVERE_3W = -20.0        # "severely fallen": this far down in three weeks...
 SEVERE_52W = -40.0       # ...or this far below the 52-week high
@@ -228,6 +236,36 @@ def classify(rows: List[Tuple[str, float, Optional[float]]], market: str, today:
             "score": round(score, 2), "price": round(price, 4), "spark": _spark(closes)}
 
 
+def classify_wake(rows: List[Tuple[str, float, Optional[float]]], market: str, today: date, check_liquidity: bool = True) -> Optional[dict]:
+    """A quiet stock that has just woken up, or None. Looks for the first day in the last WAKE_WINDOW trading days that closed up
+    WAKE_DAY_MOVE% or more on WAKE_VOLUME_X times its usual volume, after WAKE_BASE_DAYS of trading inside a narrow range."""
+    n = len(rows)
+    if n < WAKE_BASE_DAYS + 25 or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS:
+        return None
+    if check_liquidity and not _usable(rows, market, today, WAKE_BASE_DAYS + 25):
+        return None
+    closes = [x[1] for x in rows]
+    for i in range(n - WAKE_WINDOW, n):
+        prev, here, vol = closes[i - 1], closes[i], rows[i][2]
+        if prev <= 0 or not vol or _pct(here, prev) < WAKE_DAY_MOVE or _pct(here, prev) >= 35.0:      # 35%+ in a day is more often a split than trading
+            continue
+        usual = [v for _, _, v in rows[i - 20:i] if v]
+        if len(usual) < 12 or vol < WAKE_VOLUME_X * (sum(usual) / len(usual)):
+            continue
+        base = closes[i - WAKE_BASE_DAYS:i]
+        lo, hi = min(base), max(base)
+        if lo <= 0 or _pct(hi, lo) > WAKE_BASE_RANGE or here <= statistics.median(base):
+            continue
+        mid = statistics.median(base)
+        rise = _pct(closes[-1], mid)
+        if rise > WAKE_MAX_RISE or closes[-1] < 0.9 * here:        # run away already, or the jump has been given back
+            return None
+        return {"span": "wake", "kind": "up", "tier": 1, "w1": round(_pct(here, prev), 2), "w2": round(vol / (sum(usual) / len(usual)), 1),
+                "w3": float(n - 1 - i), "move": round(rise, 2), "dd52": round(_pct(closes[-1], max(closes[-252:])), 2), "extended": False,
+                "severe": False, "score": round(_pct(here, prev) * min(vol / (sum(usual) / len(usual)), 50.0) ** 0.5, 2), "price": round(closes[-1], 4), "spark": _spark(closes)}
+    return None
+
+
 def _usable(rows, market: str, today: date, need: int) -> bool:
     if len(rows) < need or (today - date.fromisoformat(rows[-1][0])).days > FRESH_DAYS or rows[-1][1] < MIN_PRICE.get(market, 1.0):
         return False
@@ -317,7 +355,7 @@ def _download(symbols: List[str]) -> Dict[str, list]:
     out = {}
     for s in symbols:
         try:
-            frame = df[s] if len(symbols) > 1 else df
+            frame = df[s] if s in df.columns.get_level_values(0) else df          # one symbol on its own can come back with or without the ticker level
             close, vol = frame["Close"], frame["Volume"]
             rows = [(i.date().isoformat(), float(c), float(v) if v == v and v > 0 else None)
                     for i, c, v in zip(close.index, close.values, vol.values) if c == c]
@@ -358,14 +396,14 @@ def scan(symbols: Optional[List[str]] = None, today: Optional[date] = None, down
             row = screener.compute(s, market, rows)
             if row:
                 screen_out.append(row)
-        for m in (classify(rows, market, today), classify_months(rows, market, today)):
+        for m in (classify(rows, market, today), classify_months(rows, market, today), classify_wake(rows, market, today)):
             if m:
                 results.append({"symbol": s, "as_of": rows[-1][0], **m})
     weeks = [r for r in results if r["span"] == "weeks"]
     months = [r for r in results if r["span"] == "months"]
     stats = {"symbols": len(symbols), "loaded": len(history), "up": sum(r["kind"] == "up" for r in weeks),
              "down": sum(r["kind"] == "down" for r in weeks), "months_up": sum(r["kind"] == "up" for r in months),
-             "months_down": sum(r["kind"] == "down" for r in months)}
+             "months_down": sum(r["kind"] == "down" for r in months), "woke": sum(r["span"] == "wake" for r in results)}
     return results, stats
 
 

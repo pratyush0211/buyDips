@@ -2096,6 +2096,33 @@ def create_app() -> Flask:
         resp.headers["Cache-Control"] = "private, no-store"                                  # per person and always current: never reused by the browser
         return resp
 
+    @app.route("/movers/waking")
+    def movers_waking():
+        """Quiet stocks that jumped on unusually heavy trading in the last two weeks, of every company size (the nightly scan's "wake" results).
+        No size filter hides small companies here: that is how a little-followed stock gets seen early. Each is labelled with its size and risk."""
+        uid = session.get("uid")
+        if not uid:
+            return redirect(url_for("index"))
+        user, (followed, cap_by, facts) = _load(lambda: db.followed_symbols(uid), db.all_caps, db.facts_light)
+        if not user:
+            return redirect(url_for("index"))
+        day = db.latest_movers_day()
+        rows = []
+        for m in sorted(db.movers_on(day, "wake") if day else [], key=lambda m: -m["score"]):
+            item = catalog.BY_SYMBOL.get(m["symbol"])
+            if not item:
+                continue
+            size = movers.size_of(cap_by.get(m["symbol"]))
+            f = facts.get(m["symbol"]) or {}
+            ago = int(m["w3"] or 0)
+            rows.append({"symbol": m["symbol"], "name": item["name"], "path": f"/stock/{quote(m['symbol'], safe='')}", "jump": m["w1"], "volume_x": m["w2"], "since": m["move"],
+                         "when": "today" if ago == 0 else "yesterday" if ago == 1 else f"{ago} trading days ago", "size": size, "size_label": movers.SIZE_LABELS[size],
+                         "risk": movers.risk(size, movers.swing_pct(m.get("spark")), movers.traded_usd(m["symbol"], m.get("price"), f.get("avg_volume")), f.get("beta")),
+                         "mine": m["symbol"] in followed, "market": "BSE" if m["symbol"].endswith(".BO") else item["group"], "price": f"{catalog.currency_symbol(m['symbol'])}{m['price']:,.2f}",
+                         "chart": charts.geometry(m.get("spark") or [], 120, 36, 3)})
+        rows.sort(key=lambda r: (not r["mine"],))                                   # the person's own stocks first, the scan's order after
+        return render_template("movers_waking.html", user=user, tab="movers", rows=rows, day=day)
+
     @app.route("/movers/streaks")
     def movers_streaks():
         """What has moved over the last 1 to 3 weeks (or months), rising or falling. The person's own stocks are worked out from

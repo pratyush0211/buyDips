@@ -68,7 +68,7 @@
     {% if shared.streaks.up %}<tr><td style="padding:2px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#166534;font-weight:700;">Up</td></tr>{{ stocks(shared.streaks.up) }}{% endif %}
     {% if shared.streaks.down %}<tr><td style="padding:12px 28px 0;font-family:{{ sans }};font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:#c62828;font-weight:700;">Down</td></tr>{{ stocks(shared.streaks.down) }}{% endif %}{% endif %}
 
-    {% if shared.wake %}{{ head("Woke up after a quiet spell", "Flat for about three months, then a strong week. A move after a pause is worth a look, not a conclusion.") }}{{ stocks(shared.wake) }}{% endif %}
+    {% if shared.wake %}{{ head("Woke up after a quiet spell", "Flat for months, then a sudden jump on unusually heavy trading. Often small, little-followed companies, which can swing a lot and be hard to sell. Worth a look, not a conclusion.") }}{{ stocks(shared.wake) }}{% endif %}
     {% if shared.dip %}{{ head("New dips", "Stocks that were near their yearly high a week ago and have just started to fall.") }}{{ stocks(shared.dip) }}{% endif %}
 
     {% for m in ["India","US"] %}{% set items = shared.news[m] %}{% set wl = shared.world[m] %}{% if items or wl %}{{ head("News that broke today, " ~ m, "Last 24 hours. Sector news first, then what is moving markets.") }}{{ news(items) }}{{ news(wl) }}{% endif %}{% endfor %}

@@ -103,10 +103,8 @@ def _sec_get(url: str, get=None):
     return r
 
 
-def fetch_insiders(today: Optional[date] = None, get=None, pause: float = SEC_PAUSE, symbols=None) -> Optional[dict]:
-    """The newest day with a Form 4 index (looking back up to five days): {"day", "summary"} for our US stocks, or None when the SEC gave nothing."""
-    import time
-    from datetime import timedelta
+def _sec_names(symbols=None, get=None):
+    """({cik: ticker}, {ticker: name}) for our US stocks, or None when the SEC's ticker list is not reachable."""
     from . import sectors
     wanted = set(symbols if symbols is not None else sectors.US_MAP)
     try:
@@ -116,40 +114,91 @@ def fetch_insiders(today: Optional[date] = None, get=None, pause: float = SEC_PA
         return None
     ciks = {str(v["cik_str"]): v["ticker"].upper() for v in tick.values() if v.get("ticker", "").upper() in wanted}
     names = {v["ticker"].upper(): v.get("title", "").title() for v in tick.values() if v.get("ticker", "").upper() in wanted}
+    return ciks, names
+
+
+def _fetch_day(day: date, ciks, names, get=None, pause: float = SEC_PAUSE) -> Optional[dict]:
+    """{"day", "summary"} for one day's Form 4 index, or None when the SEC has no index for that day."""
+    import time
+    url = f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{(day.month - 1) // 3 + 1}/form.{day.strftime('%Y%m%d')}.idx"
+    try:
+        text = _sec_get(url, get).text
+    except Exception:  # noqa: BLE001  (no index for that day: a holiday, or not out yet)
+        return None
+    filings = parse_daily_index(text, ciks)
+    trades: List[dict] = []
+    for f in filings:
+        try:
+            trades += parse_form4(_sec_get(f["url"], get).text)
+        except Exception as exc:  # noqa: BLE001  (one filing we cannot read does not lose the day)
+            log.warning("Form 4 %s not read: %s", f["url"], exc)
+        time.sleep(pause)
+    summary = summarise_insiders(trades, names)
+    summary["filings"] = len(filings)
+    return {"day": day.isoformat(), "summary": summary}
+
+
+def fetch_insiders(today: Optional[date] = None, get=None, pause: float = SEC_PAUSE, symbols=None) -> Optional[dict]:
+    """The newest day with a Form 4 index (looking back up to five days): {"day", "summary"} for our US stocks, or None when the SEC gave nothing."""
+    from datetime import timedelta
+    got = _sec_names(symbols, get)
+    if not got:
+        return None
     d = today or date.today()
     for back in range(0, 6):
         day = d - timedelta(days=back)
         if day.weekday() > 4:
             continue
-        url = f"https://www.sec.gov/Archives/edgar/daily-index/{day.year}/QTR{(day.month - 1) // 3 + 1}/form.{day.strftime('%Y%m%d')}.idx"
-        try:
-            text = _sec_get(url, get).text
-        except Exception:  # noqa: BLE001  (no index yet for that day: look one day earlier)
-            continue
-        filings = parse_daily_index(text, ciks)
-        trades: List[dict] = []
-        for f in filings:
-            try:
-                trades += parse_form4(_sec_get(f["url"], get).text)
-            except Exception as exc:  # noqa: BLE001  (one filing we cannot read does not lose the day)
-                log.warning("Form 4 %s not read: %s", f["url"], exc)
-            time.sleep(pause)
-        summary = summarise_insiders(trades, names)
-        summary["filings"] = len(filings)
-        return {"day": day.isoformat(), "summary": summary}
+        r = _fetch_day(day, *got, get=get, pause=pause)
+        if r:
+            return r
     return None
 
 
-def refresh_us(fetch=None, news=None) -> dict:
-    """Fetch and store the newest day of insider trades for our US stocks, plus a few headlines."""
+BACKFILL_DAYS = 14                                                     # weekdays with no stored figures are fetched again for this many days back
+
+
+def fetch_missing(have: set, today: Optional[date] = None, get=None, pause: float = SEC_PAUSE, symbols=None, newest: Optional[str] = None) -> List[dict]:
+    """[{"day", "summary"}] for weekdays in the last BACKFILL_DAYS days that are not in `have` (ISO dates already stored), oldest first. Days with no index (holidays) are skipped."""
+    from datetime import timedelta
+    got = _sec_names(symbols, get)
+    if not got:
+        return []
+    d = today or date.today()
+    out = []
+    for back in range(BACKFILL_DAYS, -1, -1):
+        day = d - timedelta(days=back)
+        if day.weekday() > 4 or day.isoformat() in have or day.isoformat() == newest:
+            continue
+        r = _fetch_day(day, *got, get=get, pause=pause)
+        if r:
+            out.append(r)
+    return out
+
+
+def _store_day(got: dict) -> None:
+    s = got["summary"]
+    db.sector_notes_save(TAG_US_DAY, got["day"], {"day": [{"buy": s["buy"], "sell": s["sell"], "buyers": s["buyers"], "sellers": s["sellers"], "stocks": s["stocks"], "filings": s["filings"]}]})
+    db.sector_notes_save(TAG_US_DEALS, got["day"], {"bought": s["bought"], "sold": s["sold"]})
+
+
+def refresh_us(fetch=None, news=None, backfill=None) -> dict:
+    """Fetch and store the newest day of insider trades for our US stocks, fill in recent weekdays that were missed (a failed run leaves a gap), plus a few headlines.
+    `backfill(have, newest)` returns the missed days; it defaults to the real SEC fetch only when `fetch` is also the real one."""
     from . import sectors
-    out = {"day": None, "filings": 0, "news": 0}
+    out = {"day": None, "filings": 0, "news": 0, "filled": 0}
     got = (fetch or fetch_insiders)()
     if got:
-        s = got["summary"]
-        db.sector_notes_save(TAG_US_DAY, got["day"], {"day": [{"buy": s["buy"], "sell": s["sell"], "buyers": s["buyers"], "sellers": s["sellers"], "stocks": s["stocks"], "filings": s["filings"]}]})
-        db.sector_notes_save(TAG_US_DEALS, got["day"], {"bought": s["bought"], "sold": s["sold"]})
-        out.update(day=got["day"], filings=s["filings"])
+        _store_day(got)
+        out.update(day=got["day"], filings=got["summary"]["filings"])
+    if backfill is None and fetch is None and got:
+        def backfill(have, newest):
+            return fetch_missing(have, newest=newest)
+    if backfill and got:
+        have = {d["week"] for d in db.sector_notes_days(TAG_US_DAY, 60)}
+        for extra in backfill(have, got["day"]):
+            _store_day(extra)
+            out["filled"] += 1
     heads = (news or (lambda: sectors.fetch_headlines("insider buying selling stocks SEC Form 4", "US", 3, 8, 160)))()
     if heads:
         heads = sorted(heads, key=lambda h: h.get("at", ""), reverse=True)

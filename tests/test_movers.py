@@ -112,7 +112,7 @@ def test_a_scan_returns_only_flagged_stocks_with_counts():
     data = {"RELIANCE.NS": series(4, 4, 4), "TCS.NS": series(-5, -5, -4), "INFY.NS": series(0, 0, 0)}
     results, stats = movers.scan(list(data), SATURDAY, lambda b: {s: data[s] for s in b}, lambda s: None)
     assert {r["symbol"]: (r["kind"], r["tier"]) for r in results} == {"RELIANCE.NS": ("up", 3), "TCS.NS": ("down", 3)}
-    assert stats == {"symbols": 3, "loaded": 3, "up": 1, "down": 1, "months_up": 0, "months_down": 0}
+    assert stats == {"symbols": 3, "loaded": 3, "up": 1, "down": 1, "months_up": 0, "months_down": 0, "woke": 0}
 
 
 # ---------------------------------------------------------------- the free news check and AI only when it is earned
@@ -1360,7 +1360,7 @@ def test_the_movers_tab_is_four_cards_that_open_the_detail_pages(client):
     html = client.get("/movers").get_data(as_text=True)
     for title in ("Early tracker", "Your stocks", "Your buckets", "Technical patterns"):
         assert title in html
-    assert html.count('class="hub-card') == 14 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
+    assert html.count('class="hub-card') == 15 and "Choose stocks" in html and "Make a bucket" in html           # nothing yet: each card invites the first step
     assert 'href="/movers/tracker"' in html and 'href="/movers/patterns"' in html and 'href="/buckets"' in html
     assert "not advice" in html
 
@@ -1484,3 +1484,54 @@ def test_stock_cards_lead_to_the_stock_page_and_indexes_stay_plain_text(client):
     from buydips.web import _stock_link
     assert 'href="/stock/AAPL"' in str(_stock_link("AAPL", "Apple", "x", stretch=True)) and "sl-card" in str(_stock_link("AAPL", "Apple", "x", stretch=True))
     assert "href" not in str(_stock_link("^NSEI", "Nifty 50", "x"))
+
+
+# ---------------------------------------------------------------- waking up: a quiet stock that jumps on heavy volume (the Bajaj Healthcare case)
+
+def quiet_then_jump(jump_ago=3, jump=8.0, vol_x=16.0, extra_after=0.0, days=200):
+    """Daily rows: months of drifting in a narrow range on steady volume, then one day up `jump`% on `vol_x` times the usual volume `jump_ago` sessions back."""
+    rows, d, price = [], FRIDAY - timedelta(days=days), 100.0
+    n = 0
+    while d <= FRIDAY:
+        if d.weekday() < 5:
+            rows.append([d.isoformat(), 100.0 + (n % 5) * 1.5, 100_000.0])
+            n += 1
+        d += timedelta(days=1)
+    i = len(rows) - 1 - jump_ago
+    rows[i][1] = rows[i - 1][1] * (1 + jump / 100)
+    rows[i][2] = 100_000.0 * vol_x
+    for k in range(i + 1, len(rows)):
+        rows[k][1] = rows[i][1] * (1 + extra_after / 100)
+    return [tuple(r) for r in rows]
+
+
+def test_a_quiet_stock_that_jumps_on_heavy_volume_is_flagged_even_though_no_weekly_streak_exists():
+    rows = quiet_then_jump()
+    assert movers.classify(rows, "India", SATURDAY) is None                      # the weekly rules see nothing: one 8% day is no streak
+    m = movers.classify_wake(rows, "India", SATURDAY)
+    assert m and m["span"] == "wake" and m["kind"] == "up" and m["w1"] == pytest.approx(8.0, abs=0.1) and m["w2"] >= 15 and m["w3"] == 3.0
+
+
+def test_waking_up_needs_the_volume_the_quiet_spell_and_a_recent_jump():
+    assert movers.classify_wake(quiet_then_jump(vol_x=2.0), "India", SATURDAY) is None          # no heavy trading behind it
+    assert movers.classify_wake(quiet_then_jump(jump=3.0), "India", SATURDAY) is None           # too small a move
+    assert movers.classify_wake(quiet_then_jump(jump_ago=15), "India", SATURDAY) is None        # too long ago
+    assert movers.classify_wake(quiet_then_jump(jump=40.0), "India", SATURDAY) is None          # 40% in a day is more often a split
+    assert movers.classify_wake(quiet_then_jump(extra_after=150.0), "India", SATURDAY) is None  # it has already run away
+    assert movers.classify_wake(quiet_then_jump(extra_after=-12.0), "India", SATURDAY) is None  # the jump was given straight back
+    noisy = [(d, c * (1.5 if i % 2 else 1.0), v) for i, (d, c, v) in enumerate(quiet_then_jump())]
+    assert movers.classify_wake(noisy, "India", SATURDAY) is None                                # it was never quiet to begin with
+
+
+def test_waking_up_ignores_company_size_but_not_thin_trading():
+    rows = quiet_then_jump()
+    assert movers.classify_wake(rows, "India", SATURDAY)
+    thin = [(d, c, v / 1000) for d, c, v in rows]
+    assert movers.classify_wake(thin, "India", SATURDAY) is None
+    assert movers.classify_wake(thin, "India", SATURDAY, check_liquidity=False)
+
+
+def test_a_scan_counts_stocks_that_woke_up():
+    data = {"RELIANCE.NS": quiet_then_jump(), "TCS.NS": series(0, 0, 0)}
+    results, stats = movers.scan(list(data), SATURDAY, lambda b: {s: data[s] for s in b}, lambda s: None)
+    assert [r["symbol"] for r in results if r["span"] == "wake"] == ["RELIANCE.NS"] and stats["woke"] == 1
